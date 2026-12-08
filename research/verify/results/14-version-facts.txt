@@ -1,0 +1,40 @@
+== 26.3: java=java-runtime-epsilon/25 assets=34 assetTotal=465MiB client=39.6MiB libs=114
+   new-style natives libraries: {'natives-linux': ['(no arch rule)'], 'natives-macos': ['(no arch rule)'], 'natives-macos-arm64': ['(no arch rule)'], 'natives-windows': ['(no arch rule)'], 'natives-windows-arm64': ['(no arch rule)']}
+== 1.21.11: java=java-runtime-delta/21 assets=29 assetTotal=435MiB client=29.7MiB libs=107
+   new-style natives libraries: {'natives-linux': ['(no arch rule)'], 'natives-macos': ['(no arch rule)'], 'natives-macos-arm64': ['(no arch rule)'], 'natives-macos-patch': ['(no arch rule)'], 'natives-windows': ['(no arch rule)'], 'natives-windows-arm64': ['(no arch rule)'], 'natives-windows-x86': ['(no arch rule)']}
+== 1.21.1: java=java-runtime-delta/21 assets=17 assetTotal=791MiB client=25.6MiB libs=97
+   new-style natives libraries: {'natives-linux': ['(no arch rule)'], 'natives-macos': ['(no arch rule)'], 'natives-macos-arm64': ['(no arch rule)'], 'natives-macos-patch': ['(no arch rule)'], 'natives-windows': ['(no arch rule)'], 'natives-windows-arm64': ['(no arch rule)'], 'natives-windows-x86': ['(no arch rule)']}
+== 1.20.1: java=java-runtime-gamma/17 assets=5 assetTotal=624MiB client=22.0MiB libs=88
+   new-style natives libraries: {'natives-linux': ['(no arch rule)'], 'natives-macos': ['(no arch rule)'], 'natives-macos-arm64': ['(no arch rule)'], 'natives-windows': ['(no arch rule)'], 'natives-windows-arm64': ['(no arch rule)'], 'natives-windows-x86': ['(no arch rule)']}
+== 1.19.4: java=java-runtime-gamma/17 assets=3 assetTotal=570MiB client=22.4MiB libs=88
+   new-style natives libraries: {'natives-linux': ['(no arch rule)'], 'natives-macos': ['(no arch rule)'], 'natives-macos-arm64': ['(no arch rule)'], 'natives-windows': ['(no arch rule)'], 'natives-windows-arm64': ['(no arch rule)'], 'natives-windows-x86': ['(no arch rule)']}
+== 1.18.2: java=java-runtime-beta/17 assets=1.18 assetTotal=447MiB client=19.3MiB libs=60
+   old-style natives map: {'osx': ['natives-macos', 'natives-osx'], 'linux': ['natives-linux'], 'windows': ['natives-windows']}
+== 1.16.5: java=jre-legacy/8 assets=1.16 assetTotal=319MiB client=16.7MiB libs=57
+   old-style natives map: {'osx': ['natives-macos', 'natives-osx'], 'linux': ['natives-linux'], 'windows': ['natives-windows']}
+== 1.12.2: java=jre-legacy/8 assets=1.12 assetTotal=124MiB client=9.7MiB libs=39
+   old-style natives map: {'linux': ['natives-linux'], 'osx': ['natives-osx'], 'windows': ['natives-windows']}
+== 1.8.9: java=jre-legacy/8 assets=1.8 assetTotal=110MiB client=8.1MiB libs=37
+   old-style natives map: {'linux': ['natives-linux'], 'osx': ['natives-osx'], 'windows': ['natives-windows', 'natives-windows-${arch}']}
+== 1.7.10: java=jre-legacy/8 assets=1.7.10 assetTotal=107MiB client=5.0MiB libs=33
+   old-style natives map: {'linux': ['natives-linux'], 'osx': ['natives-osx'], 'windows': ['natives-windows', 'natives-windows-${arch}']}
+== 1.6.4: java=None/None assets=legacy assetTotal=146MiB client=4.5MiB libs=21
+   old-style natives map: {'linux': ['natives-linux'], 'osx': ['natives-osx'], 'windows': ['natives-windows']}
+== 1.5.2: java=jre-legacy/8 assets=pre-1.6 assetTotal=47MiB client=5.3MiB libs=13
+   old-style natives map: {'linux': ['natives-linux'], 'osx': ['natives-osx'], 'windows': ['natives-windows']}
+== Mojang java-runtime manifest platforms and components
+   gamecore         available={}
+                    empty=['java-runtime-alpha', 'java-runtime-beta', 'java-runtime-delta', 'java-runtime-epsilon', 'java-runtime-gamma', 'java-runtime-gamma-snapshot', 'jre-legacy', 'minecraft-java-exe']
+   linux            available={'java-runtime-alpha': '16.0.1.9.1', 'java-runtime-beta': '17.0.21.1-1', 'java-runtime-delta': '21.0.13.1-1', 'java-runtime-epsilon': '25.0.5.1-1', 'java-runtime-gamma': '17.0.21.1-1', 'java-runtime-gamma-snapshot': '17.0.21.1-1', 'jre-legacy': '8u202'}
+                    empty=['minecraft-java-exe']
+   linux-i386       available={'jre-legacy': '8u202'}
+                    empty=['java-runtime-alpha', 'java-runtime-beta', 'java-runtime-delta', 'java-runtime-epsilon', 'java-runtime-gamma', 'java-runtime-gamma-snapshot', 'minecraft-java-exe']
+   mac-os           available={'java-runtime-alpha': '16.0.1.9.1_3', 'java-runtime-beta': '17.0.21.1-1', 'java-runtime-delta': '21.0.13.1-1', 'java-runtime-epsilon': '25.0.5.1-1', 'java-runtime-gamma': '17.0.21.1-1', 'java-runtime-gamma-snapshot': '17.0.21.1-1', 'jre-legacy': '8u74-cacert462b08'}
+                    empty=['minecraft-java-exe']
+   mac-os-arm64     available={'java-runtime-delta': '21.0.13.1-1', 'java-runtime-epsilon': '25.0.5.1-1', 'java-runtime-gamma': '17.0.21.1-1', 'java-runtime-gamma-snapshot': '17.0.21.1-1'}
+                    empty=['java-runtime-alpha', 'java-runtime-beta', 'jre-legacy', 'minecraft-java-exe']
+   windows-arm64    available={'java-runtime-delta': '21.0.13.1-1', 'java-runtime-epsilon': '25.0.5.1-1', 'java-runtime-gamma': '17.0.21.1-1', 'java-runtime-gamma-snapshot': '17.0.21.1-1'}
+                    empty=['java-runtime-alpha', 'java-runtime-beta', 'jre-legacy', 'minecraft-java-exe']
+   windows-x64      available={'java-runtime-alpha': '16.0.1.9.1', 'java-runtime-beta': '17.0.21.1-1', 'java-runtime-delta': '21.0.13.1-1', 'java-runtime-epsilon': '25.0.5.1-1', 'java-runtime-gamma': '17.0.21.1-1', 'java-runtime-gamma-snapshot': '17.0.21.1-1', 'jre-legacy': '8u51-cacert462b08', 'minecraft-java-exe': '14'}
+   windows-x86      available={'java-runtime-alpha': '16.0.1.9.1', 'java-runtime-beta': '17.0.1.12.1', 'java-runtime-gamma': '17.0.8.1', 'java-runtime-gamma-snapshot': '17.0.8.1', 'jre-legacy': '8u51-cacert462b08', 'minecraft-java-exe': '12'}
+                    empty=['java-runtime-delta', 'java-runtime-epsilon']

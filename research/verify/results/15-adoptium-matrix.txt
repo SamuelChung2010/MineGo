@@ -1,0 +1,7 @@
+Adoptium /v3/assets/latest/{major}/hotspot?os=..&architecture=..&image_type=jre  (the exact query mcl.InstallJVMRuntime sends)
+windows x64      8:OK(38MiB 1.8.0_514-b01)  17:OK(42MiB 17.0.21.1+2)  21:OK(47MiB 21.0.13.1+2-LTS)  25:OK(56MiB 25.0.5.1+2-LTS)
+windows aarch64  8:NONE  17:NONE  21:OK(38MiB 21.0.12.1+1-LTS)  25:NONE
+mac     x64      8:OK(42MiB 1.8.0_514-b01)  17:OK(36MiB 17.0.21.1+2)  21:OK(40MiB 21.0.13.1+2-LTS)  25:OK(40MiB 25.0.5.1+2-LTS)
+mac     aarch64  8:NONE  17:OK(41MiB 17.0.21.1+2)  21:OK(46MiB 21.0.13.1+2-LTS)  25:OK(54MiB 25.0.5.1+2-LTS)
+linux   x64      8:OK(40MiB 1.8.0_514-b01)  17:OK(45MiB 17.0.21.1+2)  21:OK(50MiB 21.0.13.1+2-LTS)  25:OK(59MiB 25.0.5.1+2-LTS)
+linux   aarch64  8:OK(39MiB 1.8.0_514-b01)  17:OK(44MiB 17.0.21.1+2)  21:OK(49MiB 21.0.13.1+2-LTS)  25:OK(58MiB 25.0.5.1+2-LTS)

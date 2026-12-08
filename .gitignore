@@ -1,0 +1,56 @@
+# ---- Build outputs ----------------------------------------------------------
+/build/
+/dist/
+/.mygo/
+mygo_windows_*.syso
+*.exe
+*.test
+*.prof
+/coverage.out
+*.coverprofile
+
+# ---- Research ---------------------------------------------------------------
+# Pinned, read-only upstream clones (nested Git repositories, ~40 MB).
+# Rebuild them as research/HANDOFF.md §5–§6 describes; never commit them.
+/research/upstream/
+
+# ---- Agent tools and local state ---------------------------------------------
+# Claude Code creates task worktrees here; they are registered with
+# `go run ./tools/devflow`, never committed.
+/.claude/worktrees/
+/.claude/settings.local.json
+# Local, per-machine files of tools/devflow.
+/.devflow/
+
+# ---- Secrets: never commit ---------------------------------------------------
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+mygo-update.key
+
+# ---- Game files, runtimes and archives: never commit -------------------------
+# Tests generate the jars, zips and directories they need in temporary folders.
+.minecraft/
+*.jar
+*.class
+*.mrpack
+*.zip
+*.7z
+*.tar.gz
+*.dll
+*.so
+*.dylib
+hs_err_pid*.log
+crash-reports/
+
+# ---- OS and editors ------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~

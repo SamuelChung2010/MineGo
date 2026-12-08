@@ -1,0 +1,126 @@
+### Python 8.0 public functions per module
+utils: generate_test_options, get_available_versions, get_installed_versions, get_java_executable, get_latest_version, get_library_version, get_minecraft_directory, get_version_list, is_minecraft_installed, is_platform_supported, is_vanilla_version, is_version_valid
+install: do_version_install, install_assets, install_libraries, install_minecraft_version
+command: get_arguments, get_arguments_string, get_libraries, get_minecraft_command, replace_arguments
+natives: extract_natives, extract_natives_file, get_natives
+runtime: get_executable_path, get_installed_jvm_runtimes, get_jvm_runtime_information, get_jvm_runtimes, get_version_runtime_information, install_jvm_runtime
+java_utils: find_system_java_versions, find_system_java_versions_information, get_java_information
+microsoft_account: authenticate_with_minecraft, authenticate_with_xbl, authenticate_with_xsts, complete_login, complete_refresh, generate_state, get_auth_code_from_url, get_authorization_token, get_login_url, get_profile, get_secure_login_data, get_store_information, parse_auth_code_url, refresh_authorization_token, url_contains_auth_code
+forge: find_forge_version, forge_processors, forge_to_installed_version, install_forge_version, is_forge_version_valid, list_forge_versions, run_forge_installer, supports_automatic_install
+fabric: get_all_loader_versions, get_all_minecraft_versions, get_latest_installer_version, get_latest_loader_version, get_latest_minecraft_version, get_latest_stable_minecraft_version, get_stable_minecraft_versions, install_fabric, is_minecraft_version_supported
+quilt: get_all_loader_versions, get_all_minecraft_versions, get_latest_installer_version, get_latest_loader_version, get_latest_minecraft_version, get_latest_stable_minecraft_version, get_stable_minecraft_versions, install_quilt, is_minecraft_version_supported
+mod_loader: Fabric, Forge, ModLoader, ModLoaderBase, Neoforge, Quilt, get_mod_loader, list_mod_loader
+mrpack: get_mrpack_information, get_mrpack_launch_version, install_mrpack
+vanilla_launcher: add_vanilla_launcher_profile, create_empty_vanilla_launcher_profiles_file, do_vanilla_launcher_profiles_exists, ensure_vanilla_launcher_profiles_exists, get_vanilla_launcher_profile_version, load_vanilla_launcher_profiles, vanilla_launcher_profile_to_minecraft_options
+news: get_java_patch_notes, get_minecraft_news
+
+### Go exported funcs/types/vars of package mcl
+  const MSAAuthURL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize" ...
+  const NewsURL = "https://launchercontent.mojang.com/news.json" ...
+  const VersionTypeLatestRelease = "latest-release" ...
+  const AdoptiumURL = "https://api.adoptium.net/v3/assets/latest/%d/hotspot"
+  const ForgeMavenURL = "https://maven.minecraftforge.net/net/minecraftforge/forge"
+  const JVMManifestURL = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
+  const ManifestURL = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
+  const NeoForgeAPIURL = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"
+  const NeoForgeMavenURL = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
+  const Version = "1.0.0"
+  var ErrVersionNotFound = errors.New("version not found") ...
+  var LibrariesURL = "https://libraries.minecraft.net"
+  var ResourcesURL = "https://resources.download.minecraft.net"
+  func AddVanillaLauncherProfile(minecraftDirectory string, profile VanillaLauncherProfile) error
+  func AuthCodeFromURL(rawURL string) (string, bool)
+  func Command(version, minecraftDirectory string, opts Options) ([]string, error)
+  func CreateEmptyVanillaLauncherProfiles(minecraftDirectory string) error
+  func DefaultJavaExecutable() string
+  func DefaultMinecraftDirectory() string
+  func EnsureVanillaLauncherProfiles(minecraftDirectory string) error
+  func ExtractNatives(version, minecraftDirectory, extractPath string) error
+  func FindSystemJavaVersions(additionalDirectories []string) []string
+  func GenerateState() string
+  func Install(ctx context.Context, version, minecraftDirectory string, progress *Progress) error
+  func InstallJVMRuntime(ctx context.Context, majorVersion int, minecraftDirectory string, ...) error
+  func InstallMrpack(ctx context.Context, path, minecraftDirectory, modpackDirectory string, ...) error
+  func InstallWithOptions(ctx context.Context, version, minecraftDirectory string, ...) error
+  func InstalledJVMRuntimes(minecraftDirectory string) ([]string, error)
+  func IsMinecraftInstalled(minecraftDirectory string) bool
+  func IsPlatformSupported() bool
+  func IsVanillaVersion(ctx context.Context, version string) (bool, error)
+  func IsVersionValid(ctx context.Context, version, minecraftDirectory string) (bool, error)
+  func JVMRuntimes(ctx context.Context) ([]string, error)
+  func ListModLoaders() []string
+  func LoginURL(clientID, redirectURI string) string
+  func MrpackLaunchVersion(path string) (string, error)
+  func OfflineUUID(username string) string
+  func ParseAuthCodeURL(rawURL, state string) (string, error)
+  func TemurinExecutablePath(majorVersion int, minecraftDirectory string) string
+  func URLContainsAuthCode(rawURL string) bool
+  func VanillaLauncherProfileVersion(ctx context.Context, profile VanillaLauncherProfile) (string, error)
+  func VanillaLauncherProfilesExist(minecraftDirectory string) bool
+  type Account struct{ ... }
+      func CompleteLogin(ctx context.Context, ...) (*Account, error)
+      func CompleteRefresh(ctx context.Context, clientID, clientSecret, refreshToken string) (*Account, error)
+  type Argument struct{ ... }
+  type Arguments struct{ ... }
+  type AssetIndex struct{ ... }
+  type Cape struct{ ... }
+  type ClientJSON struct{ ... }
+      func VersionMetadata(ctx context.Context, version, minecraftDirectory string) (*ClientJSON, error)
+  type Download struct{ ... }
+  type ExternalProgramError struct{ ... }
+  type Extract struct{ ... }
+  type FileOutsideMinecraftDirectoryError struct{ ... }
+  type HTTPError struct{ ... }
+  type InstallOptions struct{ ... }
+  type InvalidChecksumError struct{ ... }
+  type JVMRuntime struct{ ... }
+      func JVMRuntimeInformation(ctx context.Context, jvmVersion string) (JVMRuntime, error)
+  type JavaInstallation struct{ ... }
+      func FindSystemJavaVersionsInformation(additionalDirectories []string) ([]JavaInstallation, error)
+      func JavaInformation(path string) (JavaInstallation, error)
+  type JavaPatchNote struct{ ... }
+  type JavaPatchNotes struct{ ... }
+      func GetJavaPatchNotes(ctx context.Context) (*JavaPatchNotes, error)
+  type JavaVersion struct{ ... }
+  type Latest struct{ ... }
+      func LatestVersions(ctx context.Context) (Latest, error)
+  type Library struct{ ... }
+  type LibraryArtifact struct{ ... }
+  type LibraryDownloads struct{ ... }
+  type Logging struct{ ... }
+  type LoggingFile struct{ ... }
+  type LoginData struct{ ... }
+      func SecureLoginData(clientID, redirectURI, state string) LoginData
+  type ManifestVersion struct{ ... }
+  type MinecraftInstallOptions struct{ ... }
+  type ModLoader interface{ ... }
+      var Fabric ModLoader = fabricQuiltModLoader{ ... }
+      var Forge ModLoader = forgeModLoader{ ... }
+      var NeoForge ModLoader = neoForgeModLoader{}
+      var Quilt ModLoader = fabricQuiltModLoader{ ... }
+      func GetModLoader(id string) (ModLoader, error)
+  type MrpackInformation struct{ ... }
+      func GetMrpackInformation(path string) (MrpackInformation, error)
+  type MrpackInstallOptions struct{ ... }
+  type News struct{ ... }
+      func GetMinecraftNews(ctx context.Context) (*News, error)
+  type NewsEntry struct{ ... }
+  type NewsImage struct{ ... }
+  type NewsImageDimensions struct{ ... }
+  type NewsPageImage struct{ ... }
+  type OSRule struct{ ... }
+  type Options struct{ ... }
+      func TestOptions() Options
+      func VanillaLauncherProfileToOptions(profile VanillaLauncherProfile) (Options, error)
+  type Progress struct{ ... }
+  type Resolution struct{ ... }
+  type Rule struct{ ... }
+  type Skin struct{ ... }
+  type VanillaLauncherProfile struct{ ... }
+      func LoadVanillaLauncherProfiles(minecraftDirectory string) ([]VanillaLauncherProfile, error)
+  type VersionInfo struct{ ... }
+      func AvailableVersions(ctx context.Context, minecraftDirectory string) ([]VersionInfo, error)
+      func InstalledVersions(minecraftDirectory string) ([]VersionInfo, error)
+      func VersionList(ctx context.Context) ([]VersionInfo, error)
+  type VersionManifest struct{ ... }
+      func Manifest(ctx context.Con

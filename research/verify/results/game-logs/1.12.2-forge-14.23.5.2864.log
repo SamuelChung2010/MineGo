@@ -1,0 +1,100 @@
+[21:53:52] [main/INFO] [LaunchWrapper]: Loading tweak class name net.minecraftforge.fml.common.launcher.FMLTweaker
+[21:53:52] [main/INFO] [LaunchWrapper]: Using primary tweak class name net.minecraftforge.fml.common.launcher.FMLTweaker
+[21:53:52] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.FMLTweaker
+[21:53:52] [main/INFO] [FML]: Forge Mod Loader version 14.23.5.2864 for Minecraft 1.12.2 loading
+[21:53:52] [main/INFO] [FML]: Java is OpenJDK 64-Bit Server VM, version 1.8.0_514, running on Windows 11:amd64:10.0, installed at C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-8\windows-x64\jdk8u514-b01-jre
+[21:53:52] [main/WARN] [FML]: The coremod FMLCorePlugin (net.minecraftforge.fml.relauncher.FMLCorePlugin) is not signed!
+[21:53:52] [main/WARN] [FML]: The coremod FMLForgePlugin (net.minecraftforge.classloading.FMLForgePlugin) is not signed!
+[21:53:52] [main/INFO] [FML]: Searching C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\mods for mods
+[21:53:52] [main/INFO] [LaunchWrapper]: Loading tweak class name net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker
+[21:53:52] [main/INFO] [LaunchWrapper]: Loading tweak class name net.minecraftforge.fml.common.launcher.FMLDeobfTweaker
+[21:53:52] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker
+[21:53:52] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker
+[21:53:52] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.relauncher.CoreModManager$FMLPluginWrapper
+[21:53:54] [main/INFO] [FML]: Found valid fingerprint for Minecraft. Certificate fingerprint cd99959656f753dc28d863b46769f7f8fbaefcfc
+[21:53:54] [main/ERROR] [FML]: FML appears to be missing any signature data. This is not a good thing
+[21:53:54] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.relauncher.CoreModManager$FMLPluginWrapper
+[21:53:54] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.FMLDeobfTweaker
+[21:53:54] [main/INFO] [LaunchWrapper]: Loading tweak class name net.minecraftforge.fml.common.launcher.TerminalTweaker
+[21:53:54] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.TerminalTweaker
+[21:53:54] [main/INFO] [LaunchWrapper]: Launching wrapped minecraft {net.minecraft.client.main.Main}
+[21:53:56] [Client thread/INFO] [minecraft/Minecraft]: Setting user: MineGoTest
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: lastServer:
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.5:key.keyboard.5
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.6:key.keyboard.6
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.7:key.keyboard.7
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.8:key.keyboard.8
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.1:key.keyboard.1
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.2:key.keyboard.2
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.3:key.keyboard.3
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.4:key.keyboard.4
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.sprint:key.keyboard.left.control
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.drop:key.keyboard.q
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.back:key.keyboard.s
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.saveToolbarActivator:key.keyboard.c
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.right:key.keyboard.d
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.jump:key.keyboard.space
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.spectatorOutlines:key.keyboard.unknown
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.left:key.keyboard.a
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.command:key.keyboard.slash
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.screenshot:key.keyboard.f2
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.hotbar.9:key.keyboard.9
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.inventory:key.keyboard.e
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.fullscreen:key.keyboard.f11
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.pickItem:key.mouse.middle
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.playerlist:key.keyboard.tab
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.advancements:key.keyboard.l
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.forward:key.keyboard.w
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.attack:key.mouse.left
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.use:key.mouse.right
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.smoothCamera:key.keyboard.unknown
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.sneak:key.keyboard.left.shift
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.togglePerspective:key.keyboard.f5
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.chat:key.keyboard.t
+[21:53:58] [Client thread/WARN] [minecraft/GameSettings]: Skipping bad option: key_key.loadToolbarActivator:key.keyboard.x
+[21:53:58] [Client thread/INFO] [minecraft/Minecraft]: LWJGL Version: 2.9.4
+[21:54:00] [Client thread/INFO] [FML]: Could not load splash.properties, will create a default one
+[21:54:00] [Client thread/INFO] [FML]: -- System Details --
+Details:
+	Minecraft Version: 1.12.2
+	Operating System: Windows 11 (amd64) version 10.0
+	Java Version: 1.8.0_514, Temurin
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode), Temurin
+	Memory: 958832224 bytes (914 MB) / 1116209152 bytes (1064 MB) up to 7512522752 bytes (7164 MB)
+	JVM Flags: 0 total; 
+	IntCache: cache: 0, tcache: 0, allocated: 0, tallocated: 0
+	FML: 
+	Loaded coremods (and transformers): 
+	GL info: ' Vendor: 'Intel' Version: '4.6.0 - Build 32.0.101.9150' Renderer: 'Intel(R) Arc(TM) 130V GPU (16GB)'
+[21:54:00] [Client thread/INFO] [FML]: MinecraftForge v14.23.5.2864 Initialized
+[21:54:00] [Client thread/INFO] [FML]: Starts to replace vanilla recipe ingredients with ore ingredients.
+[21:54:00] [Client thread/INFO] [FML]: Invalid recipe found with multiple oredict ingredients in the same ingredient...
+[21:54:00] [Client thread/INFO] [FML]: Replaced 1227 ore ingredients
+[21:54:00] [Client thread/INFO] [FML]: Searching C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\mods for mods
+[21:54:01] [Client thread/INFO] [FML]: Forge Mod Loader has identified 4 mods to load
+[21:54:01] [Client thread/INFO] [FML]: Attempting connection with missing mods [minecraft, mcp, FML, forge] at CLIENT
+[21:54:01] [Client thread/INFO] [FML]: Attempting connection with missing mods [minecraft, mcp, FML, forge] at SERVER
+[21:54:01] [Client thread/INFO] [minecraft/SimpleReloadableResourceManager]: Reloading ResourceManager: Default, FMLFileResourcePack:Forge Mod Loader, FMLFileResourcePack:Minecraft Forge
+[21:54:02] [Client thread/INFO] [FML]: Processing ObjectHolder annotations
+[21:54:02] [Client thread/INFO] [FML]: Found 1168 ObjectHolder annotations
+[21:54:02] [Client thread/INFO] [FML]: Identifying ItemStackHolder annotations
+[21:54:02] [Client thread/INFO] [FML]: Found 0 ItemStackHolder annotations
+[21:54:02] [Client thread/INFO] [FML]: Configured a dormant chunk cache size of 0
+[21:54:02] [Forge Version Check/INFO] [forge.VersionCheck]: [forge] Starting version check at http://files.minecraftforge.net/maven/net/minecraftforge/forge/promotions_slim.json
+[21:54:02] [Client thread/INFO] [FML]: Applying holder lookups
+[21:54:02] [Client thread/INFO] [FML]: Holder lookups applied
+[21:54:02] [Client thread/INFO] [FML]: Applying holder lookups
+[21:54:02] [Client thread/INFO] [FML]: Holder lookups applied
+[21:54:02] [Client thread/INFO] [FML]: Applying holder lookups
+[21:54:02] [Client thread/INFO] [FML]: Holder lookups applied
+[21:54:02] [Client thread/INFO] [FML]: Applying holder lookups
+[21:54:02] [Client thread/INFO] [FML]: Holder lookups applied
+[21:54:02] [Client thread/INFO] [FML]: Injecting itemstacks
+[21:54:02] [Client thread/INFO] [FML]: Itemstack injection complete
+[21:54:02] [Thread-3/INFO] [FML]: Using sync timing. 200 frames of Display.update took 153735400 nanos
+[21:54:03] [Forge Version Check/INFO] [forge.VersionCheck]: [forge] Found status: AHEAD Target: null
+[21:54:04] [Sound Library Loader/INFO] [minecraft/SoundManager]: Starting up SoundSystem...
+[21:54:04] [Thread-5/INFO] [minecraft/SoundManager]: Initializing LWJGL OpenAL
+[21:54:04] [Thread-5/INFO] [minecraft/SoundManager]: (The LWJGL binding of OpenAL.  For more information, see http://www.lwjgl.org)
+[21:54:04] [Thread-5/INFO] [minecraft/SoundManager]: OpenAL initialized.
+[21:54:04] [Sound Library Loader/INFO] [minecraft/SoundManager]: Sound engine started

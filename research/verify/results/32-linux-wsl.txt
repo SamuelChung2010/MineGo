@@ -1,0 +1,67 @@
+### info (linux)
+latest release=26.3 snapshot=26.4-rc-2
+versions in manifest: 930 map[old_alpha:35 old_beta:26 release:103 snapshot:766]
+newest 12 ids: 26.4-rc-2 26.4-rc-1 26.4-pre-3 26.4-pre-2 26.4-pre-1 26.4-snapshot-10 26.4-snapshot-9 26.4-snapshot-8 26.4-snapshot-7 26.4-snapshot-6 26.4-snapshot-5 26.4-snapshot-4 
+IsPlatformSupported=true DefaultMinecraftDirectory=/home/zhong/.minecraft
+DefaultJavaExecutable=java
+FindSystemJavaVersionsInformation: 0 found
+JVMRuntimes (Mojang names, informational only): [java-runtime-alpha java-runtime-beta java-runtime-delta java-runtime-epsilon java-runtime-gamma java-runtime-gamma-snapshot jre-legacy minecraft-java-exe] err=<nil>
+### install 1.12.2 (linux)
+Install(1.12.2) returned after 83.1s: err=<nil>
+progress: 2702 Status calls, 2815 Download calls, 1329 Done calls; 1328 files downloaded (212.2 MiB) in 83.1s
+InstalledVersions: [1.12.2]
+.incomplete marker present: false
+### runtime 8 (linux, tar.gz)
+InstallJVMRuntime(8) err=<nil> after 0.0s
+progress: 0 Status calls, 0 Download calls, 0 Done calls; 0 files downloaded (0.0 MiB) in 0.0s
+TemurinExecutablePath = /tmp/minego-verify/mc/runtime/temurin-8/linux/jdk8u514-b01-jre/bin/java
+/tmp/minego-verify/mc/runtime/temurin-8/linux/jdk8u514-b01-jre/bin/java -version (err=<nil>):
+openjdk version "1.8.0_514"
+OpenJDK Runtime Environment (Temurin)(build 1.8.0_514-b01)
+OpenJDK 64-Bit Server VM (Temurin)(build 25.514-b01, mixed mode)
+InstalledJVMRuntimes = [temurin-8]
+-rwxr-xr-x 1 zhong zhong 8640 Dec  8 21:56 mc/runtime/temurin-8/linux/jdk8u514-b01-jre/bin/java
+mc/runtime/temurin-8/linux/jdk8u514-b01-jre/lib/amd64/server/libjsig.so
+mc/runtime/temurin-8/linux/jdk8u514-b01-jre/man/ja
+### command 1.12.2 (linux)
+executable: /tmp/minego-verify/mc/runtime/temurin-8/linux/jdk8u514-b01-jre/bin/java
+args: 26
+  classpath entry missing: /tmp/minego-verify/mc/libraries/net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5.jar
+classpath entries: 38, missing: 1
+libfliteWrapper.so
+libjinput-linux.so
+libjinput-linux64.so
+liblwjgl.so
+liblwjgl64.so
+libopenal.so
+libopenal64.so
+java: /tmp/minego-verify/mc/runtime/temurin-8/linux/jdk8u514-b01-jre/bin/java
+  [  1.3s] [21:56:40] [Client thread/INFO]: Setting user: MineGoTest
+  [  2.9s] [21:56:42] [Client thread/INFO]: LWJGL Version: 2.9.4
+  [  3.3s] FAILURE MARKER: #@!@# Game crashed! Crash report saved to: #@!@# /tmp/minego-verify/mc/crash-reports/crash-2026-12-08_21.56.42-client.txt
+RESULT launch 1.12.2: failure marker (56 output lines)
+ERROR: game did not reach the success marker
+--- last log lines:
+	Resource Packs: 
+	Current Language: ~~ERROR~~ NullPointerException: null
+	Profiler Position: N/A (disabled)
+	CPU: <unknown>
+#@!@# Game crashed! Crash report saved to: #@!@# /tmp/minego-verify/mc/crash-reports/crash-2026-12-08_21.56.42-client.txt
+Description: Initializing game
+
+java.lang.ExceptionInInitializerError
+	at bib.av(SourceFile:661)
+	at bib.aq(SourceFile:456)
+	at bib.a(SourceFile:404)
+	at net.minecraft.client.main.Main.main(SourceFile:123)
+Caused by: java.lang.ArrayIndexOutOfBoundsException: 0
+	at org.lwjgl.opengl.LinuxDisplay.getAvailableDisplayModes(LinuxDisplay.java:951)
+	at org.lwjgl.opengl.LinuxDisplay.init(LinuxDisplay.java:738)
+	at org.lwjgl.opengl.Display.<clinit>(Display.java:138)
+	... 4 more
+
+---
+	libXxf86vm.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libXxf86vm.so.1
+	libXrandr.so.2 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libXrandr.so.2
+	libXcursor.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libXcursor.so.1
+	libGL.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libGL.so.1

@@ -1,0 +1,8 @@
+[21:30:34] [Client thread/INFO]: Setting user: MineGoTest
+[21:30:35] [Client thread/INFO]: LWJGL Version: 2.9.4
+[21:30:35] [Client thread/INFO]: Reloading ResourceManager: Default
+[21:30:36] [Sound Library Loader/INFO]: Starting up SoundSystem...
+[21:30:36] [Thread-3/INFO]: Initializing LWJGL OpenAL
+[21:30:36] [Thread-3/INFO]: (The LWJGL binding of OpenAL.  For more information, see http://www.lwjgl.org)
+[21:30:36] [Thread-3/INFO]: OpenAL initialized.
+[21:30:36] [Sound Library Loader/INFO]: Sound engine started

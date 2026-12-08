@@ -1,0 +1,70 @@
+# Third-party notices
+
+MineGo Launcher includes or links the third-party works listed here. Every
+file that contains copied or adapted third-party code says so in its header
+(AGENTS.md §7); this file collects them. Add an entry in the same pull request
+that adds such code or a new dependency.
+
+## 1. Source code included in this repository
+
+| MineGo file | Derived from | Licence |
+|---|---|---|
+| `core/meta/types.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/manifest.go` lines 16–215, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item A1) | BSD-2-Clause, text below |
+
+Test data translated from [JakobDev/minecraft-launcher-lib](https://github.com/JakobDev/minecraft-launcher-lib)
+(BSD-2-Clause, Copyright (c) 2019-2025 JakobDev) will be listed here by the
+task that adds it, with that project's licence text.
+
+### minecraft-lib-golang
+
+```
+BSD 2-Clause License
+
+Copyright (c) 2026, Syanic Launcher
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## 2. Go modules linked into the MineGo app
+
+Checked with `go list -deps ./cmd/minego` for every desktop target on
+2026-12-09 (versions from `go.mod`). Binary releases must ship these licence
+texts; the release task (docs/ROADMAP.md #12) bundles them from the module
+cache.
+
+| Module | Version | Licence | Linked on |
+|---|---|---|---|
+| github.com/egoist/mygo | v1.0.0-beta.7 | MIT | all |
+| github.com/ebitengine/purego | v0.11.1 | Apache-2.0 | all |
+| github.com/go-text/typesetting | v0.3.5 | Unlicense or BSD-3-Clause | all |
+| golang.org/x/text | v0.43.0 | BSD-3-Clause | all |
+| golang.org/x/net | v0.59.0 | BSD-3-Clause | Windows |
+| golang.org/x/image | v0.46.0 | BSD-3-Clause | Linux |
+
+The other modules in `go.mod` are dependencies of the MyGo command-line tool
+(`tool github.com/egoist/mygo/cmd/mygo`): they build and package the app on a
+developer's machine and are not part of the MineGo binary.
+
+## 3. Projects consulted but not copied
+
+Other launchers (HMCL, PCL and others) were studied for behaviour only; no
+code from them is included (AGENTS.md §7, ADR 0003).

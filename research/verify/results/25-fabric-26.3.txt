@@ -1,0 +1,23 @@
+### Fabric 26.3
+Fabric supports 26.3: true (err=<nil>)
+LoaderVersions(26.3): 255, first: [0.20.1 0.20.0 0.19.5 0.19.4 0.19.3 0.19.2]
+LatestLoaderVersion(26.3) = "0.20.1" err=<nil>
+InstallerURL = https://maven.fabricmc.net/net/fabricmc/fabric-installer/1.1.2/fabric-installer-1.1.2.jar
+  ..     6s  0 files finished, 0.0 MiB
+  ..    11s  7 files finished, 3.7 MiB
+Install(fabric 26.3) -> "fabric-loader-0.20.1-26.3" after 15.5s, err=<nil>
+progress: 15928 Status calls, 57 Download calls, 15796 Done calls; 8 files downloaded (43.3 MiB) in 15.5s
+phase transitions:
+     3.2s Installation complete
+     3.2s Installing Fabric
+     5.7s Installation complete
+    15.5s Installation complete
+executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+args: 41
+classpath entries: 82, missing: 0
+java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+  [ 10.9s] [21:41:41] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.20.1
+  [ 64.6s] [21:42:34] [Render thread/INFO]: Setting user: MineGoTest
+  [ 65.3s] [21:42:35] [Render thread/INFO]: Backend library: LWJGL version 3.4.3-snapshot
+  [ 74.6s] SUCCESS MARKER: [21:42:44] [Render thread/INFO]: OpenAL initialized on device OpenAL Soft on 扬声器 (Realtek(R) Audio)
+RESULT launch fabric-loader-0.20.1-26.3: started (success marker after 74.6s), then stopped by the harness (88 output lines)

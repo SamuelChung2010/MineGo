@@ -1,0 +1,16 @@
+latest release=26.3 snapshot=26.4-rc-2
+versions in manifest: 930 map[old_alpha:35 old_beta:26 release:103 snapshot:766]
+newest 12 ids: 26.4-rc-2 26.4-rc-1 26.4-pre-3 26.4-pre-2 26.4-pre-1 26.4-snapshot-10 26.4-snapshot-9 26.4-snapshot-8 26.4-snapshot-7 26.4-snapshot-6 26.4-snapshot-5 26.4-snapshot-4 
+IsPlatformSupported=true DefaultMinecraftDirectory=C:\Users\Zhong\AppData\Roaming\.minecraft
+DefaultJavaExecutable=C:\Program Files\Java\jdk-21\bin\javaw.exe
+FindSystemJavaVersionsInformation: 3 found
+  C:\Program Files\Java\jdk-21 version=21.0.8 64bit=true openjdk=false javaw=C:\Program Files\Java\jdk-21\bin\javaw.exe
+  C:\Program Files\Java\jdk1.8.0_451 version=1.8.0_451 64bit=true openjdk=false javaw=C:\Program Files\Java\jdk1.8.0_451\bin\javaw.exe
+  C:\Program Files\Java\jre1.8.0_513 version=1.8.0_513 64bit=true openjdk=false javaw=C:\Program Files\Java\jre1.8.0_513\bin\javaw.exe
+JVMRuntimes (Mojang names, informational only): [java-runtime-alpha java-runtime-beta java-runtime-delta java-runtime-epsilon java-runtime-gamma java-runtime-gamma-snapshot jre-legacy minecraft-java-exe] err=<nil>
+news entries: 100
+java patch notes: 230
+forge: 56 Minecraft versions, newest: [26.3 26.2 26.1.2 26.1.1 26.1 1.21.11 1.21.10 1.21.9]
+neoforge: 20 Minecraft versions, newest: [26.3 26.2 26.1 1.21.11 1.21.10 1.21.9 1.21.8 1.21.7]
+fabric: 542 Minecraft versions, newest: [26.4-rc-2 26.4-rc-1 26.4-pre-3 26.4-pre-2 26.4-pre-1 26.4-snapshot-10 26.4-snapshot-9 26.4-snapshot-8]
+quilt: 452 Minecraft versions, newest: [26.4-pre-1 26.4-snapshot-10 26.4-snapshot-9 26.4-snapshot-8 26.4-snapshot-7 26.4-snapshot-6 26.4-snapshot-5 26.4-snapshot-4]

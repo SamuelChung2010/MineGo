@@ -1,0 +1,3 @@
+== Python install_minecraft_version(1.12.2) on the Go installation: 21.8s
+   files the Python library downloaded again: 192 by top-level directory: {'runtime': 192}
+   RESULT: apart from the Mojang Java runtime, the Go installation was complete and checksum-correct

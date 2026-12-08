@@ -1,0 +1,31 @@
+# 0001 UI 用 MyGo v1.0.0-beta.7 原生 UI，开发期锁定
+
+- 状态：已采纳
+- 日期：2026-12-08
+- 决定者：项目负责人（research/HANDOFF.md §3.1 D1、D2、D3、D7）
+
+## 背景
+
+MineGo 需要轻量、跨平台、纯 Go 的界面。MyGo（`github.com/egoist/mygo`）提供系统 WebView 与自绘原生 UI 两种窗口；
+v1.0.0-beta.7 新增 ZStack、Intrinsic Sizing、响应式 Grid，修复多项主线程死锁与窗口问题（据发布说明摘要）。
+
+## 决定
+
+- 使用 MyGo **原生 UI**（`WindowOptions.Content` + 包 `ui`），不使用 WebView 前端。
+- `go.mod` 精确锁定 `github.com/egoist/mygo v1.0.0-beta.7`，并以 `tool github.com/egoist/mygo/cmd/mygo` 锁定同版本 CLI
+  （`go tool mygo dev/build/vet`）。Go 工具链锁定 `toolchain go1.27.4`（MyGo beta.7 要求 Go ≥ 1.27.3）。
+- 只参考 beta.7 的源码、文档与示例（本机模块缓存：`go list -m -f '{{.Dir}}' github.com/egoist/mygo`），不混用 v0.x API。
+- 仅当新版本修复了阻塞问题时升级；升级是共享契约改动，PR 中写明修复的阻塞问题，并对 UI 做回归（`mygo migrate-ui`、`mygo vet`、界面测试、实机窗口）。
+
+## 理由
+
+纯 Go、无 cgo、可从任一平台交叉编译全部桌面目标；原生 UI 不依赖 WebView2/WebKitGTK，Linux 只需 GTK 4；
+自带无窗口的 `ui.NewTester` 与 `mygo vet`，满足“MyGo 原生 UI 基础测试”。Phase 0 已在 Windows 上验证界面测试与 vet 通过。
+
+## 放弃的方案
+
+WebView 前端（需要 Bun/Vite 工具链与 TypeScript 绑定，包体与依赖更重）；其他 Go GUI 框架（不在本项目评估范围，项目负责人已决定）。
+
+## 影响
+
+beta 版 API 可能变化，锁定版本把风险限制在主动升级时。GUI 代码集中在 `internal/gui`，Core 不受影响（ADR 0002）。

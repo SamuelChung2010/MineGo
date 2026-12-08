@@ -1,0 +1,40 @@
+_______________ coverage: platform win32, python 3.14.7-final-0 _______________
+
+Name                                                               Stmts   Miss  Cover
+--------------------------------------------------------------------------------------
+minecraft_launcher_lib\__init__.py                                     2      0   100%
+minecraft_launcher_lib\_helper.py                                    211     12    94%
+minecraft_launcher_lib\_internal_types\__init__.py                     0      0   100%
+minecraft_launcher_lib\_internal_types\forge_types.py                  5      0   100%
+minecraft_launcher_lib\_internal_types\helper_types.py                 5      0   100%
+minecraft_launcher_lib\_internal_types\install_types.py                3      0   100%
+minecraft_launcher_lib\_internal_types\mrpack_types.py                 6      0   100%
+minecraft_launcher_lib\_internal_types\runtime_types.py                7      0   100%
+minecraft_launcher_lib\_internal_types\shared_types.py                14      0   100%
+minecraft_launcher_lib\_internal_types\vanilla_launcher_types.py       3      0   100%
+minecraft_launcher_lib\command.py                                    132      3    98%
+minecraft_launcher_lib\exceptions.py                                  64      0   100%
+minecraft_launcher_lib\fabric.py                                      72      0   100%
+minecraft_launcher_lib\forge.py                                      135      0   100%
+minecraft_launcher_lib\install.py                                    126     15    88%
+minecraft_launcher_lib\java_utils.py                                  54      0   100%
+minecraft_launcher_lib\microsoft_account.py                          125      0   100%
+minecraft_launcher_lib\microsoft_types.py                             14      0   100%
+minecraft_launcher_lib\mod_loader\__init__.py                         61      0   100%
+minecraft_launcher_lib\mod_loader\_base.py                            24      7    71%
+minecraft_launcher_lib\mod_loader\_fabric.py                          25      0   100%
+minecraft_launcher_lib\mod_loader\_fabric_quilt_base.py               28      0   100%
+minecraft_launcher_lib\mod_loader\_forge.py                          124      2    98%
+minecraft_launcher_lib\mod_loader\_neoforge.py                        47      0   100%
+minecraft_launcher_lib\mod_loader\_quilt.py                           25      0   100%
+minecraft_launcher_lib\mrpack.py                                     106      0   100%
+minecraft_launcher_lib\natives.py                                     53      0   100%
+minecraft_launcher_lib\news.py                                        11      0   100%
+minecraft_launcher_lib\quilt.py                                       72      0   100%
+minecraft_launcher_lib\runtime.py                                    119      0   100%
+minecraft_launcher_lib\types.py                                       25      0   100%
+minecraft_launcher_lib\utils.py                                      101      0   100%
+minecraft_launcher_lib\vanilla_launcher.py                           131      0   100%
+--------------------------------------------------------------------------------------
+TOTAL                                                               1930     39    98%
+143 passed, 40 subtests passed in 34.41s

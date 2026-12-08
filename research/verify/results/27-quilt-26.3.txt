@@ -1,0 +1,34 @@
+### Quilt 26.3
+Quilt supports 26.3: true (err=<nil>)
+LoaderVersions(26.3): 310, first: [0.31.0-beta.6 0.30.2 0.31.0-beta.5 0.31.0-beta.4 0.31.0-beta.3 0.31.0-beta.2]
+LatestLoaderVersion(26.3) = "0.30.2" err=<nil>
+InstallerURL = https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/0.15.1/quilt-installer-0.15.1.jar
+  ..     2s  0 files finished, 0.0 MiB
+  ..     7s  4 files finished, 4.7 MiB
+Install(quilt 26.3) -> "quilt-loader-0.30.2-26.3" after 8.2s, err=<nil>
+progress: 15927 Status calls, 52 Download calls, 15798 Done calls; 5 files downloaded (44.2 MiB) in 8.2s
+phase transitions:
+     0.7s Installation complete
+     0.7s Installing Quilt
+     1.8s Installation complete
+     8.2s Installation complete
+executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+args: 40
+classpath entries: 84, missing: 0
+java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+  [  4.8s] [21:45:54] [main/INFO]: Loading Minecraft 26.3 with Quilt Loader 0.30.2
+  [ 38.3s] [21:46:28] [Render thread/INFO]: Setting user: MineGoTest
+  [ 38.5s] [21:46:28] [Render thread/INFO]: Backend library: LWJGL version 3.4.3-snapshot
+  [ 55.1s] SUCCESS MARKER: [21:46:45] [Render thread/INFO]: OpenAL initialized on device OpenAL Soft on 扬声器 (Realtek(R) Audio)
+RESULT launch quilt-loader-0.30.2-26.3: started (success marker after 55.1s), then stopped by the harness (102 output lines)
+== quilt-loader-0.30.2-26.3: go 41 parts, python 41 parts
+   arguments differ (- python, + go):
+     @@ -32,5 +32,5 @@
+      --clientId
+     -${clientid}
+     +0
+      --xuid
+     -${auth_xuid}
+     +0
+      --versionType
+   classpath: identical (84 entries, same order)

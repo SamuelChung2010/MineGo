@@ -1,0 +1,30 @@
+# 架构决策记录（ADR）
+
+记录**已经做出**的重要决定、理由和放弃的方案，让任何 Agent 不必重新讨论。状态：提议 / 已采纳 / 已替代（注明被哪一条替代）。
+新决定：复制下方模板，编号递增，作为共享契约改动走 PR（AGENTS.md §5）。项目负责人的决定以其原话或 Issue 链接为准。
+
+| 编号 | 决定 | 状态 |
+|---|---|---|
+| [0001](0001-mygo-native-ui-locked.md) | UI 用 MyGo v1.0.0-beta.7 原生 UI，开发期锁定 | 已采纳（项目负责人，2026-12-08） |
+| [0002](0002-core-independent-single-module.md) | Core 独立于 UI：单 Go module + 导入规则检查 | 已采纳（Phase 0） |
+| [0003](0003-reuse-strategy.md) | 方案 C：摘取已验证的 BSD-2 代码，自建 MineGo Core | 已采纳（项目负责人，2026-12-08） |
+| [0004](0004-event-aggregation-and-ui-rate-limit.md) | 事件总线后台聚合 + 订阅端限频 + 每批一次 Post | 已采纳（项目负责人确认方向，Phase 0 定细节） |
+| [0005](0005-github-issues-task-source.md) | GitHub Issues 是任务唯一来源；Issue 号即任务号；状态用标签 | 已采纳（Phase 0） |
+| [0006](0006-worktree-lifecycle.md) | 一任务一分支一工作树；devflow 管理；按 PR 判断合并 | 已采纳（Phase 0） |
+| [0007](0007-review-and-main-protection.md) | 共用 GitHub 身份下的审查记录；私有仓库的 main 保护替代流程 | 已采纳（Phase 0） |
+
+## 模板
+
+```markdown
+# NNNN 标题
+
+- 状态：提议 | 已采纳 | 已替代（→ NNNN）
+- 日期：YYYY-MM-DD
+- 决定者：
+
+## 背景
+## 决定
+## 理由
+## 放弃的方案
+## 影响
+```

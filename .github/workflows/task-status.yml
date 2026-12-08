@@ -1,0 +1,49 @@
+# Keeps a task's status label in step with its pull request, so nobody has to
+# remember: ready for review -> status:review, back to draft -> status:in-progress,
+# merged -> status:merged (cleanup pending). The issue is the one the task branch
+# names: task/012-slug -> #12. Closing without merging changes nothing: the
+# coordinator decides between paused and cancelled.
+name: Task status
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, converted_to_draft, closed]
+
+permissions:
+  issues: write
+  pull-requests: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Update the task's status label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          ACTION: ${{ github.event.action }}
+          MERGED: ${{ github.event.pull_request.merged }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          n=$(printf '%s' "$BRANCH" | sed -nE 's#^task/0*([0-9]+)-.*#\1#p')
+          if [ -z "$n" ]; then echo "Not a task branch: $BRANCH"; exit 0; fi
+          case "$ACTION" in
+            closed) [ "$MERGED" = "true" ] && status=merged || status="" ;;
+            opened|reopened|ready_for_review) [ "$DRAFT" = "true" ] && status=in-progress || status=review ;;
+            converted_to_draft) status=in-progress ;;
+            *) status="" ;;
+          esac
+          if [ -z "$status" ]; then echo "Nothing to change for $ACTION"; exit 0; fi
+          current=$(gh issue view "$n" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("status:"))] | join(" ")')
+          args=(--add-label "status:$status")
+          for l in $current; do
+            if [ "$l" != "status:$status" ]; then args+=(--remove-label "$l"); fi
+          done
+          gh issue edit "$n" --repo "$REPO" "${args[@]}"
+          if [ "$status" = "merged" ]; then
+            gh issue comment "$n" --repo "$REPO" --body "**Merged** via #$PR. Its owner now cleans up on the task's machine: \`go run ./tools/devflow cleanup $n -apply\` (removes the worktree and branches, closes this issue)."
+          fi
+          echo "#$n -> status:$status"

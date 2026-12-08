@@ -1,0 +1,9 @@
+executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-8\windows-x64\jdk8u514-b01-jre\bin\java.exe
+args: 26
+  classpath entry missing: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\libraries\net\java\jinput\jinput-platform\2.0.5\jinput-platform-2.0.5.jar
+classpath entries: 38, missing: 1
+java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-8\windows-x64\jdk8u514-b01-jre\bin\java.exe
+  [  1.3s] [21:30:34] [Client thread/INFO]: Setting user: MineGoTest
+  [  2.3s] [21:30:35] [Client thread/INFO]: LWJGL Version: 2.9.4
+  [  3.9s] SUCCESS MARKER: [21:30:36] [Thread-3/INFO]: OpenAL initialized.
+RESULT launch 1.12.2: started (success marker after 3.9s), then stopped by the harness (8 output lines)

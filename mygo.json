@@ -1,0 +1,9 @@
+{
+  "name": "MineGo Launcher",
+  "slug": "minego-launcher",
+  "identifier": "io.github.samuelchung2010.minego",
+  "version": "0.0.0",
+  "main": "./cmd/minego",
+  "out": "build",
+  "linux": { "webview": false }
+}

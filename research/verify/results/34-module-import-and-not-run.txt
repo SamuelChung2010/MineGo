@@ -1,0 +1,16 @@
+### go get of the evaluated module from a clean consumer module (captured from this session's run)
+consumer go.mod:
+module example.com/consumer
+
+go 1.27.4
+
+require github.com/syaniclauncher/minecraft-lib-golang v0.0.0-20261108184440-bcfeaa3584e4 // indirect
+
+program output (go run .): mcl.Version = 1.0.0 offline uuid: 5627dd98-e6be-3c21-b8a8-e92344183641
+
+### proxy.golang.org
+@v/list -> HTTP 200, empty body (no tagged versions)
+@latest -> {"Version":"v0.0.0-20261108184440-bcfeaa3584e4","Time":"2026-11-08T18:44:40Z", Origin.Hash bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e}
+
+### staticcheck / govulncheck
+NOT RUN: running these tools (go run honnef.co/go/tools/cmd/staticcheck@latest, golang.org/x/vuln/cmd/govulncheck@latest) was refused by the session's permission policy.

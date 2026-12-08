@@ -1,0 +1,47 @@
+### NeoForge 26.3
+NeoForge supports 26.3: true (err=<nil>)
+LoaderVersions(26.3): 115, first: [26.3.0.119 26.3.0.118 26.3.0.117 26.3.0.116 26.3.0.115 26.3.0.114]
+LatestLoaderVersion(26.3) = "26.3.0.119" err=<nil>
+InstallerURL = https://maven.neoforged.net/releases/net/neoforged/neoforge/26.3.0.119/neoforge-26.3.0.119-installer.jar
+  ..     2s  0 files finished, 0.0 MiB
+  ..    43s  1 files finished, 3.5 MiB
+  ..    48s  1 files finished, 3.5 MiB
+  ..    53s  1 files finished, 3.5 MiB
+Install(neoforge 26.3) -> "neoforge-26.3.0.119" after 53.9s, err=<nil>
+progress: 15968 Status calls, 46 Download calls, 15815 Done calls; 2 files downloaded (43.1 MiB) in 53.9s
+phase transitions:
+     2.2s Installation complete
+     2.7s Running installer
+    40.8s Installation complete
+    53.9s Installation complete
+executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+args: 50
+classpath entries: 101, missing: 0
+java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+  [  5.2s] [21:44:23] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Starting FancyModLoader version 12.0.17 (CLIENT in PROD)
+  [  5.2s] [21:44:23] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Game directory: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc
+  [  5.5s] [21:44:24] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Loading FML Early Services:
+  [  5.5s] [21:44:24] [main/INFO] [ne.ne.fm.lo.FMLLoader/]:  - libraries/net/neoforged/fancymodloader/earlydisplay/12.0.17/earlydisplay-12.0.17.jar
+  [  5.5s] [21:44:24] [main/INFO] [ne.ne.fm.lo.FMLLoader/]:  - libraries/net/neoforged/fancymodloader/loader/12.0.17/loader-12.0.17.jar
+  [ 10.2s] 		NeoForge 26.3.0.119 (neoforge)
+  [ 11.0s] [21:44:29] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.7 Source=file:/C:/Users/Zhong/AppData/Local/Temp/claude/s/298040556736/scratchpad/mc/libraries/net/fabricmc/sponge-mixin/0.17...
+  [ 11.1s] [21:44:29] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Loading FML Plugins:
+  [ 11.1s] [21:44:29] [main/INFO] [ne.ne.fm.lo.FMLLoader/]:  - ~libraries/net/neoforged/neoforge/26.3.0.119/neoforge-26.3.0.119-universal.jar > net.neoforged.neoforge-coremods-26.3.0.119.jar
+  [ 11.7s] [21:44:30] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Building game content classloader:
+  [ 11.8s] [21:44:30] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Built game content classloader in 80ms
+  [ 38.2s] [21:44:56] [modloading-worker-0/INFO] [ne.ne.ne.co.NeoForgeMod/NEOFORGE-MOD]: NeoForge mod loading, version 26.3.0.119, for MC 26.3
+  [ 40.2s] [21:44:58] [Render thread/INFO] [minecraft/Minecraft]: Setting user: MineGoTest
+  [ 40.6s] [21:44:59] [Render thread/INFO] [minecraft/Minecraft]: Backend library: LWJGL version 3.4.3+4
+  [ 58.3s] SUCCESS MARKER: [21:45:16] [Render thread/INFO] [mojang/Library]: OpenAL initialized on device OpenAL Soft on ÑïÉùÆ÷ (Realtek(R) Audio)
+RESULT launch neoforge-26.3.0.119: started (success marker after 58.3s), then stopped by the harness (111 output lines)
+== neoforge-26.3.0.119: go 51 parts, python 51 parts
+   arguments differ (- python, + go):
+     @@ -36,5 +36,5 @@
+      --clientId
+     -${clientid}
+     +0
+      --xuid
+     -${auth_xuid}
+     +0
+      --versionType
+   classpath: identical (101 entries, same order)

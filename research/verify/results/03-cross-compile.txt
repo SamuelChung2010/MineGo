@@ -1,0 +1,18 @@
+### cross-compile matrix: go build ./mcl ./examples/launch ./examples/login ./examples/modloader (CGO_ENABLED=0)
+OK   windows/amd64
+OK   windows/arm64
+OK   windows/386
+OK   linux/amd64
+OK   linux/arm64
+OK   linux/arm
+OK   linux/386
+OK   linux/riscv64
+OK   linux/loong64
+OK   darwin/amd64
+OK   darwin/arm64
+OK   freebsd/amd64
+
+### go vet per target OS
+vet OK linux/amd64
+vet OK darwin/arm64
+vet OK windows/arm64

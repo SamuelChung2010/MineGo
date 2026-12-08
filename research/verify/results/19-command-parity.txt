@@ -1,0 +1,62 @@
+== 1.12.2: go 27 parts, python 27 parts
+   arguments (path lists masked): identical
+   path list #1: identical after normalizing separators (38 entries, same order)
+== 26.3: go 39 parts, python 39 parts
+   arguments differ (- python, + go):
+     @@ -30,5 +30,5 @@
+      --clientId
+     -${clientid}
+     +0
+      --xuid
+     -${auth_xuid}
+     +0
+      --versionType
+   path list #1: identical after normalizing separators (75 entries, same order)
+== fabric-loader-0.20.1-26.3: go 42 parts, python 42 parts
+   arguments differ (- python, + go):
+     @@ -33,5 +33,5 @@
+      --clientId
+     -${clientid}
+     +0
+      --xuid
+     -${auth_xuid}
+     +0
+      --versionType
+   path list #1: identical after normalizing separators (82 entries, same order)
+== quilt-loader-0.30.2-26.3: go 41 parts, python 41 parts
+   arguments differ (- python, + go):
+     @@ -32,5 +32,5 @@
+      --clientId
+     -${clientid}
+     +0
+      --xuid
+     -${auth_xuid}
+     +0
+      --versionType
+   path list #1: identical after normalizing separators (84 entries, same order)
+== neoforge-26.3.0.119: go 51 parts, python 51 parts
+   arguments differ (- python, + go):
+     @@ -36,5 +36,5 @@
+      --clientId
+     -${clientid}
+     +0
+      --xuid
+     -${auth_xuid}
+     +0
+      --versionType
+   path list #1: identical after normalizing separators (101 entries, same order)
+== 1.20.1-forge-47.4.29: go 63 parts, python 63 parts
+   arguments differ (- python, + go):
+     @@ -42,5 +42,5 @@
+      --clientId
+     -${clientid}
+     +0
+      --xuid
+     -${auth_xuid}
+     +0
+      --userType
+   path list #1: identical after normalizing separators (94 entries, same order)
+   path list #2: identical after normalizing separators (8 entries, same order)
+== 1.12.2-forge-14.23.5.2864: go 29 parts, python 29 parts
+   arguments (path lists masked): identical
+   path list #1: identical after normalizing separators (57 entries, same order)

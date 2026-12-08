@@ -1,0 +1,66 @@
+### Forge 1.12.2 (legacy installer, spec 0)
+Forge supports 1.12.2: true (err=<nil>)
+LatestLoaderVersion(1.12.2) = "14.23.5.2864" err=<nil>
+InstallerURL = https://maven.minecraftforge.net/net/minecraftforge/forge/1.12.2-14.23.5.2864/forge-1.12.2-14.23.5.2864-installer.jar
+Install(forge 1.12.2) -> "1.12.2-forge-14.23.5.2864" after 12.8s, err=<nil>
+progress: 6957 Status calls, 85 Download calls, 6685 Done calls; 23 files downloaded (47.1 MiB) in 12.8s
+1.12.2-forge-14.23.5.2864.jar
+1.12.2-forge-14.23.5.2864.json
+natives
+executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-8\windows-x64\jdk8u514-b01-jre\bin\java.exe
+args: 28
+  classpath entry missing: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\libraries\net\java\jinput\jinput-platform\2.0.5\jinput-platform-2.0.5.jar
+classpath entries: 57, missing: 1
+java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-8\windows-x64\jdk8u514-b01-jre\bin\java.exe
+  [  1.3s] [21:53:52] [main/INFO] [LaunchWrapper]: Loading tweak class name net.minecraftforge.fml.common.launcher.FMLTweaker
+  [  1.3s] [21:53:52] [main/INFO] [LaunchWrapper]: Using primary tweak class name net.minecraftforge.fml.common.launcher.FMLTweaker
+  [  1.3s] [21:53:52] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.FMLTweaker
+  [  1.4s] [21:53:52] [main/INFO] [FML]: Forge Mod Loader version 14.23.5.2864 for Minecraft 1.12.2 loading
+  [  1.4s] [21:53:52] [main/INFO] [FML]: Java is OpenJDK 64-Bit Server VM, version 1.8.0_514, running on Windows 11:amd64:10.0, installed at C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\...
+  [  1.4s] [21:53:52] [main/WARN] [FML]: The coremod FMLCorePlugin (net.minecraftforge.fml.relauncher.FMLCorePlugin) is not signed!
+  [  1.4s] [21:53:52] [main/WARN] [FML]: The coremod FMLForgePlugin (net.minecraftforge.classloading.FMLForgePlugin) is not signed!
+  [  1.4s] [21:53:52] [main/INFO] [FML]: Searching C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\mods for mods
+  [  1.4s] [21:53:52] [main/INFO] [LaunchWrapper]: Loading tweak class name net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker
+  [  1.4s] [21:53:52] [main/INFO] [LaunchWrapper]: Loading tweak class name net.minecraftforge.fml.common.launcher.FMLDeobfTweaker
+  [  1.4s] [21:53:52] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker
+  [  1.5s] [21:53:52] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker
+  [  1.5s] [21:53:52] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.relauncher.CoreModManager$FMLPluginWrapper
+  [  3.8s] [21:53:54] [main/INFO] [FML]: Found valid fingerprint for Minecraft. Certificate fingerprint cd99959656f753dc28d863b46769f7f8fbaefcfc
+  [  3.8s] [21:53:54] [main/ERROR] [FML]: FML appears to be missing any signature data. This is not a good thing
+  [  3.8s] [21:53:54] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.relauncher.CoreModManager$FMLPluginWrapper
+  [  3.8s] [21:53:54] [main/INFO] [LaunchWrapper]: Calling tweak class net.minecraftforge.fml.common.launcher.FMLDeobfTweaker
+  [  5.6s] [21:53:56] [Client thread/INFO] [minecraft/Minecraft]: Setting user: MineGoTest
+  [  8.1s] [21:53:58] [Client thread/INFO] [minecraft/Minecraft]: LWJGL Version: 2.9.4
+  [  9.3s] [21:54:00] [Client thread/INFO] [FML]: Could not load splash.properties, will create a default one
+  [  9.3s] [21:54:00] [Client thread/INFO] [FML]: -- System Details --
+  [  9.3s] 	FML: 
+  [  9.3s] [21:54:00] [Client thread/INFO] [FML]: MinecraftForge v14.23.5.2864 Initialized
+  [  9.3s] [21:54:00] [Client thread/INFO] [FML]: Starts to replace vanilla recipe ingredients with ore ingredients.
+  [  9.4s] [21:54:00] [Client thread/INFO] [FML]: Invalid recipe found with multiple oredict ingredients in the same ingredient...
+  [  9.5s] [21:54:00] [Client thread/INFO] [FML]: Replaced 1227 ore ingredients
+  [  9.8s] [21:54:00] [Client thread/INFO] [FML]: Searching C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\mods for mods
+  [ 10.8s] [21:54:01] [Client thread/INFO] [FML]: Forge Mod Loader has identified 4 mods to load
+  [ 10.9s] [21:54:01] [Client thread/INFO] [FML]: Attempting connection with missing mods [minecraft, mcp, FML, forge] at CLIENT
+  [ 10.9s] [21:54:01] [Client thread/INFO] [FML]: Attempting connection with missing mods [minecraft, mcp, FML, forge] at SERVER
+  [ 11.2s] [21:54:01] [Client thread/INFO] [minecraft/SimpleReloadableResourceManager]: Reloading ResourceManager: Default, FMLFileResourcePack:Forge Mod Loader, FMLFileResourcePack:Minecraft Forge
+  [ 11.3s] [21:54:02] [Client thread/INFO] [FML]: Processing ObjectHolder annotations
+  [ 11.3s] [21:54:02] [Client thread/INFO] [FML]: Found 1168 ObjectHolder annotations
+  [ 11.3s] [21:54:02] [Client thread/INFO] [FML]: Identifying ItemStackHolder annotations
+  [ 11.3s] [21:54:02] [Client thread/INFO] [FML]: Found 0 ItemStackHolder annotations
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Configured a dormant chunk cache size of 0
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Applying holder lookups
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Holder lookups applied
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Applying holder lookups
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Holder lookups applied
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Applying holder lookups
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Holder lookups applied
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Applying holder lookups
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Holder lookups applied
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Injecting itemstacks
+  [ 11.4s] [21:54:02] [Client thread/INFO] [FML]: Itemstack injection complete
+  [ 11.7s] [21:54:02] [Thread-3/INFO] [FML]: Using sync timing. 200 frames of Display.update took 153735400 nanos
+  [ 13.8s] SUCCESS MARKER: [21:54:04] [Thread-5/INFO] [minecraft/SoundManager]: OpenAL initialized.
+RESULT launch 1.12.2-forge-14.23.5.2864: started (success marker after 13.8s), then stopped by the harness (100 output lines)
+== 1.12.2-forge-14.23.5.2864: go 29 parts, python 29 parts
+   arguments (path lists masked): identical
+   path list #1: identical after normalizing separators (57 entries, same order)

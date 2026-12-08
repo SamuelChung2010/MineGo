@@ -1,0 +1,28 @@
+forge-1.12.2-14.23.5.2864-installer.jar: spec=0 minecraft=1.12.2 processors=0 (client 0) data-keys=[]
+    placeholders used: []
+forge-1.20.1-47.4.29-installer.jar: spec=1 minecraft=1.20.1 processors=10 (client 6) data-keys=['BINPATCH', 'MAPPINGS', 'MCP_VERSION', 'MC_EXTRA', 'MC_EXTRA_SHA', 'MC_SLIM', 'MC_SLIM_SHA', 'MC_SRG', 'MC_UNPACKED', 'MERGED_MAPPINGS', 'MOJMAPS', 'PATCHED', 'PATCHED_SHA']
+    placeholders used: ['{BINPATCH}', '{INSTALLER}', '{LIBRARY_DIR}', '{MAPPINGS}', '{MC_EXTRA_SHA}', '{MC_EXTRA}', '{MC_SLIM_SHA}', '{MC_SLIM}', '{MC_SRG}', '{MC_UNPACKED}', '{MERGED_MAPPINGS}', '{MINECRAFT_JAR}', '{MINECRAFT_VERSION}', '{MOJMAPS}', '{PATCHED}', '{ROOT}', '{SIDE}']
+    !! {MINECRAFT_VERSION} used by: []
+    !! {LIBRARY_DIR} used by: []
+forge-26.3-66.0.0-installer.jar: spec=1 minecraft=26.3 processors=5 (client 1) data-keys=['BINPATCH', 'MC_UNPACKED', 'MC_UNPACKED_SHA', 'PATCHED', 'PATCHED_SHA']
+    placeholders used: ['{BINPATCH}', '{INSTALLER}', '{LIBRARY_DIR}', '{MC_UNPACKED_SHA}', '{MC_UNPACKED}', '{MINECRAFT_JAR}', '{MINECRAFT_VERSION}', '{PATCHED_SHA}', '{PATCHED}', '{ROOT}']
+    !! {MINECRAFT_VERSION} used by: []
+    !! {LIBRARY_DIR} used by: []
+neoforge-21.1.268-installer.jar: spec=1 minecraft=1.21.1 processors=10 (client 6) data-keys=['BINPATCH', 'MAPPINGS', 'MCP_VERSION', 'MC_EXTRA', 'MC_SLIM', 'MC_SRG', 'MC_UNPACKED', 'MERGED_MAPPINGS', 'MOJMAPS', 'PATCHED']
+    placeholders used: ['{BINPATCH}', '{INSTALLER}', '{LIBRARY_DIR}', '{MAPPINGS}', '{MC_EXTRA}', '{MC_SLIM}', '{MC_SRG}', '{MC_UNPACKED}', '{MERGED_MAPPINGS}', '{MINECRAFT_JAR}', '{MINECRAFT_VERSION}', '{MOJMAPS}', '{PATCHED}', '{ROOT}', '{SIDE}']
+    !! {MINECRAFT_VERSION} used by: []
+    !! {LIBRARY_DIR} used by: []
+neoforge-26.3.0.119-installer.jar: spec=1 minecraft=26.3 processors=2 (client 1) data-keys=['BINPATCH', 'MCP_VERSION', 'PATCHED']
+    placeholders used: ['{BINPATCH}', '{INSTALLER}', '{LIBRARY_DIR}', '{MINECRAFT_JAR}', '{MINECRAFT_VERSION}', '{PATCHED}', '{ROOT}']
+    !! {MINECRAFT_VERSION} used by: []
+    !! {LIBRARY_DIR} used by: []
+
+### where {MINECRAFT_VERSION} / {LIBRARY_DIR} occur
+forge-1.20.1-47.4.29-installer.jar: .serverJarPath = {LIBRARY_DIR}/net/minecraft/server/{MINECRAFT_VERSION}/server-{MINECRAFT_VERSION}.jar
+forge-1.20.1-47.4.29-installer.jar: processor sides: [(0, ['server']), (1, ['server']), (2, ['server']), (3, None), (4, None), (5, None), (6, ['client']), (7, ['server']), (8, None), (9, None)]
+forge-26.3-66.0.0-installer.jar: .serverJarPath = {LIBRARY_DIR}/net/minecraft/server/{MINECRAFT_VERSION}/server-{MINECRAFT_VERSION}-bundled.jar
+forge-26.3-66.0.0-installer.jar: processor sides: [(0, ['server']), (1, ['server']), (2, ['server']), (3, ['server']), (4, ['client'])]
+neoforge-21.1.268-installer.jar: .serverJarPath = {LIBRARY_DIR}/net/minecraft/server/{MINECRAFT_VERSION}/server-{MINECRAFT_VERSION}.jar
+neoforge-21.1.268-installer.jar: processor sides: [(0, ['server']), (1, ['server']), (2, ['server']), (3, None), (4, None), (5, None), (6, ['client']), (7, ['server']), (8, None), (9, None)]
+neoforge-26.3.0.119-installer.jar: .serverJarPath = {LIBRARY_DIR}/net/minecraft/server/{MINECRAFT_VERSION}/server-{MINECRAFT_VERSION}.jar
+neoforge-26.3.0.119-installer.jar: processor sides: [(0, ['server']), (1, None)]

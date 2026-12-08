@@ -1,0 +1,141 @@
+### 1.12.2: cancel after 6s
+  ..     1s  0 files finished, 0.0 MiB
+  >> cancelling after 6s
+Install(1.12.2) returned after 6.0s: err=context canceled
+progress: 110 Status calls, 97 Download calls, 38 Done calls; 34 files downloaded (22.6 MiB) in 6.0s
+phase transitions:
+     0.7s Checking 1.12.2.json
+     0.7s Downloading 1.12.2.json
+     1.2s Checking Libraries
+     1.2s Checking authlib-1.5.25.jar
+     1.3s Downloading oshi-core-1.1.jar
+     1.9s Checking librarylwjglopenal-20100824.jar
+     2.0s Downloading commons-logging-1.1.3.jar
+     2.1s Checking httpcore-4.3.2.jar
+     2.1s Downloading httpcore-4.3.2.jar
+     2.1s Checking lwjgl_util-2.9.4-nightly-20150209.jar
+     2.1s Downloading log4j-api-2.8.1.jar
+     2.3s Checking log4j-core-2.8.1.jar
+     2.3s Downloading log4j-core-2.8.1.jar
+     2.3s Checking lwjgl-2.9.4-nightly-20150209.jar
+     2.3s Downloading jna-4.4.0.jar
+     2.6s Checking jinput-platform-2.0.5-natives-windows.jar
+     2.6s Downloading jinput-platform-2.0.5-natives-windows.jar
+     3.0s Checking lwjgl-platform-2.9.4-nightly-20150209.jar
+     3.0s Downloading lwjgl-platform-2.9.4-nightly-20150209-natives-windows.jar
+     3.0s Checking netty-all-4.1.9.Final.jar
+     3.0s Downloading platform-3.4.0.jar
+     3.2s Checking commons-logging-1.1.3.jar
+     3.2s Downloading icu4j-core-mojang-51.2.jar
+     3.3s Checking commons-compress-1.8.1.jar
+     3.3s Downloading jopt-simple-5.0.3.jar
+     3.3s Checking httpcore-4.3.2.jar
+     3.4s Downloading codecjorbis-20101023.jar
+     3.4s Checking log4j-api-2.8.1.jar
+     3.4s Downloading libraryjavasound-20101123.jar
+     4.0s Checking jna-4.4.0.jar
+     4.1s Downloading commons-codec-1.10.jar
+     4.2s Checking log4j-core-2.8.1.jar
+     4.2s Downloading guava-21.0.jar
+     4.3s Checking commons-lang3-3.5.jar
+     4.4s Downloading commons-lang3-3.5.jar
+     4.5s Checking realms-1.10.22.jar
+     4.7s Downloading commons-io-2.5.jar
+     4.8s Checking text2speech-1.10.3.jar
+     4.8s Downloading text2speech-1.10.3-natives-windows.jar
+     4.9s Checking platform-3.4.0.jar
+     5.0s Downloading jutils-1.0.0.jar
+     5.0s Checking icu4j-core-mojang-51.2.jar
+     5.1s Downloading jinput-2.0.5.jar
+     5.1s Checking codecjorbis-20101023.jar
+     6.0s Downloading fastutil-7.1.0.jar
+InstalledVersions: []
+.incomplete marker present: true
+ERROR: context canceled
+
+### 1.12.2: second run to completion
+  ..     1s  0 files finished, 0.0 MiB
+  ..     6s  109 files finished, 26.6 MiB
+  ..    11s  162 files finished, 41.3 MiB
+  ..    16s  201 files finished, 42.0 MiB
+  ..    24s  219 files finished, 43.7 MiB
+  ..    29s  228 files finished, 46.4 MiB
+  ..    34s  283 files finished, 57.9 MiB
+  ..    39s  444 files finished, 69.2 MiB
+  ..    44s  553 files finished, 77.3 MiB
+  ..    49s  703 files finished, 91.1 MiB
+  ..    54s  831 files finished, 114.5 MiB
+  ..    59s  985 files finished, 118.1 MiB
+  ..    64s  1130 files finished, 132.7 MiB
+  ..    69s  1242 files finished, 136.6 MiB
+  ..    75s  1292 files finished, 140.2 MiB
+  ..    81s  1293 files finished, 149.9 MiB
+  ..    86s  1293 files finished, 149.9 MiB
+  ..    91s  1293 files finished, 149.9 MiB
+Install(1.12.2) returned after 93.7s: err=<nil>
+progress: 2665 Status calls, 2715 Download calls, 1329 Done calls; 1294 files downloaded (188.2 MiB) in 93.7s
+phase transitions:
+     0.0s Checking Libraries
+     0.0s Checking patchy-1.3.9.jar
+     0.0s Downloading jinput-platform-2.0.5.jar
+     0.0s Checking log4j-api-2.8.1.jar
+     1.6s Checking Assets
+     1.6s Downloading Assets 1.12.json
+     2.2s Checking Assets 79afbeabcdbb063cfa00d544dc00beac8543a581
+     2.2s Downloading Assets f9cdbb65d2ea10df9721c242215b9c1284d96f94
+     2.2s Checking Assets d5b2d34e0c07a6c09c1adb17a15e50a626a88bc1
+     2.3s Downloading Assets d5b2d34e0c07a6c09c1adb17a15e50a626a88bc1
+     2.8s Checking Assets dc0d32834ce77bfb03be6c9cfec2b2c1ce418ce4
+     2.8s Downloading Assets dc0d32834ce77bfb03be6c9cfec2b2c1ce418ce4
+     2.8s Checking Assets 23b4ddcc59bf23c4992e30123a4539a276c79593
+     2.8s Downloading Assets 23b4ddcc59bf23c4992e30123a4539a276c79593
+     2.8s Checking Assets 501b40b97ee55cb7a97943ee620aa05131089fc2
+     2.8s Downloading Assets 501b40b97ee55cb7a97943ee620aa05131089fc2
+     2.8s Checking Assets c287a19f5fed47344a0f1de7e5cffca9978bc890
+     2.8s Downloading Assets c287a19f5fed47344a0f1de7e5cffca9978bc890
+     2.8s Checking Assets ba03ef98d9acdfc6696f41ddec0d0c95cb289d16
+     2.8s Downloading Assets ba03ef98d9acdfc6696f41ddec0d0c95cb289d16
+     2.9s Checking Assets d04dd6d1f050353ef9e3ba9c45f407f831903c69
+     2.9s Downloading Assets c27a5dfd1f85834d0238273dfc7227b85776afc8
+     3.1s Checking Assets 2c20816632caecf75f00bb968f51847e3a982e75
+     3.1s Downloading Assets 2c20816632caecf75f00bb968f51847e3a982e75
+     3.1s Checking Assets 7d90eb9e088738c9ae7ad8b2951c7432a0d7cc44
+     3.1s Downloading Assets 7d90eb9e088738c9ae7ad8b2951c7432a0d7cc44
+     3.1s Checking Assets 74c2c4cd3ccc69adae111b684d8620ce59c305ba
+     3.1s Downloading Assets 74c2c4cd3ccc69adae111b684d8620ce59c305ba
+     3.1s Checking Assets 71462d1281c3f2e6ecbd0a2cf55b31b8d7f2798d
+     3.1s Downloading Assets 71462d1281c3f2e6ecbd0a2cf55b31b8d7f2798d
+     3.1s Checking Assets a2cfbea288280419ec0c8fb75d8ee5395536ac02
+     3.1s Downloading Assets a2cfbea288280419ec0c8fb75d8ee5395536ac02
+     3.2s Checking Assets db685fafb774a31072c6577a04a5693dba725155
+     3.2s Downloading Assets db685fafb774a31072c6577a04a5693dba725155
+     3.2s Checking Assets 2452c64a55eaef86bf1b668bb4d5f3b641cd8f25
+     3.2s Downloading Assets 59034eb696e186d973dcea0b162f01e38f1b4f31
+     3.2s Checking Assets 8f1ebe374148267ca84de16b3258d1bd1f6661ae
+     3.2s Downloading Assets 8f1ebe374148267ca84de16b3258d1bd1f6661ae
+     3.3s Checking Assets 404cc7f5169ec5d2947ffb1cad8b51d71c91d65d
+     3.3s Downloading Assets 404cc7f5169ec5d2947ffb1cad8b51d71c91d65d
+     3.3s Checking Assets 23360665fe34480dae0056e9f11ef6c47cc8e3df
+     3.3s Downloading Assets 23360665fe34480dae0056e9f11ef6c47cc8e3df
+     3.3s Checking Assets d00791807e913e57d58fd891cb4dd10186cfdf38
+     3.3s Downloading Assets d00791807e913e57d58fd891cb4dd10186cfdf38
+     3.3s Checking Assets cfb956ba9d26cbdacd16ef77d58764df783b2c7f
+     3.3s Downloading Assets cfb956ba9d26cbdacd16ef77d58764df783b2c7f
+     3.3s Checking Assets f111af513ba90b246a872e995f4b1722368899a9
+     3.3s Downloading Assets f111af513ba90b246a872e995f4b1722368899a9
+     3.4s Checking Assets f226beeaf9c566c377e7dac03c8e748ac34b5f99
+     3.4s Downloading Assets f226beeaf9c566c377e7dac03c8e748ac34b5f99
+     3.4s Checking Assets a8eb0b1ce4abb53334ab75be82dc465135c4a27a
+     3.4s Downloading Assets a8eb0b1ce4abb53334ab75be82dc465135c4a27a
+     3.4s Checking Assets 15bbaf7901d7abff12bb872ff88a6ad541f5227a
+     3.4s Downloading Assets 15bbaf7901d7abff12bb872ff88a6ad541f5227a
+     3.5s Checking Assets 38d4d36bbe40a48c3a8ef97735b59b37f013fd6e
+     3.5s Downloading Assets 38d4d36bbe40a48c3a8ef97735b59b37f013fd6e
+     3.5s Checking Assets 86cb1bb0c45625b18e00a64098cd425a38f6d3f2
+     3.5s Downloading Assets 86cb1bb0c45625b18e00a64098cd425a38f6d3f2
+     3.5s Checking Assets 4609ec723b4e724f44c653b82de40ec159d2eea1
+     3.5s Downloading Assets 4609ec723b4e724f44c653b82de40ec159d2eea1
+     3.5s Checking Assets 671ef0ae7b59014a2f637d7af6d781324ab6309f
+  ... 2198 more
+InstalledVersions: [1.12.2]
+.incomplete marker present: false

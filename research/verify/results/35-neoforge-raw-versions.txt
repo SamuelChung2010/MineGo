@@ -1,0 +1,15 @@
+### Raw NeoForge release versions (captured from this session; source:
+### https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge)
+total 1883
+year-based count 384
+26.1.0     n= 33 first=26.1.0.0-alpha.1+snapshot-1 last=26.1.0.19-beta
+26.1.1     n= 14 first=26.1.1.0-beta last=26.1.1.15-beta
+26.1.2     n=128 first=26.1.2.0-beta last=26.1.2.130
+26.2.0     n= 94 first=26.2.0.0-beta last=26.2.0.95
+26.3.0     n=115 first=26.3.0.0-beta last=26.3.0.119
+
+### Go port: mcl/neoforge.go:26  neoForgeVersionPattern = regexp.MustCompile(`^\d+\.\d+`)
+###          -> "26.1.0.x", "26.1.1.x", "26.1.2.x" all map to "26.1"
+### Python upstream 8.0: minecraft_launcher_lib/mod_loader/_neoforge.py:15 same regex,
+###          and _normalize_minecraft_version (lines 28-31) always prepends "1."
+###          -> every year-based NeoForge version maps to "1.26.x" (all broken)

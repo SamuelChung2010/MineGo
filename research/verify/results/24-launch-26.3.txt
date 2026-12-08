@@ -1,0 +1,8 @@
+executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+args: 38
+classpath entries: 75, missing: 0
+java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+  [ 35.1s] [21:40:28] [Render thread/INFO]: Setting user: MineGoTest
+  [ 35.4s] [21:40:28] [Render thread/INFO]: Backend library: LWJGL version 3.4.3+4
+  [ 54.3s] SUCCESS MARKER: [21:40:47] [Render thread/INFO]: OpenAL initialized on device OpenAL Soft on 扬声器 (Realtek(R) Audio)
+RESULT launch 26.3: started (success marker after 54.3s), then stopped by the harness (77 output lines)

@@ -1,0 +1,43 @@
+### MSA flows with canned service answers
+=== RUN   TestVerifyMSAHappyPathRequestShapes
+    zz_verify_msa_test.go:102: POST https://login.microsoftonline.com/consumers/oauth2/v2.0/token
+    zz_verify_msa_test.go:106:   token form: grant_type=authorization_code code=AUTH_CODE code_verifier=VERIFIER redirect_uri=http://localhost:8080/cb scope="XboxLive.signin offline_access"
+    zz_verify_msa_test.go:102: POST https://user.auth.xboxlive.com/user/authenticate
+    zz_verify_msa_test.go:111:   XBL RpsTicket=d=MS_AT
+    zz_verify_msa_test.go:102: POST https://xsts.auth.xboxlive.com/xsts/authorize
+    zz_verify_msa_test.go:102: POST https://api.minecraftservices.com/authentication/login_with_xbox
+    zz_verify_msa_test.go:113:   identityToken body={"identityToken":"XBL3.0 x=UHS123;XSTS_TOKEN"}
+    zz_verify_msa_test.go:102: GET https://api.minecraftservices.com/minecraft/profile
+    zz_verify_msa_test.go:115:   Authorization=Bearer MC_AT
+--- PASS: TestVerifyMSAHappyPathRequestShapes (0.00s)
+=== RUN   TestVerifyMSATypedErrors
+=== RUN   TestVerifyMSATypedErrors/azure_app_not_permitted_(403_from_login_with_xbox)
+    zz_verify_msa_test.go:173: returned error: POST https://api.minecraftservices.com/authentication/login_with_xbox: Forbidden: {"path":"/authentication/login_with_xbox","errorMessage":"Invalid app registration, see https://aka.ms/AppRegInfo for more information"}
+    zz_verify_msa_test.go:183: RESULT: errors.Is(err, azure app is not permitted to use the Minecraft API) == false -> a launcher cannot detect this case by type
+=== RUN   TestVerifyMSATypedErrors/account_does_not_own_Minecraft_(404_from_profile)
+    zz_verify_msa_test.go:173: returned error: GET https://api.minecraftservices.com/minecraft/profile: Not Found: {"path":"/minecraft/profile","errorType":"NOT_FOUND","error":"NOT_FOUND","errorMessage":"The server has not found anything matching the request URI","developerMessage":"The server has not found anything matching the request URI"}
+    zz_verify_msa_test.go:183: RESULT: errors.Is(err, account does not own Minecraft) == false -> a launcher cannot detect this case by type
+=== RUN   TestVerifyMSATypedErrors/invalid_refresh_token_(400_invalid_grant)
+    zz_verify_msa_test.go:173: returned error: POST https://login.live.com/oauth20_token.srf: Bad Request: {"error":"invalid_grant","error_description":"The provided value for the 'refresh_token' argument is not valid."}
+    zz_verify_msa_test.go:183: RESULT: errors.Is(err, invalid refresh token) == false -> a launcher cannot detect this case by type
+=== RUN   TestVerifyMSATypedErrors/account_without_Xbox_profile_(401_XErr_2148916233_from_XSTS)
+    zz_verify_msa_test.go:173: returned error: POST https://xsts.auth.xboxlive.com/xsts/authorize: Unauthorized: {"Identity":"0","XErr":2148916233,"Message":"","Redirect":"https://start.ui.xboxlive.com/CreateAccount"}
+--- FAIL: TestVerifyMSATypedErrors (0.00s)
+    --- FAIL: TestVerifyMSATypedErrors/azure_app_not_permitted_(403_from_login_with_xbox) (0.00s)
+    --- FAIL: TestVerifyMSATypedErrors/account_does_not_own_Minecraft_(404_from_profile) (0.00s)
+    --- FAIL: TestVerifyMSATypedErrors/invalid_refresh_token_(400_invalid_grant) (0.00s)
+    --- PASS: TestVerifyMSATypedErrors/account_without_Xbox_profile_(401_XErr_2148916233_from_XSTS) (0.00s)
+FAIL
+FAIL	github.com/syaniclauncher/minecraft-lib-golang/mcl	1.846s
+FAIL
+
+### proxy environment (separate process)
+=== RUN   TestVerifyProxyFromEnvironmentIgnored
+    zz_verify_net_test.go:47: control client (Proxy: http.ProxyFromEnvironment): body="via-proxy" proxy hits=1
+    zz_verify_net_test.go:50: mcl httpClient.Transport.Proxy == nil: true
+    zz_verify_net_test.go:54: mcl request error: Get "http://proxy-check.invalid/mcl": EOF
+    zz_verify_net_test.go:56: RESULT: the library did not use HTTP(S)_PROXY (proxy hits unchanged: 1)
+--- FAIL: TestVerifyProxyFromEnvironmentIgnored (0.49s)
+FAIL
+FAIL	github.com/syaniclauncher/minecraft-lib-golang/mcl	2.377s
+FAIL

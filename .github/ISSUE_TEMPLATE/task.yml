@@ -1,0 +1,68 @@
+name: 开发任务 / Task
+description: 一项可派给单个 Agent 的开发任务（docs/WORKFLOW.md §2）
+title: "[任务] "
+labels: ["type:task", "status:backlog"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        任务编号就是 Issue 编号；分支 `task/NNN-slug`，工作树 `MineGo-worktrees/NNN-slug`（由 `go run ./tools/devflow start` 创建）。
+        状态、负责 Agent、执行机器用标签表示（status:* / agent:* / machine:*），**不要写在正文里**，避免两处不一致。
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 这项任务完成后，什么事情变得可行？
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围
+      description: 要做什么、明确不做什么。
+    validations:
+      required: true
+  - type: textarea
+    id: deps
+    attributes:
+      label: 前置依赖
+      description: 依赖的任务编号（如 `#12, #14`），没有写“无”。依赖全部合并后任务才能进入 Ready。
+      value: 无
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: 允许修改的文件范围
+      description: 目录或文件 glob。范围外的修改（尤其共享契约：core/*.go 接口、go.mod、CI）须先得到协调者同意。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 可检查的条目；注明每条需要的验证级别（L0 编译 / L1 单元 / L2 集成 / L3 实机）。
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: 必须执行的测试
+      description: 命令与平台，例如 `go test -race ./core/download/...`（Windows + Linux）。
+    validations:
+      required: true
+  - type: textarea
+    id: refs
+    attributes:
+      label: 参考资料
+      description: 审计结论、复用清单条目（A1、B3…）、测试编号（T10…）、ADR。
+  - type: dropdown
+    id: suggested-agent
+    attributes:
+      label: 建议 Agent（协调者派单时以标签为准）
+      options: ["未定", "claude", "codex", "antigravity", "minimax", "human"]
+  - type: dropdown
+    id: suggested-machine
+    attributes:
+      label: 建议机器（协调者派单时以标签为准）
+      options: ["未定", "m1", "m2", "任意"]

@@ -1,0 +1,14 @@
+### install 26.3 (linux)
+Install(26.3) returned after 220.0s: err=<nil>
+progress: 10512 Status calls, 10830 Download calls, 5263 Done calls; 5206 files downloaded (642.9 MiB) in 220.0s
+InstalledVersions: [1.12.2 26.3]
+.incomplete marker present: false
+### launch 26.3 (linux, WSLg)
+  [  6.3s] FAILURE MARKER: Caused by: java.lang.ClassNotFoundException: org.lwjgl.sdl.SDLPlatform
+  [  7.8s] FAILURE MARKER: java.lang.NoClassDefFoundError: org/lwjgl/sdl/SDL
+  [  7.8s] FAILURE MARKER: Caused by: java.lang.ClassNotFoundException: org.lwjgl.sdl.SDL
+  [  7.8s] 	Backend library: LWJGL version 3.4.3+4
+  [  7.8s] FAILURE MARKER: 	SDL Platform: ~~ERROR~~ NoClassDefFoundError: org/lwjgl/sdl/SDLPlatform
+  [  7.8s] FAILURE MARKER: #@!@# Game crashed! Crash report saved to: #@!@# /tmp/minego-verify/mc/crash-reports/crash-2026-12-08_22.00.47-client.txt
+RESULT launch 26.3: failure marker (136 output lines)
+ERROR: game did not reach the success marker

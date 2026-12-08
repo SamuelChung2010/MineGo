@@ -1,0 +1,11 @@
+### same-path downloads, 60 iterations (no -race)
+=== RUN   TestVerifySamePathConcurrentDownloads
+    zz_verify_net_test.go:178: outcome "ok"                                     x57
+    zz_verify_net_test.go:178: outcome "other error: open <dir>\\libraries\\org\\lwjgl\\lwjgl\\3.3.3\\lwjgl-3.3.3.jar: The process cannot access the file because it is being used by another process." x3
+    zz_verify_net_test.go:180: max concurrent GETs of lwjgl-3.3.3.jar observed by the server: 4
+    zz_verify_net_test.go:181: installs that returned nil but left a wrong lwjgl-3.3.3.jar: 0
+    zz_verify_net_test.go:183: RESULT: 3 of 60 installs failed or left a corrupt file
+--- FAIL: TestVerifySamePathConcurrentDownloads (17.25s)
+FAIL
+FAIL	github.com/syaniclauncher/minecraft-lib-golang/mcl	19.113s
+FAIL

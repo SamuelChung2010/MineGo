@@ -1,0 +1,7 @@
+### evil-files.mrpack (SkipDependenciesInstall)
+InstallMrpack err=tried to place C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\evil\escaped-by-files.txt outside C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\evil\target
+ERROR: tried to place C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\evil\escaped-by-files.txt outside C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\evil\target
+### evil-overrides.mrpack (SkipDependenciesInstall)
+InstallMrpack err=tried to place C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\escaped-by-overrides.txt outside C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\evil\target
+ERROR: tried to place C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\escaped-by-overrides.txt outside C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\evil\target
+### files outside target after both runs:

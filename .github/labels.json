@@ -1,0 +1,40 @@
+[
+  { "name": "status:backlog", "color": "ededed", "description": "Planned; dependencies may be open. Not ready to assign." },
+  { "name": "status:ready", "color": "c2e0c6", "description": "Every dependency is merged; can be assigned." },
+  { "name": "status:assigned", "color": "bfdadc", "description": "Coordinator chose an agent and a machine; work not started." },
+  { "name": "status:in-progress", "color": "0e8a16", "description": "Owner works in the task worktree (devflow start)." },
+  { "name": "status:review", "color": "1d76db", "description": "PR ready for review (set by the Task status workflow)." },
+  { "name": "status:merged", "color": "5319e7", "description": "PR merged; worktree and branch cleanup pending." },
+  { "name": "status:cleanup", "color": "d4c5f9", "description": "devflow cleanup is removing the worktree and branches." },
+  { "name": "status:done", "color": "6f42c1", "description": "Merged and cleaned up; issue closed." },
+  { "name": "status:blocked", "color": "b60205", "description": "Cannot proceed: see the latest comment for what it waits on." },
+  { "name": "status:paused", "color": "fbca04", "description": "Handed off or stopped; branch pushed; waits for reassignment." },
+  { "name": "status:cancelled", "color": "000000", "description": "Will not be done; PR closed; cleanup removes the branch." },
+
+  { "name": "agent:claude", "color": "d97757", "description": "Owner: Claude" },
+  { "name": "agent:codex", "color": "10a37f", "description": "Owner: Codex" },
+  { "name": "agent:antigravity", "color": "4285f4", "description": "Owner: Antigravity" },
+  { "name": "agent:minimax", "color": "e4405f", "description": "Owner: MiniMax" },
+  { "name": "agent:human", "color": "333333", "description": "Owner: a person" },
+
+  { "name": "machine:m1", "color": "c5def5", "description": "Runs on m1 (docs/MACHINES.md)" },
+  { "name": "machine:m2", "color": "c5def5", "description": "Runs on m2 (docs/MACHINES.md)" },
+
+  { "name": "priority:p0", "color": "b60205", "description": "Alpha cannot ship without it" },
+  { "name": "priority:p1", "color": "d93f0b", "description": "Alpha should have it; cut if late" },
+  { "name": "priority:p2", "color": "fbca04", "description": "After Alpha" },
+
+  { "name": "phase:0", "color": "f9d0c4", "description": "Phase 0: engineering foundation" },
+  { "name": "phase:alpha", "color": "f9d0c4", "description": "First Alpha release (target 2026-12-11)" },
+  { "name": "phase:later", "color": "f9d0c4", "description": "After the first Alpha" },
+
+  { "name": "area:core", "color": "0052cc", "description": "MineGo Core (core/...)" },
+  { "name": "area:gui", "color": "0052cc", "description": "MyGo native UI (internal/gui, cmd/minego)" },
+  { "name": "area:infra", "color": "0052cc", "description": "CI, tools, repository, release" },
+  { "name": "area:docs", "color": "0052cc", "description": "Documentation and decisions" },
+
+  { "name": "type:task", "color": "e6e6e6", "description": "A unit of development work" },
+  { "name": "type:bug", "color": "d73a4a", "description": "Something does not work" },
+  { "name": "shared-contract", "color": "ff7619", "description": "Changes a shared contract (core API, go.mod, CI): coordinator approves first" },
+  { "name": "needs-real-machine", "color": "fef2c0", "description": "Acceptance needs a real GUI or Minecraft run (L3)" }
+]

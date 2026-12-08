@@ -1,0 +1,11 @@
+minecraft-launcher-lib 8.0
+[happy path]
+    returned profile name='TestPlayer'
+[azure app not permitted (403 from login_with_xbox)]
+    raised minecraft_launcher_lib.exceptions.AzureAppNotPermitted: It looks like your Azure App don't have the Permission to use the Minecraft API. Take a look at the Documentation for mo  -> typed exception OK
+[account does not own Minecraft (404 from profile)]
+    raised minecraft_launcher_lib.exceptions.AccountNotOwnMinecraft: This Account does not own Minecraft  -> typed exception OK
+[invalid refresh token (400 invalid_grant)]
+    raised minecraft_launcher_lib.exceptions.InvalidRefreshToken:   -> typed exception OK
+[account without Xbox profile (401 XErr 2148916233 from XSTS)]
+    raised builtins.KeyError: 'Token'

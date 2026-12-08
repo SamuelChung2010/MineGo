@@ -1,0 +1,30 @@
+name: 缺陷 / Bug
+description: 某个功能不按预期工作
+title: "[缺陷] "
+labels: ["type:bug", "status:backlog"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 发生了什么，期望是什么。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 版本、加载器、平台（OS/架构）、MineGo 提交号。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 贴相关日志。**先删除访问令牌、账户信息和本机路径中的个人信息。**
+      render: text
+  - type: dropdown
+    id: level
+    attributes:
+      label: 在哪一级验证中发现
+      options: ["L1 单元测试", "L2 集成测试", "L3 实机运行", "用户反馈"]

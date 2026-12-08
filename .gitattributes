@@ -1,0 +1,22 @@
+# Line endings: LF in the repository and in every working tree, on every OS.
+# (The Git for Windows default core.autocrlf=true turned upstream test data into
+# CRLF during the evaluation and broke 23 hash checks; see research/HANDOFF.md §6.)
+* text=auto eol=lf
+
+# Windows command scripts need CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Test fixtures are byte-exact: their hashes are checked, so never convert them.
+**/testdata/** -text
+
+# The audit archive is evidence: keep its bytes exactly as recorded.
+research/** -text
+
+# Binary assets.
+*.png  binary
+*.ico  binary
+*.icns binary
+*.jpg  binary
+*.gif  binary
+*.webp binary

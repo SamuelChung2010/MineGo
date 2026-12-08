@@ -1,0 +1,22 @@
+### Forge processor runner (fake installer, real javac/java)
+=== RUN   TestVerifyForgeProcessorPlaceholdersAndRelativeDirectory
+    zz_verify_forge_test.go:154: absolute directory: install OK; arguments the processor received:
+        C:\Users\Zhong\AppData\Local\Temp\TestVerifyForgeProcessorPlaceholdersAndRelativeDirectory3717787256\002\report-absolute.txt
+        C:\Users\Zhong\AppData\Local\Temp\TestVerifyForgeProcessorPlaceholdersAndRelativeDirectory3717787256\003\versions\1.20.1\1.20.1.jar
+        client
+        C:\Users\Zhong\AppData\Local\Temp\minecraft-lib-golang-2713046195\root
+        C:\Users\Zhong\AppData\Local\Temp\minecraft-lib-golang-2713046195\client.lzma
+        C:\Users\Zhong\AppData\Local\Temp\TestVerifyForgeProcessorPlaceholdersAndRelativeDirectory3717787256\003\libraries\net\minecraft\client\1.20.1-20230612.114412\client-1.20.1-20230612.114412-mappings.txt
+        {MINECRAFT_VERSION}
+        {LIBRARY_DIR}
+        C:\Users\Zhong\AppData\Local\Temp\TestVerifyForgeProcessorPlaceholdersAndRelativeDirectory3717787256\003\libraries\verify\proc\1.0\proc-1.0.jar
+    zz_verify_forge_test.go:157: RESULT: placeholder {MINECRAFT_VERSION} was passed to the processor unreplaced
+    zz_verify_forge_test.go:157: RESULT: placeholder {LIBRARY_DIR} was passed to the processor unreplaced
+    zz_verify_forge_test.go:179: RESULT: relative directory ".minecraft": Forge install failed:
+            external program failed: C:\Program Files\Common Files\Oracle\Java\javapath\java.exe -cp .minecraft\libraries\verify\proc\1.0\proc-1.0.jar Proc C:\Users\Zhong\AppData\Local\Temp\TestVerifyForgeProcessorPlaceholdersAndRelativeDirectory3717787256\002\report-relative.txt .minecraft\versions\1.20.1\1.20.1.jar client C:\Users\Zhong\AppData\Local\Temp\minecraft-lib-golang-1961630937\root C:\Users\Zhong\AppData\Local\Temp\minecraft-lib-golang-1961630937\client.lzma .minecraft\libraries\net\minecraft\client\1.20.1-20230612.114412\client-1.20.1-20230612.114412-mappings.txt {MINECRAFT_VERSION} {LIBRARY_DIR} .minecraft\libraries\verify\proc\1.0\proc-1.0.jar: exit status 1
+            program output: Error: Could not find or load main class Proc
+        Caused by: java.lang.ClassNotFoundException: Proc
+--- FAIL: TestVerifyForgeProcessorPlaceholdersAndRelativeDirectory (1.85s)
+FAIL
+FAIL	github.com/syaniclauncher/minecraft-lib-golang/mcl	3.604s
+FAIL

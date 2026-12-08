@@ -1,0 +1,26 @@
+### same-path downloads, progress callbacks, cancellation, SkipChecks (no -race)
+=== RUN   TestVerifySamePathConcurrentDownloads
+    zz_verify_net_test.go:181: outcome "ok"                                     x24
+    zz_verify_net_test.go:181: outcome "other error: open C:\\Users\\Zhong\\AppData\\Local\\Temp\\TestVerifySamePathConcurrentDownloads2536378231\\024\\libraries\\org\\lwjgl\\lwjgl\\3.3.3\\lwjgl-3.3.3.jar: The pro" x1
+    zz_verify_net_test.go:183: max concurrent GETs of lwjgl-3.3.3.jar observed by the server: 4
+    zz_verify_net_test.go:184: installs that returned nil but left a wrong lwjgl-3.3.3.jar: 0
+    zz_verify_net_test.go:186: RESULT: 1 of 25 installs failed or left a corrupt file
+--- FAIL: TestVerifySamePathConcurrentDownloads (6.37s)
+=== RUN   TestVerifyProgressCallbacks
+    zz_verify_net_test.go:259: assets=400  Status calls=806  Download calls=802  Done calls=400
+    zz_verify_net_test.go:260: max callbacks running at the same time: 12
+    zz_verify_net_test.go:261: Done values that went backwards: 43 (last value 400)
+--- PASS: TestVerifyProgressCallbacks (2.54s)
+=== RUN   TestVerifyCancellation
+    zz_verify_net_test.go:311: Install returned after 534ms with err=context canceled (errors.Is Canceled: true)
+    zz_verify_net_test.go:312: assets served before cancel: 22/300; .incomplete marker present: true; listed as installed: 0
+    zz_verify_net_test.go:319: re-run completed in 3.97s; marker removed: true
+--- PASS: TestVerifyCancellation (4.72s)
+=== RUN   TestVerifySkipChecksIgnoresIncompleteMarker
+    zz_verify_net_test.go:372: InstallWithOptions(SkipChecks) on a version marked .incomplete returned: <nil>
+    zz_verify_net_test.go:373: InstalledVersions lists it: false; required library present: false
+    zz_verify_net_test.go:375: RESULT: SkipChecks reports success for an installation that is marked incomplete and misses a library
+--- FAIL: TestVerifySkipChecksIgnoresIncompleteMarker (0.01s)
+FAIL
+FAIL	github.com/syaniclauncher/minecraft-lib-golang/mcl	15.439s
+FAIL

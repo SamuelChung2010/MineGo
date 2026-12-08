@@ -1,0 +1,74 @@
+### go test -race ./... (CGO_ENABLED=1, gcc ucrt64)
+?   	github.com/syaniclauncher/minecraft-lib-golang/examples/launch	[no test files]
+?   	github.com/syaniclauncher/minecraft-lib-golang/examples/login	[no test files]
+?   	github.com/syaniclauncher/minecraft-lib-golang/examples/modloader	[no test files]
+ok  	github.com/syaniclauncher/minecraft-lib-golang/mcl	2.599s
+ok  	github.com/syaniclauncher/minecraft-lib-golang/tests	3.105s
+exit=0
+
+### coverage of package mcl from both test packages
+ok  	github.com/syaniclauncher/minecraft-lib-golang/mcl	1.700s	coverage: 1.0% of statements in ./mcl
+ok  	github.com/syaniclauncher/minecraft-lib-golang/tests	2.120s	coverage: 35.7% of statements in ./mcl
+exit=0
+github.com/syaniclauncher/minecraft-lib-golang/mcl/errors.go:103:		Unwrap					0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/errors.go:52:		Error					0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/errors.go:66:		Error					0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/errors.go:80:		Error					0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/errors.go:95:		Error					0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/exec_windows.go:12:		hideWindow				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/fabric.go:109:		LatestLoaderVersion			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/fabric.go:133:		InstallerURL				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/fabric.go:143:		Install					0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/fabric.go:152:		installProfile				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/fabric.go:52:		isStable				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/fabric.go:60:		MinecraftVersions			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/fabric.go:77:		LoaderVersions				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/fabric.go:95:		IsMinecraftVersionSupported		0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:111:		IsMinecraftVersionSupported		0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:126:		LatestLoaderVersion			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:150:		InstallerURL				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:156:		Install					0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:164:		installForge				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:266:		readForgeInstallProfile			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:285:		writeForgeVersionJSON			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:318:		runForgeProcessors			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:399:		runCommand				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:419:		javaExecutable				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:435:		containsString				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:446:		extractFileFromZip			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:479:		jarMainClass				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:57:			MinecraftVersions			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/forge.go:91:			LoaderVersions				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/install.go:525:		copyFile				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/java.go:109:			searchJavaDirectory			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/java.go:26:			JavaInformation				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/java.go:75:			FindSystemJavaVersions			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/java.go:96:			FindSystemJavaVersionsInformation	0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/manifest.go:219:		Manifest				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/manifest.go:228:		LatestVersions				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/manifest.go:237:		VersionList				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/manifest.go:297:		AvailableVersions			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/manifest.go:321:		IsVersionValid				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/manifest.go:339:		IsVanillaVersion			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/modloader.go:144:		parseMavenMetadata			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/modloader.go:157:		matchXMLTag				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/modloader.go:167:		matchXMLTags				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/modloader.go:188:		versionChunks				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/modloader.go:207:		compareVersions				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/modloader.go:232:		compareInt				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/modloader.go:245:		sortVersionsNewestFirst			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/modloader.go:85:		installModLoader			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/msa.go:171:			CompleteLogin				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/msa.go:194:			CompleteRefresh				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/msa.go:225:			getAuthorizationToken			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/msa.go:251:			refreshAuthorizationToken		0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/msa.go:276:			getMinecraftToken			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/msa.go:336:			getProfile				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/msa.go:374:			getJSON					0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/msa.go:406:			postForm				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/neoforge.go:118:		IsMinecraftVersionSupported		0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/neoforge.go:133:		LatestLoaderVersion			0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/neoforge.go:157:		InstallerURL				0.0%
+github.com/syaniclauncher/minecraft-lib-golang/mcl/neoforge.go:162:		Install					0.0%
+...
+total:										(statements)				35.8%

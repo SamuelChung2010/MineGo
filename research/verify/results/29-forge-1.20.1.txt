@@ -1,0 +1,128 @@
+Forge supports 1.20.1: true (err=<nil>)
+LoaderVersions(1.20.1): 138, first: [47.4.29 47.4.28 47.4.27 47.4.26 47.4.25 47.4.24]
+LatestLoaderVersion(1.20.1) = "47.4.29" err=<nil>
+InstallerURL = https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.29/forge-1.20.1-47.4.29-installer.jar
+  ..     1s  0 files finished, 0.0 MiB
+  ..     6s  60 files finished, 35.7 MiB
+  ..    12s  133 files finished, 60.6 MiB
+  ..    17s  204 files finished, 73.3 MiB
+  ..    22s  277 files finished, 92.6 MiB
+  ..    27s  417 files finished, 116.1 MiB
+  ..    32s  507 files finished, 120.7 MiB
+  ..    37s  604 files finished, 151.3 MiB
+  ..    42s  755 files finished, 187.1 MiB
+  ..    47s  878 files finished, 193.4 MiB
+  ..    52s  997 files finished, 221.4 MiB
+  ..    58s  1092 files finished, 242.9 MiB
+  ..    63s  1235 files finished, 247.9 MiB
+  ..    68s  1356 files finished, 274.6 MiB
+  ..    73s  1518 files finished, 282.3 MiB
+  ..    78s  1575 files finished, 300.0 MiB
+  ..    83s  1689 files finished, 324.9 MiB
+  ..    88s  1835 files finished, 331.1 MiB
+  ..    93s  1867 files finished, 332.4 MiB
+  ..    98s  1937 files finished, 349.2 MiB
+  ..   103s  2026 files finished, 369.8 MiB
+  ..   108s  2159 files finished, 420.4 MiB
+  ..   113s  2300 files finished, 440.6 MiB
+  ..   119s  2411 files finished, 475.2 MiB
+  ..   124s  2412 files finished, 497.2 MiB
+  ..   129s  2413 files finished, 539.0 MiB
+  ..   134s  2461 files finished, 560.0 MiB
+Install(forge 1.20.1) -> "1.20.1-forge-47.4.29" after 186.4s, err=<nil>
+progress: 21306 Status calls, 5426 Download calls, 18425 Done calls; 2476 files downloaded (584.2 MiB) in 186.4s
+phase transitions:
+     0.9s Checking 1.20.1.json
+     0.9s Downloading 1.20.1.json
+     1.4s Checking Libraries
+     1.4s Checking oshi-core-6.2.2.jar
+     1.4s Downloading oshi-core-6.2.2.jar
+     1.4s Checking lwjgl-stb-3.3.1.jar
+     1.4s Downloading slf4j-api-2.0.1.jar
+     1.4s Checking lwjgl-opengl-3.3.1.jar
+     1.4s Downloading lwjgl-stb-3.3.1.jar
+     1.4s Checking lwjgl-stb-3.3.1.jar
+     1.4s Downloading lwjgl-stb-3.3.1.jar
+     1.4s Checking lwjgl-stb-3.3.1.jar
+     1.4s Downloading lwjgl-opengl-3.3.1.jar
+     2.2s Checking slf4j-api-2.0.1.jar
+     2.3s Downloading lwjgl-tinyfd-3.3.1.jar
+     2.3s Checking lwjgl-stb-3.3.1-natives-windows-x86.jar
+     2.3s Downloading lwjgl-stb-3.3.1-natives-windows-x86.jar
+     2.4s Checking lwjgl-stb-3.3.1.jar
+     2.4s Downloading lwjgl-stb-3.3.1.jar
+     2.4s Checking lwjgl-glfw-3.3.1-natives-windows-x86.jar
+     2.4s Downloading lwjgl-glfw-3.3.1-natives-windows-x86.jar
+     2.4s Checking lwjgl-stb-3.3.1-natives-windows-arm64.jar
+     2.4s Downloading lwjgl-stb-3.3.1-natives-windows-arm64.jar
+     2.4s Checking gson-2.10.jar
+     2.5s Downloading failureaccess-1.0.1.jar
+     2.6s Checking lwjgl-opengl-3.3.1-natives-windows.jar
+     2.6s Downloading lwjgl-opengl-3.3.1-natives-windows.jar
+     2.6s Checking lwjgl-opengl-3.3.1.jar
+     2.6s Downloading lwjgl-opengl-3.3.1.jar
+     2.6s Checking oshi-core-6.2.2.jar
+     2.6s Downloading lwjgl-opengl-3.3.1-natives-windows-x86.jar
+     2.6s Checking guava-31.1-jre.jar
+     2.6s Downloading guava-31.1-jre.jar
+     2.6s Checking icu4j-71.1.jar
+     2.6s Downloading icu4j-71.1.jar
+     2.7s Checking authlib-4.0.43.jar
+     2.7s Downloading authlib-4.0.43.jar
+     2.7s Checking blocklist-1.0.10.jar
+     2.7s Downloading brigadier-1.1.8.jar
+     2.7s Checking datafixerupper-6.0.8.jar
+     2.8s Downloading datafixerupper-6.0.8.jar
+     2.8s Checking logging-1.1.1.jar
+     2.8s Downloading logging-1.1.1.jar
+     2.8s Checking failureaccess-1.0.1.jar
+     2.8s Downloading text2speech-1.17.9.jar
+     2.8s Checking commons-codec-1.15.jar
+     2.8s Downloading commons-codec-1.15.jar
+     2.9s Checking commons-io-2.11.0.jar
+     2.9s Downloading commons-io-2.11.0.jar
+     2.9s Checking commons-logging-1.2.jar
+     2.9s Downloading commons-logging-1.2.jar
+     2.9s Checking netty-buffer-4.1.82.Final.jar
+     2.9s Downloading netty-buffer-4.1.82.Final.jar
+     3.0s Checking netty-codec-4.1.82.Final.jar
+     3.0s Downloading netty-codec-4.1.82.Final.jar
+     3.2s Checking guava-31.1-jre.jar
+     3.3s Downloading netty-common-4.1.82.Final.jar
+     3.5s Checking authlib-4.0.43.jar
+     3.5s Downloading netty-handler-4.1.82.Final.jar
+     3.5s Checking logging-1.1.1.jar
+     3.5s Downloading netty-resolver-4.1.82.Final.jar
+  ... 4795 more
+exit=0
+executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-17\windows-x64\jdk-17.0.21.1+2-jre\bin\java.exe
+args: 62
+classpath entries: 94, missing: 0
+java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-17\windows-x64\jdk-17.0.21.1+2-jre\bin\java.exe
+  [  4.7s] [21:52:32] [main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, MineGoTest, --version, 1.20.1-forge-47.4.29, --gameDir, C:\Users\Zhong\AppData\Local\Temp\claude\s\298040...
+  [  5.0s] [21:52:32] [main/WARN] [ne.mi.fm.lo.FMLConfig/CORE]: Configuration file C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\config\fml.toml is not correct. Correcting
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowFBScale] was corrected from null to 1
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowSkipGLVersions] was corrected from null to []
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowLogHelpMessage] was corrected from null to true
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowSquir] was corrected from null to false
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowShowCPU] was corrected from null to false
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyLoadingScreenTheme] was corrected from  to null
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [dependencyOverrides] was corrected from SimpleCommentedConfig:{} to null
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [disableConfigWatcher] was corrected from false to null
+  [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [debugOpenGl] was corrected from false to null
+  [ 17.1s] [21:52:44] [Render thread/INFO] [minecraft/Minecraft]: Setting user: MineGoTest
+  [ 17.2s] [21:52:44] [Render thread/INFO] [minecraft/Minecraft]: Backend library: LWJGL version 3.3.1 build 7
+  [ 17.6s] [21:52:45] [modloading-worker-0/INFO] [ne.mi.co.ForgeMod/FORGEMOD]: Forge mod loading, version 47.4.29, for MC 1.20.1 with MCP 20230612.114412
+  [ 22.5s] SUCCESS MARKER: [21:52:50] [Render thread/INFO] [mojang/Library]: OpenAL initialized on device OpenAL Soft on ÑïÉùÆ÷ (Realtek(R) Audio)
+RESULT launch 1.20.1-forge-47.4.29: started (success marker after 22.5s), then stopped by the harness (112 output lines)
+== 1.20.1-forge-47.4.29: go 63 parts, python 63 parts
+   arguments differ (- python, + go):
+     @@ -42,5 +42,5 @@
+      --clientId
+     -${clientid}
+     +0
+      --xuid
+     -${auth_xuid}
+     +0
+      --userType
+   classpath: identical (8 entries, same order)

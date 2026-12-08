@@ -1,0 +1,13 @@
+### go build ./...
+exit=0
+### go vet ./...
+exit=0
+### gofmt -l
+exit=0
+### go test ./... -count=1
+?   	github.com/syaniclauncher/minecraft-lib-golang/examples/launch	[no test files]
+?   	github.com/syaniclauncher/minecraft-lib-golang/examples/login	[no test files]
+?   	github.com/syaniclauncher/minecraft-lib-golang/examples/modloader	[no test files]
+ok  	github.com/syaniclauncher/minecraft-lib-golang/mcl	1.346s
+ok  	github.com/syaniclauncher/minecraft-lib-golang/tests	1.885s
+exit=0

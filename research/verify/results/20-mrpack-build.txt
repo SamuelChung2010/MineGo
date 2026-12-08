@@ -1,0 +1,21 @@
+good.mrpack: {
+  "required": {
+    "project": "fabric-api",
+    "version": "0.169.0+26.3",
+    "filename": "fabric-api-0.169.0+26.3.jar",
+    "url": "https://cdn.modrinth.com/data/P7dR8mSH/versions/nhe4QKNC/fabric-api-0.169.0%2B26.3.jar",
+    "sha1": "c44058a55280aea963774abe2861bdb21a22620f",
+    "sha512": "de3cf06d71059aeaf57f8e24ef32ca32316ef0d97b499998797807c30d87509868dad221d752658d50f0a4940342cd4dbe11ded3aa7a04b8c9c3c2c2c86b6772",
+    "size": 1830910
+  },
+  "optional": {
+    "project": "modmenu",
+    "version": "21.0.2",
+    "filename": "modmenu-21.0.2.jar",
+    "url": "https://cdn.modrinth.com/data/mOgUt4GM/versions/Gu63yAGP/modmenu-21.0.2.jar",
+    "sha1": "6c28c979161e173bf4225acf61c9d67813e02402",
+    "sha512": "981670d772d33c463f817d7c93b2197ff3aad482a891795c12ce1d58f9415df436844f6ac8ebad48c15ec450e52c35964dd303aef8bcd53ff773104e0760688d",
+    "size": 864098
+  }
+}
+wrote evil-files.mrpack and evil-overrides.mrpack

@@ -1,0 +1,36 @@
+### good.mrpack -> C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\instances\verifypack (no optional files)
+mrpack: {Name:MineGo Verify Pack Summary:Evaluation modpack VersionID:0.1.0 FormatVersion:1 MinecraftVersion:26.3 OptionalFiles:[mods/modmenu-21.0.2.jar]}
+MrpackLaunchVersion: "fabric-loader-0.20.1-26.3" err=<nil>
+InstallMrpack err=<nil>
+progress: 21233 Status calls, 3 Download calls, 21059 Done calls; 1 files downloaded (1.7 MiB) in 10.0s
+phase transitions:
+     1.0s Extracting overrides
+     1.0s Extract overrides/config/minego-verify.txt
+     1.0s Extract client-overrides/config/minego-client.txt
+     1.0s Extract overrides/empty.txt
+     1.0s Installing Minecraft 26.3
+     3.1s Installation complete
+     3.1s Installing fabric 0.20.1 for Minecraft 26.3
+     5.4s Installation complete
+     5.4s Installing Fabric
+     7.9s Installation complete
+    10.0s Installation complete
+### files in instance:
+config/minego-client.txt
+config/minego-verify.txt
+empty.txt
+mods/fabric-api-0.169.0+26.3.jar
+java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+  [  5.3s] [21:47:20] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.20.1
+  [ 47.9s] [21:48:03] [Render thread/INFO]: Setting user: MineGoTest
+  [ 51.5s] [21:48:06] [Render thread/INFO]: Backend library: LWJGL version 3.4.3-snapshot
+  [ 69.4s] SUCCESS MARKER: [21:48:24] [Render thread/INFO]: OpenAL initialized on device OpenAL Soft on 扬声器 (Realtek(R) Audio)
+RESULT launch fabric-loader-0.20.1-26.3: started (success marker after 69.4s), then stopped by the harness (136 output lines)
+### mods reported by Fabric:
+[21:47:21] [main/INFO]: Loading 50 mods:
+	- fabric-api 0.169.0+26.3
+	   |-- fabric-advancement-api-v1 1.0.4+12f409e25d
+	   |-- fabric-api-base 2.1.1+83db0abb5d
+	   |-- fabric-api-lookup-api-v1 2.0.27+3434d6d95d
+	   |-- fabric-biome-api-v1 20.2.3+423307765d
+	   |-- fabric-block-api-v1 3.1.3+12f409e25d

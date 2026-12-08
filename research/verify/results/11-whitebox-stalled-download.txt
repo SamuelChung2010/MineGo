@@ -1,0 +1,7 @@
+### stalled body (server sends 7 of 1048576 bytes, then nothing)
+=== RUN   TestVerifyStalledDownloadHasNoTimeout
+    zz_verify_net_test.go:351: RESULT: download still blocked after 45s without a context deadline (no read/stall timeout)
+    zz_verify_net_test.go:355: after cancel it returned in 1ms: context canceled
+--- PASS: TestVerifyStalledDownloadHasNoTimeout (45.01s)
+PASS
+ok  	github.com/syaniclauncher/minecraft-lib-golang/mcl	46.693s
