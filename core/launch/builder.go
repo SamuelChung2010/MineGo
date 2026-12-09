@@ -8,7 +8,10 @@
 // selected by meta.SelectLibraries; placeholders are expanded in one pass; the
 // Java executable, the account and the launcher name are options without
 // hidden defaults; the logging configuration is always passed; memory, extra
-// JVM arguments and fullscreen are added.
+// JVM arguments and fullscreen are added; the library path and the classpath
+// are added where the version's JVM arguments do not set them; each classpath
+// entry comes once; ${game_assets} follows the installer's layout of the
+// old asset indexes instead of always naming assets/virtual/legacy.
 
 package launch
 
@@ -41,7 +44,8 @@ func (e *buildError) Retryable() bool { return false }
 var (
 	// ErrInvalidVersion means the version cannot be launched as it is: it
 	// has no main class, or names a file (its jar, its logging
-	// configuration) with something that is not a plain file name.
+	// configuration, its asset index) with something that is not a plain
+	// file name.
 	ErrInvalidVersion error = &buildError{code: "launch.invalid_version", msg: "launch: invalid version"}
 	// ErrInvalidOptions means the options are incomplete or contradict each
 	// other: no game root, no Java, no player, or bad memory sizes.
@@ -66,6 +70,10 @@ const (
 	defaultHeight = "480"
 )
 
+// resourcesIndex is the asset index whose files go to <Root>/resources: the
+// only one of Mojang's indexes with map_to_resources.
+const resourcesIndex = "pre-1.6"
+
 // NewBuilder returns the Builder of the launch package.
 //
 // Its Build is a pure function of the version, the platform and the options:
@@ -83,9 +91,9 @@ type builder struct{}
 // and opt.Runtime.Java elsewhere, in opt.GameDir (opt.Root when empty). Its
 // Args do not repeat Path. They are, in order:
 //
-//  1. the version's JVM arguments whose rules allow p; versions without
-//     them (before 1.13) get -Djava.library.path and -cp, as do merged
-//     versions whose JVM arguments never name ${classpath};
+//  1. the version's JVM arguments whose rules allow p, then
+//     -Djava.library.path=<natives> and -cp <classpath> unless those
+//     arguments set them (versions before 1.13 have none);
 //  2. -Xms and -Xmx, then opt.ExtraJVMArgs as given, so they can override
 //     the version's own arguments;
 //  3. the version's logging configuration,
@@ -99,14 +107,17 @@ type builder struct{}
 // The has_custom_resolution feature is on when opt.Width and opt.Height are
 // both positive; the demo and quick play features are off. Libraries come in
 // the version's order, each followed by its legacy native jar, and the
-// version jar <Root>/versions/<jar>/<jar>.jar ends the classpath; entries
-// repeated in the version file stay repeated, as in the reference. Without
-// opt.NativesDir, ${natives_directory} is <Root>/versions/<id>/natives. All
-// paths use p's separator, whatever machine runs Build.
+// version jar <Root>/versions/<jar>/<jar>.jar ends the classpath; a path the
+// version file repeats comes once, at its first place. Without
+// opt.NativesDir, ${natives_directory} is <Root>/versions/<id>/natives.
+// ${game_assets} is <Root>/resources for the pre-1.6 asset index and
+// <Root>/assets/virtual/<index> for the others. All paths use p's separator,
+// whatever machine runs Build.
 //
 // For the seven versions of the evaluation the result matches the reference
 // implementation argument for argument (testdata/golden, T32), with the
-// logging configuration added at the place where the reference puts it.
+// logging configuration added at the place where the reference puts it and
+// each classpath entry once.
 func (builder) Build(v *meta.ClientJSON, p platform.Platform, opt Options) (*Command, error) {
 	if v == nil {
 		return nil, fmt.Errorf("launch: no version to build a command for: %w", ErrInvalidVersion)
@@ -129,6 +140,17 @@ func (builder) Build(v *meta.ClientJSON, p platform.Platform, opt Options) (*Com
 	if hasLogging && !isFileName(logging.File.ID) {
 		return nil, fmt.Errorf("launch: version %s names logging configuration %q, which is not a file name: %w",
 			v.ID, logging.File.ID, ErrInvalidVersion)
+	}
+	assetIndex := v.Assets
+	if assetIndex == "" && v.AssetIndex != nil {
+		assetIndex = v.AssetIndex.ID
+	}
+	if assetIndex == "" {
+		assetIndex = v.ID
+	}
+	if !isFileName(assetIndex) {
+		return nil, fmt.Errorf("launch: version %s names asset index %q, which is not a file name: %w",
+			v.ID, assetIndex, ErrInvalidVersion)
 	}
 
 	if opt.Root == "" {
@@ -177,12 +199,14 @@ func (builder) Build(v *meta.ClientJSON, p platform.Platform, opt Options) (*Com
 	if xuid == "" {
 		xuid = noValue
 	}
-	assetIndex := v.Assets
-	if assetIndex == "" && v.AssetIndex != nil {
-		assetIndex = v.AssetIndex.ID
-	}
-	if assetIndex == "" {
-		assetIndex = v.ID
+	// ${game_assets} is the asset directory of versions before 1.7.3, which
+	// use one of two old asset indexes. The installer puts their files where
+	// the index says: pre-1.6 maps them to resources/ (map_to_resources),
+	// legacy copies them to assets/virtual/legacy (virtual). Build reads no
+	// index file, so it goes by the index name.
+	gameAssets := joinPath(p, opt.Root, "assets", "virtual", assetIndex)
+	if assetIndex == resourcesIndex {
+		gameAssets = joinPath(p, opt.Root, "resources")
 	}
 	vars := map[string]string{
 		"natives_directory":   natives,
@@ -204,7 +228,7 @@ func (builder) Build(v *meta.ClientJSON, p platform.Platform, opt Options) (*Com
 		"game_directory":      gameDir,
 		"assets_root":         joinPath(p, opt.Root, "assets"),
 		"assets_index_name":   assetIndex,
-		"game_assets":         joinPath(p, opt.Root, "assets", "virtual", "legacy"),
+		"game_assets":         gameAssets,
 		"resolution_width":    width,
 		"resolution_height":   height,
 	}
@@ -214,9 +238,16 @@ func (builder) Build(v *meta.ClientJSON, p platform.Platform, opt Options) (*Com
 	if v.Arguments != nil {
 		jvm = v.Arguments.JVM
 	}
-	args, namedClasspath := appendArguments(args, jvm, p, features, vars)
-	if !namedClasspath {
-		args = append(args, "-Djava.library.path="+natives, "-cp", classpath)
+	args = appendArguments(args, jvm, p, features, vars)
+	// Versions before 1.13 have no JVM arguments, and a loader can give such
+	// a version some without these two. Add each one the version's JVM
+	// arguments do not set: without a classpath the main class is not found,
+	// and a second classpath option would replace the version's own.
+	if !setsLibraryPath(args) {
+		args = append(args, "-Djava.library.path="+natives)
+	}
+	if !setsClasspath(args) {
+		args = append(args, "-cp", classpath)
 	}
 	if opt.MinMemoryMB > 0 {
 		args = append(args, "-Xms"+strconv.Itoa(opt.MinMemoryMB)+"m")
@@ -241,7 +272,7 @@ func (builder) Build(v *meta.ClientJSON, p platform.Platform, opt Options) (*Com
 			args = append(args, "--width", width, "--height", height)
 		}
 	case v.Arguments != nil:
-		args, _ = appendArguments(args, v.Arguments.Game, p, features, vars)
+		args = appendArguments(args, v.Arguments.Game, p, features, vars)
 	}
 	if opt.Fullscreen {
 		args = append(args, "--fullscreen")
@@ -252,40 +283,69 @@ func (builder) Build(v *meta.ClientJSON, p platform.Platform, opt Options) (*Com
 
 // classpathEntries returns the classpath of v on p: every library that
 // applies to p, each followed by its legacy native jar, then the version jar.
+// Each path comes once, at its first place: a version file can list a jar
+// twice (1.12.2 lists text2speech as a library and again as the one that
+// brings its natives).
 func classpathEntries(v *meta.ClientJSON, p platform.Platform, root, libraries, jar string) []string {
 	selected := meta.SelectLibraries(v, p)
 	entries := make([]string, 0, len(selected)+1)
+	seen := make(map[string]bool, len(selected)+1)
+	add := func(path string) {
+		if !seen[path] {
+			seen[path] = true
+			entries = append(entries, path)
+		}
+	}
 	for _, lib := range selected {
 		if lib.Path == "" {
 			// No artifact path and no valid Maven coordinate: there is no
 			// file to put on the classpath (the reference skips it too).
 			continue
 		}
-		entries = append(entries, joinPath(p, libraries, lib.Path))
+		add(joinPath(p, libraries, lib.Path))
 		if lib.NativeClassifier != "" && lib.NativePath != "" {
-			entries = append(entries, joinPath(p, libraries, lib.NativePath))
+			add(joinPath(p, libraries, lib.NativePath))
 		}
 	}
-	return append(entries, joinPath(p, root, "versions", jar, jar+".jar"))
+	add(joinPath(p, root, "versions", jar, jar+".jar"))
+	return entries
 }
 
 // appendArguments appends the values of the arguments whose rules allow p
-// and features, with their placeholders expanded. It reports whether one of
-// them named ${classpath}.
-func appendArguments(dst []string, args []meta.Argument, p platform.Platform, features meta.Features, vars map[string]string) ([]string, bool) {
-	namedClasspath := false
+// and features, with their placeholders expanded.
+func appendArguments(dst []string, args []meta.Argument, p platform.Platform, features meta.Features, vars map[string]string) []string {
 	for _, a := range args {
 		if !meta.ArgumentAllows(a, p, features) {
 			continue
 		}
 		for _, value := range a.Value {
-			if strings.Contains(value, "${classpath}") {
-				namedClasspath = true
-			}
 			dst = append(dst, expand(value, vars))
 		}
 	}
-	return dst, namedClasspath
+	return dst
+}
+
+// setsClasspath reports whether JVM arguments set the classpath, in any of
+// the java launcher's spellings: -cp, -classpath or --class-path followed
+// by the path, or --class-path=path. Naming ${classpath} is not enough: a
+// loader can pass it in a system property such as -Dloader.path.
+func setsClasspath(args []string) bool {
+	for _, a := range args {
+		if a == "-cp" || a == "-classpath" || a == "--class-path" || strings.HasPrefix(a, "--class-path=") {
+			return true
+		}
+	}
+	return false
+}
+
+// setsLibraryPath reports whether JVM arguments set java.library.path.
+func setsLibraryPath(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-Djava.library.path=") {
+			return true
+		}
+	}
+	return false
 }
 
 // expand replaces each ${name} of s that vars knows, in one pass: a value

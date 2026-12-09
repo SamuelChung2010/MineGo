@@ -41,9 +41,10 @@ Windows 上 `-race` 需要 cgo 与 gcc（m1 使用 MSYS2 ucrt64 的 gcc）。
   T15（`.incomplete` 标记）、T09（代理）、T16（相对路径的游戏目录）、T07（微软登录错误分类，登录任务开始时）。
   参考实现在 `research/verify/_whitebox/`。
 - 启动命令金标准：`research/verify/results/cmd-go-*.json`（7 个版本，T32 已与 Python 上游逐项一致）。命令构建任务把它们
-  规范化（路径替换为占位符）后放入 `core/launch/testdata/`，逐项比较（#6 已完成）。与快照唯一的不同：MineGo 总是传入
+  规范化（路径替换为占位符）后放入 `core/launch/testdata/`，逐项比较（#6 已完成）。与快照只有两处不同：MineGo 总是传入
   版本的日志配置参数（旧版的 Log4Shell 修复在其中），位置与上游开启 `enableLoggingConfig` 时相同，即主类之前；
-  `TestGoldensTraceToResearch` 检查金标准就是快照加这一个参数。
+  classpath 中重复的条目只保留第一次出现的（快照里 1.12.2 原版和 Forge 的 text2speech 各出现两次）。
+  `TestGoldensTraceToResearch` 检查金标准就是快照加上这两处改动。
 - Python 上游（BSD-2）的 143 个测试与 `tests/data` 可翻译为规则、继承、natives、mrpack 的一致性测试；翻译时注明来源。
 
 ## 4. MyGo 原生 UI 测试

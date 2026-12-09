@@ -147,10 +147,11 @@ func TestBuildGoldens(t *testing.T) {
 }
 
 // TestGoldensTraceToResearch checks that each golden is the command the
-// evaluation captured, with paths turned into placeholders, plus one
-// argument: the logging configuration, right before the main class. The
-// reference adds it there only when asked to (enableLoggingConfig); MineGo
-// always does, and the capture had it off.
+// evaluation captured, with paths turned into placeholders, with two
+// changes: each classpath entry comes once (the capture repeats 1.12.2's
+// text2speech jar), and the logging configuration comes right before the
+// main class. The reference adds it there only when asked to
+// (enableLoggingConfig); MineGo always does, and the capture had it off.
 func TestGoldensTraceToResearch(t *testing.T) {
 	for _, id := range goldenVersions {
 		t.Run(id, func(t *testing.T) {
@@ -164,6 +165,17 @@ func TestGoldensTraceToResearch(t *testing.T) {
 			for _, a := range captured[1:] {
 				want = append(want, strings.ReplaceAll(a, root, "<root>"))
 			}
+			cp := slices.Index(want, "-cp")
+			if cp < 0 || cp+1 >= len(want) {
+				t.Fatal("the capture has no -cp")
+			}
+			var once []string
+			for _, e := range strings.Split(want[cp+1], ";") {
+				if !slices.Contains(once, e) {
+					once = append(once, e)
+				}
+			}
+			want[cp+1] = strings.Join(once, ";")
 
 			golden := readStrings(t, filepath.Join("testdata", "golden", id+".json"))
 			i := slices.IndexFunc(golden, func(a string) bool { return strings.HasPrefix(a, "-Dlog4j.configurationFile=") })
@@ -393,6 +405,7 @@ func TestBuildRejects(t *testing.T) {
 		"logging outside assets": func(v *meta.ClientJSON) {
 			v.Logging = map[string]meta.Logging{"client": {Argument: "-Dx=${path}", File: meta.LoggingFile{ID: "../x.xml"}}}
 		},
+		"asset index with a path": func(v *meta.ClientJSON) { v.Assets = `..\..\x` },
 	}
 	for name, change := range versions {
 		t.Run(name, func(t *testing.T) {
@@ -503,22 +516,89 @@ func TestBuildOptions(t *testing.T) {
 		opt.Account.AccessToken = ""
 		args := build(t, v, windows, opt).Args
 		want := []string{"-Djava.library.path=" + opt.NativesDir, "-cp", `C:\mc\versions\1.5.2\1.5.2.jar`, "net.minecraft.client.Minecraft",
-			"MineGoTest", "0", "--gameDir", root, "--assetsDir", `C:\mc\assets\virtual\legacy`, "--assetIndex", "pre-1.6", "${unknown}",
+			"MineGoTest", "0", "--gameDir", root, "--assetsDir", `C:\mc\resources`, "--assetIndex", "pre-1.6", "${unknown}",
 			"--width", "854", "--height", "480"}
 		if !slices.Equal(args, want) {
 			t.Errorf("args %q\nwant %q", args, want)
 		}
 	})
 
-	t.Run("JVM arguments without a classpath get one", func(t *testing.T) {
-		// A loader that adds JVM arguments to an old version leaves the
-		// merged version without -cp; the reference then launched without a
-		// classpath.
-		v := *legacy
-		v.Arguments = &meta.Arguments{JVM: []meta.Argument{{Value: []string{"-Dloader=1"}}}}
-		args := build(t, &v, windows, goldenOptions(root, "1.12.2")).Args
-		if len(args) < 4 || !slices.Equal(args[:2], []string{"-Dloader=1", `-Djava.library.path=C:\mc\versions\1.12.2\natives`}) || args[2] != "-cp" {
-			t.Errorf("args start with %q", args[:min(4, len(args))])
+	t.Run("old asset directories", func(t *testing.T) {
+		// Where the installer puts the files of the two old asset indexes:
+		// pre-1.6 maps them to resources/, legacy copies them under
+		// assets/virtual/. An instance directory changes neither.
+		for _, c := range []struct {
+			index, gameDir, want string
+		}{
+			{"pre-1.6", "", `C:\mc\resources`},
+			{"pre-1.6", `C:\mc\instances\old`, `C:\mc\resources`},
+			{"legacy", "", `C:\mc\assets\virtual\legacy`},
+			{"legacy", `C:\mc\instances\old`, `C:\mc\assets\virtual\legacy`},
+		} {
+			v := &meta.ClientJSON{ID: "old", MainClass: "net.minecraft.client.Minecraft", Assets: c.index,
+				MinecraftArguments: "${auth_player_name} --gameDir ${game_directory} --assetsDir ${game_assets}"}
+			opt := goldenOptions(root, "old")
+			opt.GameDir = c.gameDir
+			args := build(t, v, windows, opt).Args
+			if got := args[slices.Index(args, "--assetsDir")+1]; got != c.want {
+				t.Errorf("index %s, game directory %q: --assetsDir %q, want %q", c.index, c.gameDir, got, c.want)
+			}
+		}
+	})
+
+	t.Run("library path and classpath from the JVM arguments", func(t *testing.T) {
+		// A loader can give an old version JVM arguments of its own. The
+		// builder adds -Djava.library.path and -cp only where those do not
+		// set them: naming ${classpath} elsewhere does not set the classpath,
+		// and a second classpath option would replace the loader's.
+		const natives = `-Djava.library.path=C:\mc\versions\1.12.2\natives`
+		opt := goldenOptions(root, "1.12.2")
+		classpath := build(t, legacy, windows, opt).Args[2]
+		for _, c := range []struct {
+			name string
+			jvm  []string
+			want []string // the JVM part: everything before the logging configuration
+		}{
+			{"no classpath", []string{"-Dloader=1"}, []string{"-Dloader=1", natives, "-cp", classpath}},
+			{"classpath in a property", []string{"-Dloader.path=${classpath}"},
+				[]string{"-Dloader.path=" + classpath, natives, "-cp", classpath}},
+			{"--class-path", []string{"--class-path", `C:\loader\game.jar`}, []string{"--class-path", `C:\loader\game.jar`, natives}},
+			{"--class-path=", []string{`--class-path=C:\loader\game.jar`}, []string{`--class-path=C:\loader\game.jar`, natives}},
+			{"-classpath", []string{"-classpath", "${classpath}"}, []string{"-classpath", classpath, natives}},
+			{"-cp", []string{"-cp", "${classpath}"}, []string{"-cp", classpath, natives}},
+			{"library path only", []string{"-Djava.library.path=${natives_directory}"},
+				[]string{natives, "-cp", classpath}},
+			{"both", []string{"-Djava.library.path=${natives_directory}", "-cp", "${classpath}"},
+				[]string{natives, "-cp", classpath}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				v := *legacy
+				v.Arguments = &meta.Arguments{JVM: []meta.Argument{{Value: c.jvm}}}
+				args := build(t, &v, windows, opt).Args
+				end := slices.IndexFunc(args, func(a string) bool { return strings.HasPrefix(a, "-Dlog4j.configurationFile=") })
+				if end < 0 || !slices.Equal(args[:end], c.want) {
+					t.Errorf("JVM arguments %q\nwant %q", args[:max(end, 0)], c.want)
+				}
+			})
+		}
+	})
+
+	t.Run("a jar the version lists twice is on the classpath once", func(t *testing.T) {
+		args := build(t, legacy, windows, goldenOptions(root, "1.12.2")).Args
+		entries := strings.Split(args[slices.Index(args, "-cp")+1], ";")
+		n := 0
+		for _, e := range entries {
+			if strings.HasSuffix(e, `\text2speech-1.10.3.jar`) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("text2speech-1.10.3.jar is on the classpath %d times, want once", n)
+		}
+		for i, e := range entries {
+			if slices.Contains(entries[:i], e) {
+				t.Errorf("%s is on the classpath twice", e)
+			}
 		}
 	})
 }
