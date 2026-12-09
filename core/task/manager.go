@@ -68,8 +68,9 @@ const (
 // A task cancelled before its Func runs ends as Cancelled without running
 // it; its Wait error is context.Canceled. Handle.Run must be called before
 // the parent's Func returns: once a task has ended, Run returns an error and
-// starts nothing. Events and the Snapshot hold copies, never pointers into
-// the manager's state.
+// starts nothing, and the other Handle methods publish and change nothing
+// (Snapshot keeps the final progress). Events and the Snapshot hold copies,
+// never pointers into the manager's state.
 func NewManager(pub event.Publisher, opts Options) Manager {
 	if pub == nil {
 		pub = event.Discard
@@ -184,15 +185,18 @@ func (m *manager) newNode(parent *node, name string) *node {
 	return n
 }
 
-// over records that n has ended and forgets the oldest ended top-level
-// tasks beyond the KeepEnded limit.
-func (m *manager) over(n *node) {
+// ending stops n from starting subtasks: its Func has returned.
+func (m *manager) ending(n *node) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n.over = true
-	if n.parent != nil {
-		return
-	}
+}
+
+// retire records that the top-level task n has ended and forgets the
+// oldest ended top-level tasks beyond the KeepEnded limit.
+func (m *manager) retire(n *node) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.ended = append(m.ended, n)
 	for len(m.ended) > m.keep {
 		old := m.ended[0]
@@ -236,6 +240,7 @@ type node struct {
 	stage     string
 	started   time.Time
 	ended     time.Time
+	final     event.Progress // the progress at the end; Info shows it after
 	err       error
 	errInfo   *event.ErrorInfo
 	rateAt    time.Time
@@ -248,6 +253,10 @@ func (n *node) Context() context.Context { return n.ctx }
 
 func (n *node) SetStage(stage string) {
 	n.mu.Lock()
+	if n.state.Done() {
+		n.mu.Unlock()
+		return
+	}
 	n.stage = stage
 	n.mu.Unlock()
 	n.changed()
@@ -354,6 +363,7 @@ func (n *node) finish(err error) {
 		state, kind = Failed, event.TaskFailed
 	}
 
+	n.m.ending(n)
 	n.mu.Lock()
 	if pe := (*panicError)(nil); errors.As(err, &pe) {
 		n.publishLocked(event.Event{Kind: event.TaskLog, Log: &event.LogLine{
@@ -362,6 +372,7 @@ func (n *node) finish(err error) {
 	}
 	n.state = state
 	n.ended = n.m.clock.Now()
+	n.final = n.countersLocked()
 	n.err = err
 	if state == Failed {
 		n.errInfo = errorInfo(err)
@@ -370,13 +381,15 @@ func (n *node) finish(err error) {
 		Kind:     kind,
 		Name:     n.name,
 		Stage:    n.stage,
-		Progress: n.progressLocked(),
+		Progress: n.final,
 		Err:      copyErrorInfo(n.errInfo),
 	})
 	n.mu.Unlock()
 
 	n.cancel()
-	n.m.over(n)
+	if n.parent == nil {
+		n.m.retire(n)
+	}
 	close(n.done)
 }
 
@@ -389,18 +402,27 @@ func (n *node) publishLocked(e event.Event) {
 	n.m.pub.Publish(e)
 }
 
-// progressLocked reads the counters and, while n runs, updates BytesPerSec
-// once a rate window has passed. The caller holds n.mu.
-func (n *node) progressLocked() event.Progress {
-	p := event.Progress{
+// countersLocked reads the counters. The caller holds n.mu.
+func (n *node) countersLocked() event.Progress {
+	return event.Progress{
 		Items:      n.items.Load(),
 		ItemsTotal: n.itemsTotal.Load(),
 		Bytes:      n.bytes.Load(),
 		BytesTotal: n.bytesTotal.Load(),
 	}
-	if n.state != Running {
-		return p
+}
+
+// progressLocked returns n's progress: the final one once n has ended;
+// while n runs, the counters with BytesPerSec, updated once a rate window
+// has passed. The caller holds n.mu.
+func (n *node) progressLocked() event.Progress {
+	switch {
+	case n.state.Done():
+		return n.final
+	case n.state != Running:
+		return n.countersLocked()
 	}
+	p := n.countersLocked()
 	now := n.m.clock.Now()
 	if span := now.Sub(n.rateAt); span >= rateWindow {
 		n.rate = int64(float64(p.Bytes-n.rateBytes) / span.Seconds())
