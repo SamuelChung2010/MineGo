@@ -169,4 +169,41 @@ var (
 
 	errorTextStyle   = s.TextColor(s.Palette.Danger)
 	successTextStyle = s.TextColor(s.Palette.Success)
+
+	selectTriggerStyle = s.Of(
+		s.Width(s.Fill),
+		s.MinHeight(34),
+		s.Padding(6, 12),
+		s.Radius(6),
+		s.Justify(s.SpaceBetween),
+		s.Align(s.Center),
+		s.Gap(8),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.FocusVisible(s.BorderColor(s.Palette.Focus)),
+	)
+
+	selectPopupStyle = s.Of(
+		s.MinWidth(240),
+		s.Padding(4),
+		s.Gap(2),
+		s.Radius(8),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.RGBA(0, 0, 0, 0.16)}),
+	)
+
+	selectItemStyle = s.Of(
+		s.Width(s.Fill),
+		s.Padding(6, 10),
+		s.Radius(6),
+		s.Gap(8),
+		s.Align(s.Center),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Focused(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Palette.Selection)),
+	)
 )

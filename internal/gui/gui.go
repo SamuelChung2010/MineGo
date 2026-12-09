@@ -72,18 +72,21 @@ type launchRecord struct {
 	detail string
 }
 
-type coreSnapshot struct {
-	hasSettings  bool
-	settings     settings.Settings
+type configSnapshot struct {
+	hasSettings bool
+	settings    settings.Settings
+	hasJavas    bool
+	javas       []java.Runtime
+	hasTasks    bool
+	tasks       []task.Info
+}
+
+type catalogSnapshot struct {
 	hasInstances bool
 	instances    []instance.Instance
 	hasVersions  bool
 	versions     *core.VersionList
 	versionsErr  string
-	hasJavas     bool
-	javas        []java.Runtime
-	hasTasks     bool
-	tasks        []task.Info
 }
 
 // Model is the GUI's state. Create it on any goroutine; use its signals on the
@@ -94,12 +97,25 @@ type Model struct {
 	postMu sync.Mutex
 	post   func(func())
 
-	refreshMu     sync.Mutex
-	refreshSeq    uint64
-	refreshCancel context.CancelFunc
+	// Independent refresh channels so a partial catalog refresh (versions &
+	// instances) never cancels or discards the initial settings/Java/tasks load.
+	configMu     sync.Mutex
+	configSeq    uint64
+	configCancel context.CancelFunc
+
+	catalogMu     sync.Mutex
+	catalogSeq    uint64
+	catalogCancel context.CancelFunc
+
+	// Launch attempt coordination so cancelling during SaveSettings aborts Launch.
+	launchMu        sync.Mutex
+	launchSeq       uint64
+	launchCancelled bool
 
 	// Main-thread-only cached full settings so saving preserves unedited fields.
-	baseSettings settings.Settings
+	baseSettings        settings.Settings
+	settingsLoadedOnce  bool
+	preferredInstanceID string
 	// Main-thread-only per-task launch progress records so events arriving
 	// before lastLaunchTaskID is posted are not missed.
 	launchRecords map[string]launchRecord
@@ -108,15 +124,14 @@ type Model struct {
 	tasks *ui.Store[[]TaskRow]
 
 	// Home page state.
-	instances             *ui.Signal[[]instance.Instance]
-	selectedInstanceID    *ui.Signal[string]
-	selectedInstanceLabel *ui.Signal[string]
-	offlineName           *ui.Signal[string]
-	launchNotice          *ui.Signal[string]
-	lastLaunchTaskID      *ui.Signal[string]
-	launchState           *ui.Signal[string] // "idle", "running", "playing", "succeeded", "failed", "cancelled"
-	launchStatus          *ui.Signal[string]
-	launchDetail          *ui.Signal[string]
+	instances          *ui.Signal[[]instance.Instance]
+	selectedInstanceID *ui.Signal[string]
+	offlineName        *ui.Signal[string]
+	launchNotice       *ui.Signal[string]
+	lastLaunchTaskID   *ui.Signal[string]
+	launchState        *ui.Signal[string] // "idle", "running", "playing", "succeeded", "failed", "cancelled"
+	launchStatus       *ui.Signal[string]
+	launchDetail       *ui.Signal[string]
 
 	// Versions page state.
 	latestRelease       *ui.Signal[string]
@@ -151,15 +166,14 @@ func NewModel(api core.API) *Model {
 		page:          ui.NewSignal(PageHome),
 		tasks:         ui.NewStore([]TaskRow(nil)),
 
-		instances:             ui.NewSignalFunc([]instance.Instance(nil), nil),
-		selectedInstanceID:    ui.NewSignal(""),
-		selectedInstanceLabel: ui.NewSignal(""),
-		offlineName:           ui.NewSignal("Steve"),
-		launchNotice:          ui.NewSignal(""),
-		lastLaunchTaskID:      ui.NewSignal(""),
-		launchState:           ui.NewSignal("idle"),
-		launchStatus:          ui.NewSignal("尚未启动"),
-		launchDetail:          ui.NewSignal(""),
+		instances:          ui.NewSignalFunc([]instance.Instance(nil), nil),
+		selectedInstanceID: ui.NewSignal(""),
+		offlineName:        ui.NewSignal("Steve"),
+		launchNotice:       ui.NewSignal(""),
+		lastLaunchTaskID:   ui.NewSignal(""),
+		launchState:        ui.NewSignal("idle"),
+		launchStatus:       ui.NewSignal("尚未启动"),
+		launchDetail:       ui.NewSignal(""),
 
 		latestRelease:       ui.NewSignal(""),
 		latestSnapshot:      ui.NewSignal(""),
@@ -214,25 +228,76 @@ func (m *Model) clearPost() {
 	m.postMu.Unlock()
 }
 
-func (m *Model) beginRefresh(parent context.Context) (uint64, context.Context, context.CancelFunc) {
+func (m *Model) beginConfigRefresh(parent context.Context) (uint64, context.Context, context.CancelFunc) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	m.refreshMu.Lock()
-	defer m.refreshMu.Unlock()
-	m.refreshSeq++
-	if m.refreshCancel != nil {
-		m.refreshCancel()
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
+	m.configSeq++
+	if m.configCancel != nil {
+		m.configCancel()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	m.refreshCancel = cancel
-	return m.refreshSeq, ctx, cancel
+	m.configCancel = cancel
+	return m.configSeq, ctx, cancel
 }
 
-func (m *Model) isStaleRefresh(seq uint64) bool {
-	m.refreshMu.Lock()
-	defer m.refreshMu.Unlock()
-	return seq != m.refreshSeq
+func (m *Model) bumpConfigSeq() {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
+	m.configSeq++
+	if m.configCancel != nil {
+		m.configCancel()
+		m.configCancel = nil
+	}
+}
+
+func (m *Model) isStaleConfig(seq uint64) bool {
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
+	return seq != m.configSeq
+}
+
+func (m *Model) beginCatalogRefresh(parent context.Context) (uint64, context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	m.catalogMu.Lock()
+	defer m.catalogMu.Unlock()
+	m.catalogSeq++
+	if m.catalogCancel != nil {
+		m.catalogCancel()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	m.catalogCancel = cancel
+	return m.catalogSeq, ctx, cancel
+}
+
+func (m *Model) isStaleCatalog(seq uint64) bool {
+	m.catalogMu.Lock()
+	defer m.catalogMu.Unlock()
+	return seq != m.catalogSeq
+}
+
+func (m *Model) beginLaunchAttempt() uint64 {
+	m.launchMu.Lock()
+	defer m.launchMu.Unlock()
+	m.launchSeq++
+	m.launchCancelled = false
+	return m.launchSeq
+}
+
+func (m *Model) markLaunchCancelled() {
+	m.launchMu.Lock()
+	defer m.launchMu.Unlock()
+	m.launchCancelled = true
+}
+
+func (m *Model) isLaunchActive(seq uint64) bool {
+	m.launchMu.Lock()
+	defer m.launchMu.Unlock()
+	return m.launchSeq == seq && !m.launchCancelled
 }
 
 // LoadSync synchronously loads settings, instances, versions, Java runtimes and
@@ -241,41 +306,63 @@ func (m *Model) LoadSync(ctx context.Context) {
 	if m.api == nil {
 		return
 	}
-	seq, reqCtx, cancel := m.beginRefresh(ctx)
-	defer cancel()
-	snap := m.fetchSnapshot(reqCtx, true)
-	if m.isStaleRefresh(seq) {
-		return
+	cfgSeq, cfgCtx, cfgCancel := m.beginConfigRefresh(ctx)
+	defer cfgCancel()
+	catSeq, catCtx, catCancel := m.beginCatalogRefresh(ctx)
+	defer catCancel()
+
+	cfgSnap := m.fetchConfigSnapshot(cfgCtx)
+	catSnap := m.fetchCatalogSnapshot(catCtx)
+	if !m.isStaleConfig(cfgSeq) {
+		m.applyConfigSnapshot(cfgSnap)
 	}
-	m.applySnapshot(snap)
+	if !m.isStaleCatalog(catSeq) {
+		m.applyCatalogSnapshot(catSnap)
+	}
 }
 
-// RefreshAsync loads Core's current snapshot off the main thread and posts the
-// update back via post (mygo.Window.Update or ui.Context.Post). Older in-flight
-// refreshes are cancelled and discarded if superseded.
+// RefreshAsync loads Core's settings/Java/tasks and versions/instances off the
+// main thread in two independent channels so a later partial catalog refresh
+// never cancels or discards the initial settings load.
 func (m *Model) RefreshAsync(ctx context.Context, post func(func())) {
 	if m.api == nil || post == nil {
 		return
 	}
-	seq, reqCtx, cancel := m.beginRefresh(ctx)
+	cfgSeq, cfgCtx, cfgCancel := m.beginConfigRefresh(ctx)
 	go func() {
-		defer cancel()
-		snap := m.fetchSnapshot(reqCtx, true)
-		if reqCtx.Err() != nil || m.isStaleRefresh(seq) {
+		defer cfgCancel()
+		snap := m.fetchConfigSnapshot(cfgCtx)
+		if cfgCtx.Err() != nil || m.isStaleConfig(cfgSeq) {
 			return
 		}
 		post(func() {
-			if m.isStaleRefresh(seq) {
+			if m.isStaleConfig(cfgSeq) {
 				return
 			}
-			m.applySnapshot(snap)
+			m.applyConfigSnapshot(snap)
+		})
+	}()
+
+	catSeq, catCtx, catCancel := m.beginCatalogRefresh(ctx)
+	go func() {
+		defer catCancel()
+		snap := m.fetchCatalogSnapshot(catCtx)
+		if catCtx.Err() != nil || m.isStaleCatalog(catSeq) {
+			return
+		}
+		post(func() {
+			if m.isStaleCatalog(catSeq) {
+				return
+			}
+			m.applyCatalogSnapshot(snap)
 		})
 	}()
 }
 
 // refreshVersionsAndInstancesAsync refreshes versions and instances off the
 // main thread (for example after an install task succeeds or user clicks
-// refresh). Older in-flight refreshes are cancelled and discarded if superseded.
+// refresh). Older in-flight catalog refreshes are cancelled and discarded,
+// while initial settings/Java/tasks loads remain unaffected.
 func (m *Model) refreshVersionsAndInstancesAsync() {
 	if m.api == nil {
 		return
@@ -284,36 +371,39 @@ func (m *Model) refreshVersionsAndInstancesAsync() {
 	if post == nil {
 		return
 	}
-	seq, reqCtx, cancel := m.beginRefresh(context.Background())
+	seq, reqCtx, cancel := m.beginCatalogRefresh(context.Background())
 	go func() {
 		defer cancel()
-		snap := m.fetchSnapshot(reqCtx, false)
-		if reqCtx.Err() != nil || m.isStaleRefresh(seq) {
+		snap := m.fetchCatalogSnapshot(reqCtx)
+		if reqCtx.Err() != nil || m.isStaleCatalog(seq) {
 			return
 		}
 		post(func() {
-			if m.isStaleRefresh(seq) {
+			if m.isStaleCatalog(seq) {
 				return
 			}
-			m.applySnapshot(snap)
+			m.applyCatalogSnapshot(snap)
 		})
 	}()
 }
 
-func (m *Model) fetchSnapshot(ctx context.Context, includeSettingsAndTasks bool) coreSnapshot {
-	var snap coreSnapshot
-	if includeSettingsAndTasks {
-		if st, err := m.api.Settings(); err == nil {
-			snap.hasSettings = true
-			snap.settings = st
-		}
-		if javas, err := m.api.JavaRuntimes(ctx); err == nil {
-			snap.hasJavas = true
-			snap.javas = javas
-		}
-		snap.hasTasks = true
-		snap.tasks = m.api.Tasks()
+func (m *Model) fetchConfigSnapshot(ctx context.Context) configSnapshot {
+	var snap configSnapshot
+	if st, err := m.api.Settings(); err == nil {
+		snap.hasSettings = true
+		snap.settings = st
 	}
+	if javas, err := m.api.JavaRuntimes(ctx); err == nil {
+		snap.hasJavas = true
+		snap.javas = javas
+	}
+	snap.hasTasks = true
+	snap.tasks = m.api.Tasks()
+	return snap
+}
+
+func (m *Model) fetchCatalogSnapshot(ctx context.Context) catalogSnapshot {
+	var snap catalogSnapshot
 	if insts, err := m.api.Instances(ctx); err == nil {
 		snap.hasInstances = true
 		snap.instances = insts
@@ -327,24 +417,9 @@ func (m *Model) fetchSnapshot(ctx context.Context, includeSettingsAndTasks bool)
 	return snap
 }
 
-func (m *Model) applySnapshot(snap coreSnapshot) {
-	selectedID := ""
+func (m *Model) applyConfigSnapshot(snap configSnapshot) {
 	if snap.hasSettings {
 		m.applySettingsToSignals(snap.settings)
-		selectedID = snap.settings.SelectedInstance
-	}
-	if snap.hasInstances {
-		m.instances.Set(snap.instances)
-		m.syncSelectedInstance(snap.instances, selectedID)
-	}
-	if snap.hasVersions && snap.versions != nil {
-		m.versionsError.Set("")
-		m.latestRelease.Set(snap.versions.LatestRelease)
-		m.latestSnapshot.Set(snap.versions.LatestSnapshot)
-		m.availableVersions.Set(snap.versions.Available)
-		m.installedVersions.Set(snap.versions.Installed)
-	} else if snap.versionsErr != "" {
-		m.versionsError.Set(snap.versionsErr)
 	}
 	if snap.hasJavas {
 		m.javaRuntimes.Set(snap.javas)
@@ -370,6 +445,22 @@ func (m *Model) applySnapshot(snap coreSnapshot) {
 	}
 }
 
+func (m *Model) applyCatalogSnapshot(snap catalogSnapshot) {
+	if snap.hasInstances {
+		m.instances.Set(snap.instances)
+		m.syncSelectedInstance(snap.instances, m.preferredInstanceID, false)
+	}
+	if snap.hasVersions && snap.versions != nil {
+		m.versionsError.Set("")
+		m.latestRelease.Set(snap.versions.LatestRelease)
+		m.latestSnapshot.Set(snap.versions.LatestSnapshot)
+		m.availableVersions.Set(snap.versions.Available)
+		m.installedVersions.Set(snap.versions.Installed)
+	} else if snap.versionsErr != "" {
+		m.versionsError.Set(snap.versionsErr)
+	}
+}
+
 func (m *Model) pruneInstallingTasks(doneIDs map[string]struct{}) {
 	cur := m.installingByVersion.Peek()
 	if len(cur) == 0 {
@@ -390,7 +481,10 @@ func (m *Model) pruneInstallingTasks(doneIDs map[string]struct{}) {
 }
 
 func (m *Model) applySettingsToSignals(st settings.Settings) {
+	firstLoad := !m.settingsLoadedOnce
+	m.settingsLoadedOnce = true
 	m.baseSettings = st
+	m.preferredInstanceID = st.SelectedInstance
 	m.gameRoot.Set(st.GameRoot)
 	if strings.TrimSpace(st.JavaPath) == "" {
 		m.javaMode.Set(0)
@@ -417,32 +511,38 @@ func (m *Model) applySettingsToSignals(st settings.Settings) {
 	if st.OfflineName != "" {
 		m.offlineName.Set(st.OfflineName)
 	}
+	if firstLoad && st.SelectedInstance != "" {
+		if insts := m.instances.Peek(); len(insts) > 0 {
+			m.syncSelectedInstance(insts, st.SelectedInstance, true)
+		}
+	}
 }
 
-func (m *Model) syncSelectedInstance(insts []instance.Instance, preferredID string) {
+func (m *Model) syncSelectedInstance(insts []instance.Instance, preferredID string, forcePreferred bool) {
 	if len(insts) == 0 {
 		m.selectedInstanceID.Set("")
-		m.selectedInstanceLabel.Set("")
 		return
 	}
-	_, labelByID, _ := instanceOptionLabels(insts)
-	chosenID := ""
-	if preferredID != "" {
-		if _, ok := labelByID[preferredID]; ok {
-			chosenID = preferredID
+	hasID := func(id string) bool {
+		for _, in := range insts {
+			if in.ID == id {
+				return true
+			}
 		}
+		return false
 	}
-	if chosenID == "" {
-		curID := m.selectedInstanceID.Peek()
-		if _, ok := labelByID[curID]; ok {
-			chosenID = curID
-		}
+	curID := m.selectedInstanceID.Peek()
+	if !forcePreferred && curID != "" && hasID(curID) {
+		return
 	}
-	if chosenID == "" {
-		chosenID = insts[0].ID
+	if preferredID != "" && hasID(preferredID) {
+		m.selectedInstanceID.Set(preferredID)
+		return
 	}
-	m.selectedInstanceID.Set(chosenID)
-	m.selectedInstanceLabel.Set(labelByID[chosenID])
+	if curID != "" && hasID(curID) {
+		return
+	}
+	m.selectedInstanceID.Set(insts[0].ID)
 }
 
 func taskInfoToRow(info task.Info) TaskRow {
@@ -632,6 +732,20 @@ func (m *Model) syncLaunchFromRecord(taskID string) {
 	}
 }
 
+func (m *Model) selectedInstanceDisplayLabel() string {
+	insts := m.instances.Get()
+	if len(insts) == 0 {
+		return ""
+	}
+	_, labelByID := instanceOptionLabels(insts)
+	if id := m.selectedInstanceID.Get(); id != "" {
+		if lbl, ok := labelByID[id]; ok {
+			return lbl
+		}
+	}
+	return labelByID[insts[0].ID]
+}
+
 // View is the main window's interface. It runs once, as the window opens.
 func (m *Model) View() {
 	c := ui.Current()
@@ -673,7 +787,7 @@ func (m *Model) View() {
 			ui.Column().Style(sidebarFooterStyle).Children(func() {
 				ui.Text("当前实例").Style(captionStyle)
 				ui.Text(func() string {
-					if label := m.selectedInstanceLabel.Get(); label != "" {
+					if label := m.selectedInstanceDisplayLabel(); label != "" {
 						return label
 					}
 					return "未选择实例"
@@ -708,10 +822,10 @@ func instanceBaseLabel(in instance.Instance) string {
 	return fmt.Sprintf("%s (%s)", in.Name, in.VersionID)
 }
 
-// instanceOptionLabels produces unique, distinguishable dropdown labels for all
-// instances, appending " [<ID>]" whenever two instances share the same base
-// label so selection always resolves unambiguously by instance ID.
-func instanceOptionLabels(insts []instance.Instance) ([]string, map[string]string, map[string]string) {
+// instanceOptionLabels produces globally collision-free display labels for all
+// instances: unique base labels are reserved first, and colliding entries get
+// " [<ID>]" (or " [<ID> #<n>]" if another instance is literally named that).
+func instanceOptionLabels(insts []instance.Instance) ([]string, map[string]string) {
 	counts := make(map[string]int, len(insts))
 	bases := make([]string, len(insts))
 	for i, in := range insts {
@@ -719,19 +833,33 @@ func instanceOptionLabels(insts []instance.Instance) ([]string, map[string]strin
 		bases[i] = b
 		counts[b]++
 	}
+	used := make(map[string]bool, len(insts))
 	labels := make([]string, len(insts))
 	labelByID := make(map[string]string, len(insts))
-	idByLabel := make(map[string]string, len(insts))
+
+	// First reserve all non-colliding base labels so disambiguated names cannot
+	// collide with them.
 	for i, in := range insts {
-		lbl := bases[i]
-		if counts[lbl] > 1 {
-			lbl = fmt.Sprintf("%s [%s]", lbl, in.ID)
+		if counts[bases[i]] == 1 {
+			used[bases[i]] = true
+			labels[i] = bases[i]
+			labelByID[in.ID] = bases[i]
 		}
-		labels[i] = lbl
-		labelByID[in.ID] = lbl
-		idByLabel[lbl] = in.ID
 	}
-	return labels, labelByID, idByLabel
+	// Disambiguate colliding entries while ensuring global uniqueness.
+	for i, in := range insts {
+		if counts[bases[i]] <= 1 {
+			continue
+		}
+		cand := fmt.Sprintf("%s [%s]", bases[i], in.ID)
+		for n := 2; used[cand]; n++ {
+			cand = fmt.Sprintf("%s [%s #%d]", bases[i], in.ID, n)
+		}
+		used[cand] = true
+		labels[i] = cand
+		labelByID[in.ID] = cand
+	}
+	return labels, labelByID
 }
 
 func (m *Model) selectedInstancePeek() (instance.Instance, bool) {
@@ -743,14 +871,6 @@ func (m *Model) selectedInstancePeek() (instance.Instance, bool) {
 	if id != "" {
 		for _, in := range insts {
 			if in.ID == id {
-				return in, true
-			}
-		}
-	}
-	_, _, idByLabel := instanceOptionLabels(insts)
-	if mappedID, ok := idByLabel[m.selectedInstanceLabel.Peek()]; ok {
-		for _, in := range insts {
-			if in.ID == mappedID {
 				return in, true
 			}
 		}

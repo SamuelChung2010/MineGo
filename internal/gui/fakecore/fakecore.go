@@ -35,6 +35,9 @@ type Options struct {
 	// StepInterval is the interval between simulated steps when ManualStep is
 	// false. Zero defaults to 250ms.
 	StepInterval time.Duration
+	// Clock stamps events and paces subscriptions on the internal event.Bus.
+	// Nil defaults to event.SystemClock{}.
+	Clock event.Clock
 	// FailVersions maps version IDs whose Install fails partway through to the
 	// reported ErrorInfo.
 	FailVersions map[string]*event.ErrorInfo
@@ -92,150 +95,19 @@ func (t *simTask) stopTimer() {
 	}
 }
 
-type subscription struct {
-	parent      *FakeCore
-	filter      func(event.Event) bool
-	maxLogLines int
-
-	mu        sync.Mutex
-	closed    bool
-	pending   []event.Event
-	logCounts map[string]int
-
-	notify chan struct{}
-	stopCh chan struct{}
-	done   chan struct{}
-	out    chan []event.Event
+type trackedSub struct {
+	parent *FakeCore
+	sub    event.Subscription
 	once   sync.Once
 }
 
-func newSubscription(parent *FakeCore, opts event.SubscribeOptions) *subscription {
-	maxLogs := opts.MaxLogLines
-	if maxLogs <= 0 {
-		maxLogs = 500
-	}
-	s := &subscription{
-		parent:      parent,
-		filter:      opts.Filter,
-		maxLogLines: maxLogs,
-		logCounts:   make(map[string]int),
-		notify:      make(chan struct{}, 1),
-		stopCh:      make(chan struct{}),
-		done:        make(chan struct{}),
-		out:         make(chan []event.Event, 1),
-	}
-	go s.run()
-	return s
-}
+func (s *trackedSub) C() <-chan []event.Event { return s.sub.C() }
 
-func (s *subscription) C() <-chan []event.Event { return s.out }
-
-func (s *subscription) Close() {
+func (s *trackedSub) Close() {
 	s.once.Do(func() {
 		s.parent.removeSub(s)
-		s.mu.Lock()
-		s.closed = true
-		s.mu.Unlock()
-		close(s.stopCh)
-		<-s.done
+		s.sub.Close()
 	})
-}
-
-func (s *subscription) enqueue(events []event.Event) {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return
-	}
-	added := false
-	for _, ev := range events {
-		if s.filter != nil && !s.filter(ev) {
-			continue
-		}
-		added = true
-		switch {
-		case ev.Kind.Lifecycle():
-			// Lifecycle events are never coalesced or dropped.
-			s.pending = append(s.pending, ev)
-		case ev.Kind == event.TaskProgress:
-			// Coalesce progress per task only after its latest lifecycle event.
-			replaced := false
-			for i := len(s.pending) - 1; i >= 0; i-- {
-				if s.pending[i].TaskID != ev.TaskID {
-					continue
-				}
-				if s.pending[i].Kind.Lifecycle() {
-					break
-				}
-				if s.pending[i].Kind == event.TaskProgress {
-					s.pending[i] = ev
-					replaced = true
-					break
-				}
-			}
-			if !replaced {
-				s.pending = append(s.pending, ev)
-			}
-		case ev.Kind == event.TaskLog || ev.Kind == event.GameLog:
-			if s.logCounts[ev.TaskID] < s.maxLogLines {
-				s.logCounts[ev.TaskID]++
-				s.pending = append(s.pending, ev)
-			} else {
-				recorded := false
-				for i := len(s.pending) - 1; i >= 0; i-- {
-					if s.pending[i].TaskID == ev.TaskID && (s.pending[i].Kind == event.TaskLog || s.pending[i].Kind == event.GameLog) {
-						s.pending[i].Dropped++
-						recorded = true
-						break
-					}
-				}
-				if !recorded {
-					ev.Log = nil
-					ev.Dropped = 1
-					s.pending = append(s.pending, ev)
-				}
-			}
-		default:
-			s.pending = append(s.pending, ev)
-		}
-	}
-	s.mu.Unlock()
-
-	if added {
-		select {
-		case s.notify <- struct{}{}:
-		default:
-		}
-	}
-}
-
-func (s *subscription) run() {
-	defer close(s.done)
-	defer close(s.out)
-	for {
-		select {
-		case <-s.stopCh:
-			return
-		case <-s.notify:
-			for {
-				s.mu.Lock()
-				if len(s.pending) == 0 {
-					s.mu.Unlock()
-					break
-				}
-				batch := s.pending
-				s.pending = nil
-				clear(s.logCounts)
-				s.mu.Unlock()
-
-				select {
-				case s.out <- batch:
-				case <-s.stopCh:
-					return
-				}
-			}
-		}
-	}
 }
 
 // FakeCore is a thread-safe in-memory double for core.API.
@@ -243,9 +115,9 @@ type FakeCore struct {
 	mu           sync.Mutex
 	opts         Options
 	closed       bool
-	seq          uint64
 	nextID       uint64
-	subs         map[*subscription]struct{}
+	bus          event.Bus
+	subs         map[*trackedSub]struct{}
 	tasks        []*simTask
 	taskIndex    map[task.ID]*simTask
 	settings     settings.Settings
@@ -297,7 +169,8 @@ func New(opts Options) *FakeCore {
 
 	return &FakeCore{
 		opts:         opts,
-		subs:         make(map[*subscription]struct{}),
+		bus:          event.NewBus(event.BusOptions{Clock: opts.Clock}),
+		subs:         make(map[*trackedSub]struct{}),
 		taskIndex:    make(map[task.ID]*simTask),
 		settings:     st,
 		versions:     vl,
@@ -308,7 +181,8 @@ func New(opts Options) *FakeCore {
 	}
 }
 
-// Close stops all background task goroutines and closes all subscriptions.
+// Close stops all background task goroutines and closes all subscriptions and
+// the underlying event bus.
 func (f *FakeCore) Close() {
 	f.mu.Lock()
 	if f.closed {
@@ -319,7 +193,7 @@ func (f *FakeCore) Close() {
 	for _, t := range f.tasks {
 		t.stopTimer()
 	}
-	subs := make([]*subscription, 0, len(f.subs))
+	subs := make([]*trackedSub, 0, len(f.subs))
 	for s := range f.subs {
 		subs = append(subs, s)
 	}
@@ -329,9 +203,11 @@ func (f *FakeCore) Close() {
 	for _, s := range subs {
 		s.Close()
 	}
+	f.bus.Close()
 }
 
-// Subscribe returns a subscription receiving simulated Core event batches.
+// Subscribe returns a subscription backed by core/event.NewBus, honoring
+// Interval pacing, Filter, MaxLogLines, coalescing, and strict Seq ordering.
 func (f *FakeCore) Subscribe(opts event.SubscribeOptions) event.Subscription {
 	f.mu.Lock()
 	if f.closed {
@@ -340,10 +216,13 @@ func (f *FakeCore) Subscribe(opts event.SubscribeOptions) event.Subscription {
 		close(ch)
 		return closedSub{ch: ch}
 	}
-	s := newSubscription(f, opts)
-	f.subs[s] = struct{}{}
+	ts := &trackedSub{
+		parent: f,
+		sub:    f.bus.Subscribe(opts),
+	}
+	f.subs[ts] = struct{}{}
 	f.mu.Unlock()
-	return s
+	return ts
 }
 
 type closedSub struct{ ch <-chan []event.Event }
@@ -351,31 +230,20 @@ type closedSub struct{ ch <-chan []event.Event }
 func (c closedSub) C() <-chan []event.Event { return c.ch }
 func (closedSub) Close()                    {}
 
-func (f *FakeCore) removeSub(s *subscription) {
+func (f *FakeCore) removeSub(s *trackedSub) {
 	f.mu.Lock()
 	delete(f.subs, s)
 	f.mu.Unlock()
 }
 
-// publishLocked emits events as a single batch to every subscriber without
-// blocking. Lifecycle events are never dropped; progress events are coalesced
-// per task when a subscriber falls behind. Caller must hold f.mu.
+// publishLocked publishes events to the underlying event.Bus in state
+// transition order. Caller must hold f.mu.
 func (f *FakeCore) publishLocked(events ...event.Event) {
 	if len(events) == 0 || f.closed {
 		return
 	}
-	now := time.Now()
-	stamped := make([]event.Event, len(events))
-	for i, ev := range events {
-		f.seq++
-		ev.Seq = f.seq
-		if ev.Time.IsZero() {
-			ev.Time = now
-		}
-		stamped[i] = ev
-	}
-	for s := range f.subs {
-		s.enqueue(stamped)
+	for _, ev := range events {
+		f.bus.Publish(ev)
 	}
 }
 

@@ -133,10 +133,9 @@ func (m *Model) reloadSettings() {
 	if m.api == nil {
 		return
 	}
-	m.postMu.Lock()
-	post := m.post
-	m.postMu.Unlock()
+	post := m.getPost()
 	if post == nil {
+		m.bumpConfigSeq()
 		if st, err := m.api.Settings(); err == nil {
 			m.applySettingsToSignals(st)
 			m.settingsNotice.Set("已恢复当前设置")
@@ -144,9 +143,17 @@ func (m *Model) reloadSettings() {
 		}
 		return
 	}
+	seq, _, cancel := m.beginConfigRefresh(nil)
 	go func() {
+		defer cancel()
 		st, err := m.api.Settings()
+		if m.isStaleConfig(seq) {
+			return
+		}
 		post(func() {
+			if m.isStaleConfig(seq) {
+				return
+			}
 			if err != nil {
 				m.settingsNotice.Set("读取设置失败：" + err.Error())
 				m.settingsNoticeError.Set(true)
@@ -164,15 +171,14 @@ func (m *Model) saveSettings() {
 		return
 	}
 	st := m.buildSettingsFromSignals()
-	m.postMu.Lock()
-	post := m.post
-	m.postMu.Unlock()
+	post := m.getPost()
 	if post == nil {
 		if err := m.api.SaveSettings(st); err != nil {
 			m.settingsNotice.Set("保存失败：" + err.Error())
 			m.settingsNoticeError.Set(true)
 			return
 		}
+		m.bumpConfigSeq()
 		m.baseSettings = st
 		m.settingsNotice.Set("设置已保存")
 		m.settingsNoticeError.Set(false)
@@ -186,6 +192,7 @@ func (m *Model) saveSettings() {
 				m.settingsNoticeError.Set(true)
 				return
 			}
+			m.bumpConfigSeq()
 			m.baseSettings = cfg
 			m.settingsNotice.Set("设置已保存")
 			m.settingsNoticeError.Set(false)

@@ -175,12 +175,9 @@ func (m *Model) startInstall(versionID string) {
 }
 
 func (m *Model) selectVersionForLaunch(versionID string) {
-	insts := m.instances.Peek()
-	_, labelByID, _ := instanceOptionLabels(insts)
-	for _, in := range insts {
+	for _, in := range m.instances.Peek() {
 		if in.VersionID == versionID {
 			m.selectedInstanceID.Set(in.ID)
-			m.selectedInstanceLabel.Set(labelByID[in.ID])
 			break
 		}
 	}
@@ -199,11 +196,11 @@ func (m *Model) RefreshVersionsSync(ctx context.Context) {
 	if m.api == nil {
 		return
 	}
-	seq, reqCtx, cancel := m.beginRefresh(ctx)
+	seq, reqCtx, cancel := m.beginCatalogRefresh(ctx)
 	defer cancel()
-	snap := m.fetchSnapshot(reqCtx, false)
-	if m.isStaleRefresh(seq) {
+	snap := m.fetchCatalogSnapshot(reqCtx)
+	if m.isStaleCatalog(seq) {
 		return
 	}
-	m.applySnapshot(snap)
+	m.applyCatalogSnapshot(snap)
 }

@@ -45,7 +45,7 @@ func TestInstallSuccess(t *testing.T) {
 	fc := New(Options{ManualStep: true})
 	t.Cleanup(fc.Close)
 
-	sub := fc.Subscribe(event.SubscribeOptions{})
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 	t.Cleanup(sub.Close)
 
 	id := fc.Install("1.12.2")
@@ -110,7 +110,7 @@ func TestInstallFailure(t *testing.T) {
 	})
 	t.Cleanup(fc.Close)
 
-	sub := fc.Subscribe(event.SubscribeOptions{})
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 	t.Cleanup(sub.Close)
 
 	id := fc.Install("25w13a")
@@ -143,7 +143,7 @@ func TestInstallCancel(t *testing.T) {
 	fc := New(Options{ManualStep: true})
 	t.Cleanup(fc.Close)
 
-	sub := fc.Subscribe(event.SubscribeOptions{})
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 	t.Cleanup(sub.Close)
 
 	id := fc.Install("25w14a")
@@ -181,7 +181,7 @@ func TestLaunchLifecycleAndFailure(t *testing.T) {
 	})
 	t.Cleanup(fc.Close)
 
-	sub := fc.Subscribe(event.SubscribeOptions{})
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 	t.Cleanup(sub.Close)
 
 	okID := fc.Launch("inst-1.21.4")
@@ -277,7 +277,7 @@ func TestSlowSubscriberPreservesLifecycleEvents(t *testing.T) {
 	})
 	t.Cleanup(fc.Close)
 
-	sub := fc.Subscribe(event.SubscribeOptions{})
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 	t.Cleanup(sub.Close)
 
 	// Publish far more than 64 batches without reading sub.C() at all.
@@ -328,6 +328,77 @@ func TestSlowSubscriberPreservesLifecycleEvents(t *testing.T) {
 	}
 }
 
+// Re-review #4: Coalescing interleaved progress events across tasks must keep
+// event Seq strictly increasing in the delivered batch.
+func TestInterleavedProgressKeepsStrictSeqOrder(t *testing.T) {
+	fc := New(Options{ManualStep: true})
+	t.Cleanup(fc.Close)
+
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: 80 * time.Millisecond})
+	t.Cleanup(sub.Close)
+
+	// Interleave: A start, A progress #1, B start, A progress #2 — all within one interval.
+	idA := fc.Install("1.12.2")
+	fc.Step(idA) // A progress #1
+	idB := fc.Install("1.19.4")
+	fc.Step(idA) // A progress #2 (coalesces A progress #1, newer Seq than B start)
+	_ = idB
+
+	evs := collectUntil(t, sub, func(all []event.Event) bool {
+		var sawBStart, sawAProgress2 bool
+		for _, e := range all {
+			if e.TaskID == string(idB) && e.Kind == event.TaskStarted {
+				sawBStart = true
+			}
+			if e.TaskID == string(idA) && e.Kind == event.TaskProgress && e.Progress.Items == 2 {
+				sawAProgress2 = true
+			}
+		}
+		return sawBStart && sawAProgress2
+	})
+
+	var lastSeq uint64
+	for _, e := range evs {
+		if e.Seq <= lastSeq {
+			t.Fatalf("event Seq regressed: %d after %d in %+v", e.Seq, lastSeq, evs)
+		}
+		lastSeq = e.Seq
+	}
+}
+
+// Re-review #5: Subscribe must honor SubscribeOptions.Interval for batch pacing.
+func TestSubscribeIntervalPacing(t *testing.T) {
+	fc := New(Options{ManualStep: true})
+	t.Cleanup(fc.Close)
+
+	const interval = 200 * time.Millisecond
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: interval})
+	t.Cleanup(sub.Close)
+
+	fc.Install("1.12.2")
+
+	// Must not deliver immediately before the requested interval has elapsed.
+	early := time.NewTimer(80 * time.Millisecond)
+	defer early.Stop()
+	select {
+	case batch := <-sub.C():
+		t.Fatalf("received batch before Interval (%v): %+v", interval, batch)
+	case <-early.C:
+	}
+
+	// Must deliver once the interval elapses.
+	wait := time.NewTimer(500 * time.Millisecond)
+	defer wait.Stop()
+	select {
+	case batch, ok := <-sub.C():
+		if !ok || len(batch) == 0 {
+			t.Fatalf("expected non-empty batch after Interval, got ok=%v batch=%+v", ok, batch)
+		}
+	case <-wait.C:
+		t.Fatal("timed out waiting for paced batch")
+	}
+}
+
 func TestConcurrentAccess(t *testing.T) {
 	fc := New(Options{ManualStep: true})
 	defer fc.Close()
@@ -337,7 +408,7 @@ func TestConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sub := fc.Subscribe(event.SubscribeOptions{})
+			sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 			defer sub.Close()
 			id := fc.Install("1.19.4")
 			fc.Step(id)

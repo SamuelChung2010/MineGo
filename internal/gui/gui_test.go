@@ -73,7 +73,7 @@ func newWiredTestHarness(t *testing.T, opts fakecore.Options) (*fakecore.FakeCor
 
 	tt := ui.NewTester(m.View, 1040, 680)
 	ctx, cancel := context.WithCancel(context.Background())
-	sub := fc.Subscribe(event.SubscribeOptions{})
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 	done := make(chan struct{})
 	go func() {
 		Pump(ctx, sub, m.Post, m.Apply)
@@ -524,7 +524,7 @@ func TestLaunchWaitsForSettingsSaveAndHandlesError(t *testing.T) {
 
 	tt := ui.NewTester(m.View, 1040, 680)
 	ctx, cancel := context.WithCancel(context.Background())
-	sub := fc.Subscribe(event.SubscribeOptions{})
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 	done := make(chan struct{})
 	go func() {
 		Pump(ctx, sub, m.Post, m.Apply)
@@ -898,6 +898,243 @@ func TestSettingsPreservesUneditedFieldsAndRejectsInvalidProxy(t *testing.T) {
 	}
 	if afterBad.Network.ProxyMode == netx.ProxyManual {
 		t.Errorf("invalid proxy URL should not have been saved: %+v", afterBad.Network)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+// --- Regression tests for PR #20 re-review findings ---
+
+type slowInitialVersionsAPI struct {
+	core.API
+	mu           sync.Mutex
+	versionCalls int
+	firstStarted chan struct{}
+	releaseFirst chan struct{}
+}
+
+func (s *slowInitialVersionsAPI) Versions(ctx context.Context) (*core.VersionList, error) {
+	s.mu.Lock()
+	s.versionCalls++
+	call := s.versionCalls
+	s.mu.Unlock()
+
+	if call == 1 {
+		select {
+		case s.firstStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-s.releaseFirst:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.API.Versions(ctx)
+}
+
+// Re-review #1: A partial catalog refresh ("刷新列表") while initial RefreshAsync
+// is still waiting on Versions must not cancel or drop the initial Settings load.
+func TestPartialRefreshDoesNotCancelInitialSettingsLoad(t *testing.T) {
+	initial := &settings.Settings{
+		Schema:              settings.SchemaVersion,
+		GameRoot:            "G:/SavedMinecraft",
+		DownloadSource:      "official",
+		DownloadConcurrency: 10,
+		Language:            "zh-CN",
+		Network: netx.Config{
+			UserAgent:             "MyAgent/2.0",
+			ProxyMode:             netx.ProxySystem,
+			DialTimeout:           25 * time.Second,
+			ResponseHeaderTimeout: 50 * time.Second,
+		},
+		MaxMemoryMB:      6144,
+		SelectedInstance: "inst-1.20.1",
+		OfflineName:      "Sammy",
+	}
+	fc := fakecore.New(fakecore.Options{
+		ManualStep:      true,
+		InitialSettings: initial,
+	})
+	api := &slowInitialVersionsAPI{
+		API:          fc,
+		firstStarted: make(chan struct{}, 1),
+		releaseFirst: make(chan struct{}),
+	}
+	m := NewModel(api)
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	// Start full initial RefreshAsync; its Versions call blocks on releaseFirst.
+	m.RefreshAsync(context.Background(), m.Post)
+	select {
+	case <-api.firstStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial Versions call")
+	}
+
+	// Switch to Versions and trigger manual partial refresh while initial Versions is still blocked.
+	if err := tt.Click("版本"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("刷新列表"); err != nil {
+		t.Fatal(err)
+	}
+	close(api.releaseFirst)
+
+	// Wait for both catalog and settings to settle, then save settings on Settings page.
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "initial settings loaded into Settings page", func() bool {
+		return m.gameRoot.Peek() == "G:/SavedMinecraft"
+	})
+
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "settings saved", func() bool {
+		return tt.HasText("设置已保存")
+	})
+
+	got, err := fc.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GameRoot != "G:/SavedMinecraft" ||
+		got.Language != "zh-CN" ||
+		got.Network.UserAgent != "MyAgent/2.0" ||
+		got.OfflineName != "Sammy" ||
+		got.MaxMemoryMB != 6144 {
+		t.Errorf("initial settings were overwritten after partial refresh: %+v", got)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+// Re-review #2: Clicking "取消启动" while SaveSettings is still running must
+// abort the pending launch so api.Launch is never called.
+func TestCancelLaunchWhileSavingSettingsAbortsLaunch(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	wrapped := &gatedLaunchAPI{
+		API:         fc,
+		saveStarted: make(chan struct{}, 1),
+		releaseSave: make(chan struct{}),
+	}
+	m := NewModel(wrapped)
+	m.LoadSync(context.Background())
+
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-wrapped.saveStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SaveSettings to start")
+	}
+
+	// Cancel before SaveSettings finishes.
+	if err := tt.Click("取消启动"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("启动已取消") || !tt.HasText("已取消") {
+		t.Fatalf("expected cancelled state immediately, got %q", tt.Texts())
+	}
+
+	// Unblock SaveSettings and pump frames; Launch must NEVER be called.
+	close(wrapped.releaseSave)
+	for range 30 {
+		tt.Frame()
+		runtime.Gosched()
+	}
+	if got := wrapped.launched.Load(); got != 0 {
+		t.Fatalf("Launch was called %d times after cancelling during SaveSettings", got)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+// Re-review #3: Selecting instances via ui.SelectBase binds directly to
+// instance.ID and generates globally collision-free labels even when a third
+// instance is literally named "Vanilla 1.20.1 [inst-a]".
+func TestDuplicateInstanceNameCollidingWithFormattedID(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{
+		ManualStep: true,
+		InitialInstances: []instance.Instance{
+			{ID: "inst-a", Name: "Vanilla 1.20.1", VersionID: "1.20.1", Isolated: true, MaxMemoryMB: 2048},
+			{ID: "inst-b", Name: "Vanilla 1.20.1", VersionID: "1.20.1", Isolated: true, MaxMemoryMB: 4096},
+			{ID: "inst-c", Name: "Vanilla 1.20.1 [inst-a]", VersionID: "1.20.1", Isolated: true, MaxMemoryMB: 8192},
+		},
+		InitialSettings: &settings.Settings{
+			Schema:           settings.SchemaVersion,
+			GameRoot:         "D:/MineGo/.minecraft",
+			Network:          netx.Config{ProxyMode: netx.ProxySystem},
+			SelectedInstance: "inst-a",
+			OfflineName:      "Steve",
+		},
+	})
+	wrapped := &gatedLaunchAPI{API: fc}
+	m := NewModel(wrapped)
+	m.LoadSync(context.Background())
+
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	// Initial selection must be inst-a (2048 MB), with a label distinct from inst-c.
+	if !tt.HasText("2048 MB") {
+		t.Fatalf("expected inst-a (2048 MB) selected initially, got %q", tt.Texts())
+	}
+
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "inst-a launched", func() bool {
+		return wrapped.launched.Load() == 1
+	})
+	wrapped.lastInstID.Lock()
+	gotID := wrapped.launchedID
+	wrapped.lastInstID.Unlock()
+	if gotID != "inst-a" {
+		t.Fatalf("launched = %q, want inst-a", gotID)
+	}
+	for fc.StepAll() > 0 {
+	}
+	m.Apply([]event.Event{{Kind: event.TaskFinished, TaskID: m.lastLaunchTaskID.Peek()}})
+	tt.Frame()
+
+	// Pick inst-c (whose literal name is "Vanilla 1.20.1 [inst-a]") -> must show 8192 MB and launch inst-c.
+	if err := tt.Click("选择实例"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Vanilla 1.20.1 [inst-a]"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("8192 MB") {
+		t.Fatalf("expected inst-c (8192 MB) selected, got %q", tt.Texts())
+	}
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "inst-c launched", func() bool {
+		return wrapped.launched.Load() == 2
+	})
+	wrapped.lastInstID.Lock()
+	gotID = wrapped.launchedID
+	wrapped.lastInstID.Unlock()
+	if gotID != "inst-c" {
+		t.Fatalf("launched = %q, want inst-c", gotID)
 	}
 
 	assertCleanTester(t, tt)

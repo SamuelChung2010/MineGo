@@ -2,7 +2,6 @@ package gui
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core"
@@ -14,19 +13,6 @@ import (
 )
 
 func (m *Model) homePage() {
-	instanceOptions := ui.NewMemoFunc(func() []string {
-		labels, _, _ := instanceOptionLabels(m.instances.Get())
-		return labels
-	}, slices.Equal)
-
-	// Keep selectedInstanceID synchronized whenever the user picks a label in ui.Select.
-	ui.Watch(m.selectedInstanceLabel.Get, func(label, _ string) {
-		_, _, idByLabel := instanceOptionLabels(m.instances.Peek())
-		if id, ok := idByLabel[label]; ok && id != m.selectedInstanceID.Peek() {
-			m.selectedInstanceID.Set(id)
-		}
-	})
-
 	selectedInst := ui.NewMemoFunc(func() *instance.Instance {
 		insts := m.instances.Get()
 		if len(insts) == 0 {
@@ -70,12 +56,39 @@ func (m *Model) homePage() {
 	// Hero launch card.
 	ui.Column().Style(heroCardStyle).Children(func() {
 		ui.Row().Style(s.Gap(20), s.Wrap(true), s.Align(s.Start)).Children(func() {
-			// Instance picker.
+			// Instance picker bound directly to instance.ID via ui.SelectBase.
 			ui.Column().Style(s.Grow(1), s.MinWidth(240), s.Gap(6)).Children(func() {
 				ui.Text("游戏实例").Style(cardTitleStyle)
-				ui.Select(m.selectedInstanceLabel, instanceOptions).
-					Label("选择实例").
-					Style(s.Width(s.Fill))
+
+				sel := ui.SelectBase(m.selectedInstanceID)
+				sel.Trigger.Label("选择实例").Style(selectTriggerStyle).Children(func() {
+					ui.Text(func() string {
+						if lbl := m.selectedInstanceDisplayLabel(); lbl != "" {
+							return lbl
+						}
+						return "暂无实例"
+					}).Style(s.SingleLine(true))
+					ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
+				})
+				sel.Popup(func(panel ui.Element) {
+					panel.Style(selectPopupStyle)
+					insts := m.instances.Peek()
+					labels, _ := instanceOptionLabels(insts)
+					for i, in := range insts {
+						instID := in.ID
+						lbl := labels[i]
+						sel.Item(instID).Label(lbl).Style(selectItemStyle).Children(func() {
+							ui.Text(func() string {
+								if m.selectedInstanceID.Get() == instID {
+									return "✓"
+								}
+								return ""
+							}).Style(s.Width(14), s.NoShrink(true))
+							ui.Text(lbl)
+						})
+					}
+				})
+
 				ui.Text(func() string {
 					inst := selectedInst.Get()
 					if inst == nil {
@@ -129,11 +142,7 @@ func (m *Model) homePage() {
 				OnClick(m.startLaunch)
 
 			ui.Show(isLaunching, func() {
-				ui.Button("取消启动").OnClick(func() {
-					if id := m.lastLaunchTaskID.Peek(); id != "" {
-						m.cancelTask(id)
-					}
-				})
+				ui.Button("取消启动").OnClick(m.cancelLaunch)
 			})
 
 			ui.Spacer()
@@ -204,6 +213,7 @@ func (m *Model) startLaunch() {
 		m.launchNotice.Set("当前没有可启动的实例，请先安装游戏版本")
 		return
 	}
+	seq := m.beginLaunchAttempt()
 	m.launchNotice.Set("")
 	m.launchDetail.Set("")
 	m.lastLaunchTaskID.Set("")
@@ -223,6 +233,7 @@ func (m *Model) startLaunch() {
 			m.launchDetail.Set(err.Error())
 			return
 		}
+		m.bumpConfigSeq()
 		m.baseSettings = st
 		id := m.api.Launch(inst.ID)
 		m.lastLaunchTaskID.Set(string(id))
@@ -230,9 +241,16 @@ func (m *Model) startLaunch() {
 		return
 	}
 
-	go func(api core.API, cfg settings.Settings, instID string) {
-		if err := api.SaveSettings(cfg); err != nil {
+	go func(api core.API, cfg settings.Settings, instID string, attempt uint64) {
+		err := api.SaveSettings(cfg)
+		if !m.isLaunchActive(attempt) {
+			return
+		}
+		if err != nil {
 			post(func() {
+				if !m.isLaunchActive(attempt) {
+					return
+				}
 				m.launchState.Set("failed")
 				m.launchStatus.Set("启动失败：保存配置失败")
 				m.launchNotice.Set("保存配置失败：" + err.Error())
@@ -241,12 +259,32 @@ func (m *Model) startLaunch() {
 			return
 		}
 		id := api.Launch(instID)
+		if !m.isLaunchActive(attempt) {
+			api.Cancel(id)
+			return
+		}
 		post(func() {
+			if !m.isLaunchActive(attempt) {
+				api.Cancel(id)
+				return
+			}
+			m.bumpConfigSeq()
 			m.baseSettings = cfg
 			m.lastLaunchTaskID.Set(string(id))
 			m.syncLaunchFromRecord(string(id))
 		})
-	}(m.api, st, inst.ID)
+	}(m.api, st, inst.ID, seq)
+}
+
+func (m *Model) cancelLaunch() {
+	m.markLaunchCancelled()
+	if id := m.lastLaunchTaskID.Peek(); id != "" {
+		m.cancelTask(id)
+		return
+	}
+	m.launchState.Set("cancelled")
+	m.launchStatus.Set("启动已取消")
+	m.launchDetail.Set("")
 }
 
 func (m *Model) cancelTask(id string) {
