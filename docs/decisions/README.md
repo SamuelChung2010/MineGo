@@ -5,7 +5,7 @@
 
 | 编号 | 决定 | 状态 |
 |---|---|---|
-| [0001](0001-mygo-native-ui-locked.md) | UI 用 MyGo v1.0.0-beta.7 原生 UI，开发期锁定 | 已采纳（项目负责人，2026-12-08） |
+| [0001](0001-mygo-native-ui-locked.md) | UI 用 MyGo 原生 UI，锁定 v1.0.0-beta.8 到 Alpha 发布 | 已采纳（项目负责人，2026-12-08；2026-12-09 升级到 beta.8） |
 | [0002](0002-core-independent-single-module.md) | Core 独立于 UI：单 Go module + 导入规则检查 | 已采纳（Phase 0） |
 | [0003](0003-reuse-strategy.md) | 方案 C：摘取已验证的 BSD-2 代码，自建 MineGo Core | 已采纳（项目负责人，2026-12-08） |
 | [0004](0004-event-aggregation-and-ui-rate-limit.md) | 事件总线后台聚合 + 订阅端限频 + 每批一次 Post | 已采纳（项目负责人确认方向，Phase 0 定细节） |

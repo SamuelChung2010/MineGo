@@ -4,7 +4,7 @@ Refs #<!-- 任务编号；用 Refs，不要用 Closes/Fixes：任务在 cleanup 
 
 - **Agent**: <!-- claude | codex | antigravity | minimax | human -->
 - **Machine**: <!-- m1 | m2 -->
-- **Worktree**: <!-- devflow start 打印的路径 -->
+- **Worktree**: <!-- 工作树标识，与 devflow 开始记录相同：任务分支去掉 task/，如 014-slug；Agent 工具的工作树写 014-slug (adopted)。不要写本机路径（仓库会公开） -->
 
 ## 改了什么
 

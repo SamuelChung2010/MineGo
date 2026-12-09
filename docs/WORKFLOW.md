@@ -32,6 +32,7 @@ Backlog ──ready──▶ Ready ──assign──▶ Assigned ──start─
 git clone https://github.com/SamuelChung2010/MineGo.git "MineGo Launcher"   # 主 clone，永远停在 main
 cd "MineGo Launcher"
 gh auth login                                  # 浏览器里的验证码由本人输入
+git config user.email "<GitHub 用户 ID>+<登录名>@users.noreply.github.com"   # 提交用 noreply 邮箱，不暴露个人邮箱
 go run ./tools/devflow doctor -set-machine m2  # 记录机器 ID（本地文件 .devflow/machine，不进仓库）
 ```
 

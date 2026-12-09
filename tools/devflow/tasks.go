@@ -340,7 +340,7 @@ func runStart(args []string) error {
 		verb = "Resumed"
 	}
 	body := fmt.Sprintf("**%s** (%s)\n\n| | |\n|---|---|\n| Agent | `%s` |\n| Machine | `%s` |\n| Branch | `%s` |\n| Worktree | `%s` |\n| Base | `%s` |\n\nOnly this agent writes to this branch until a handoff (AGENTS.md §3).",
-		verb, now(), *agent, *machine, branch, filepath.ToSlash(path), head)
+		verb, now(), *agent, *machine, branch, worktreeRef(branch, path, worktreesRoot(main)), head)
 	if err := comment(main, n, body); err != nil {
 		return err
 	}
@@ -456,4 +456,18 @@ func runHandoff(args []string) error {
 	}
 	fmt.Printf("#%d handed off; it is Paused until the coordinator assigns it again.\n", n)
 	return nil
+}
+
+// worktreeRef names a task's worktree in issue comments, which are public with
+// the repository. A local path can carry the user name wherever the worktree
+// lives (a custom MINEGO_WORKTREES, -adopt, any home directory or none), so the
+// name never comes from the path: it is the task branch without "task/", which
+// is public anyway. devflow names its own worktrees that way under root; any
+// other worktree is marked adopted. The path itself goes only to the terminal.
+func worktreeRef(branch, path, root string) string {
+	id := strings.TrimPrefix(branch, "task/")
+	if samePath(path, filepath.Join(root, id)) {
+		return id
+	}
+	return id + " (adopted)"
 }

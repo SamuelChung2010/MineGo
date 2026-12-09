@@ -199,3 +199,37 @@ func TestGitAtLeast(t *testing.T) {
 		t.Error("gitAtLeast misjudges")
 	}
 }
+
+// Issue comments are public with the repository: a worktree is named after its
+// task branch, never by its local path. That holds for worktrees outside the
+// home directory (a custom MINEGO_WORKTREES or an adopted agent-tool worktree)
+// and when the home directory is unknown (review of PR #16).
+func TestWorktreeRefKeepsLocalPathsOut(t *testing.T) {
+	cases := []struct{ path, root, want string }{
+		{"C:/Users/example/Documents/MineGo-worktrees/014-x", "C:/Users/example/Documents/MineGo-worktrees", "014-x"},
+		{"D:/Profiles/example/worktrees/014-x", "D:/Profiles/example/worktrees", "014-x"},
+		{"/srv/example/worktrees/014-x", "/srv/example/worktrees", "014-x"},
+		{"C:/Users/example/.codex/worktrees/ab12/MineGo", "C:/Users/example/Documents/MineGo-worktrees", "014-x (adopted)"},
+		{"D:/Profiles/example/MineGo/.claude/worktrees/brave-fox", "D:/Profiles/example/worktrees", "014-x (adopted)"},
+		{"/home/example/MineGo/.claude/worktrees/014-x", "/home/example/MineGo-worktrees", "014-x (adopted)"},
+	}
+	check := func(t *testing.T) {
+		for _, c := range cases {
+			got := worktreeRef("task/014-x", filepath.FromSlash(c.path), filepath.FromSlash(c.root))
+			if got != c.want {
+				t.Errorf("worktreeRef(%q) = %q, want %q", c.path, got, c.want)
+			}
+			for _, part := range []string{"example", "Users", "Profiles", "home", "srv", "codex", "claude", "worktrees", ":", "/", `\`} {
+				if strings.Contains(got, part) {
+					t.Errorf("worktreeRef(%q) = %q carries %q from the local path", c.path, got, part)
+				}
+			}
+		}
+	}
+	t.Run("home known", check)
+	t.Run("home unknown", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		t.Setenv("USERPROFILE", "")
+		check(t)
+	})
+}

@@ -1,9 +1,22 @@
 # Third-party notices
 
-MineGo Launcher includes or links the third-party works listed here. Every
-file that contains copied or adapted third-party code says so in its header
+MineGo Launcher's own code is licensed under the MIT License ([LICENSE](LICENSE)).
+It includes or links the third-party works listed here. Every file that
+contains copied or adapted third-party code says so in its header
 (AGENTS.md §7); this file collects them. Add an entry in the same pull request
 that adds such code or a new dependency.
+
+Every licence below is compatible with MIT: each allows use, modification and
+redistribution in source and binary form as long as its copyright notice and
+licence text travel with the code. So:
+
+- Source: adapted files keep their upstream copyright header.
+- Binaries: every release package ships `LICENSE`, this file and the licence
+  texts of the modules in section 2 (the release task, docs/ROADMAP.md, does
+  this). No module in section 2 has an Apache-2.0 `NOTICE` file to reproduce
+  (checked 2026-12-09).
+- Code under GPL or other copyleft or non-open licences is never copied, only
+  studied for behaviour (section 3).
 
 ## 1. Source code included in this repository
 
@@ -53,7 +66,8 @@ cache.
 
 | Module | Version | Licence | Linked on |
 |---|---|---|---|
-| github.com/egoist/mygo | v1.0.0-beta.7 | MIT | all |
+| Go standard library and runtime | go1.27.4 | BSD-3-Clause (The Go Authors) | all |
+| github.com/egoist/mygo | v1.0.0-beta.8 | MIT | all |
 | github.com/ebitengine/purego | v0.11.1 | Apache-2.0 | all |
 | github.com/go-text/typesetting | v0.3.5 | Unlicense or BSD-3-Clause | all |
 | golang.org/x/text | v0.43.0 | BSD-3-Clause | all |

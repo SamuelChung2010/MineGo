@@ -4,9 +4,9 @@
 是否在线由协调者派单时确认。新增机器：在机器上运行 `go run ./tools/devflow doctor -set-machine mN`，
 把输出的那一行和能力说明通过一个小 PR 加到下表，并在 `.github/labels.json` 增加 `machine:mN` 标签。
 
-| ID | 主机名 | OS / 架构 | CPU / 内存 | 工具链（2026-12-08 实测） | 能做的事 | 不适合 |
+| ID | 主机名 | OS / 架构 | CPU / 内存 | 工具链（2026-12-08 实测，MyGo 2026-12-09 升级） | 能做的事 | 不适合 |
 |---|---|---|---|---|---|---|
-| m1 | Samuel-Laptop | Windows 11 Pro 10.0.26300，x64 | Intel Core Ultra 5 228V，8 核 8 线程；32 GB | go1.27.4、git 2.54.0、gh 2.106.1、gcc 15.2（MSYS2 ucrt64，可跑 `-race`）、mygo CLI 1.0.0-beta.7、Java 21（Oracle，PATH）、Python 3.14、Node 24；WSL2 Ubuntu；本机网络经本地代理 127.0.0.1:7897 | Windows x64 实机：GUI（MyGo 原生 UI 真实窗口）、真实 Minecraft 安装与启动（审计阶段 T23–T30 在本机完成）、Windows 注册表与 javaw 相关任务、代理场景；WSL2 中的 Linux x64 安装验证（GUI 启动受 WSLg 限制，见审计 T37/T38） | macOS、ARM64 |
+| m1 | Samuel-Laptop | Windows 11 Pro 10.0.26300，x64 | Intel Core Ultra 5 228V，8 核 8 线程；32 GB | go1.27.4、git 2.54.0、gh 2.106.1、gcc 15.2（MSYS2 ucrt64，可跑 `-race`）、mygo CLI 1.0.0-beta.8、Java 21（Oracle，PATH）、Python 3.14、Node 24；WSL2 Ubuntu；本机网络经本地代理 127.0.0.1:7897 | Windows x64 实机：GUI（MyGo 原生 UI 真实窗口）、真实 Minecraft 安装与启动（审计阶段 T23–T30 在本机完成）、Windows 注册表与 javaw 相关任务、代理场景；WSL2 中的 Linux x64 安装验证（GUI 启动受 WSLg 限制，见审计 T37/T38） | macOS、ARM64 |
 | m2 | 待登记 | 待登记 | 待登记 | 待登记 | 默认承担不需要真实 GUI/游戏的 Core 任务（下载引擎、元数据、存储等纯 Go 模块） | 待登记后确定 |
 
 派单约束（docs/WORKFLOW.md §3）：每台机器同时最多 2 个编码任务（`devflow assign` 检查）；`needs-real-machine` 的任务只派给能跑
@@ -14,7 +14,7 @@ GUI 与 Minecraft 的机器；同一时间一个任务只在一台机器上有�
 
 ## 磁盘与目录约定
 
-- 主 clone：m1 为 `C:\Users\Zhong\Documents\MineGo Launcher`，任务工作树在旁边的 `MineGo-worktrees\`。
+- 主 clone：m1 为 `%USERPROFILE%\Documents\MineGo Launcher`，任务工作树在旁边的 `MineGo-worktrees\`。
 - 实机测试用独立的游戏目录（例如 `D:\minego-test\.minecraft`），不要用个人的 `.minecraft`；m1 的 C 盘剩余约 38 GB，D 盘约 123 GB，
   大量下载放 D 盘。
 - 模型额度、各 Agent 在哪台机器上可用：由项目负责人补充在下面。
