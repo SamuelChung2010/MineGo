@@ -182,6 +182,30 @@ type Argument struct {
 	CompatibilityRules []Rule
 }
 
+// MarshalJSON writes the argument in Mojang's version JSON format.
+func (a Argument) MarshalJSON() ([]byte, error) {
+	if len(a.Value) == 1 && len(a.Rules) == 0 && len(a.CompatibilityRules) == 0 {
+		return json.Marshal(a.Value[0])
+	}
+
+	var value any = a.Value
+	switch len(a.Value) {
+	case 0:
+		value = []string{}
+	case 1:
+		value = a.Value[0]
+	}
+	return json.Marshal(struct {
+		Rules              []Rule `json:"rules,omitempty"`
+		CompatibilityRules []Rule `json:"compatibilityRules,omitempty"`
+		Value              any    `json:"value"`
+	}{
+		Rules:              a.Rules,
+		CompatibilityRules: a.CompatibilityRules,
+		Value:              value,
+	})
+}
+
 // UnmarshalJSON accepts both a plain string and an object with a "value"
 // field.
 func (a *Argument) UnmarshalJSON(data []byte) error {
