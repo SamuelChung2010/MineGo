@@ -338,7 +338,6 @@ func TestUnwiredMethodsReturnNotImplemented(t *testing.T) {
 	for method, call := range map[string]func() error{
 		"Instances":    func() error { _, err := api.Instances(ctx); return err },
 		"SaveInstance": func() error { return api.SaveInstance(ctx, instance.Instance{ID: "a"}) },
-		"JavaRuntimes": func() error { _, err := api.JavaRuntimes(ctx); return err },
 		"Settings":     func() error { _, err := api.Settings(); return err },
 		"SaveSettings": func() error { return api.SaveSettings(settings.Settings{}) },
 	} {

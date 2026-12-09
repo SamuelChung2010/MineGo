@@ -17,6 +17,7 @@ Backlog ──ready──▶ Ready ──assign──▶ Assigned ──start─
 | → Backlog | 协调者 | 用“开发任务”表单或 `gh issue create` 建 Issue（自动带 `status:backlog`） | 表单必填项 |
 | Backlog → Ready | 协调者 | `devflow ready <n>` | 正文“前置依赖”中的 Issue 都已 Merged/Done |
 | Ready → Assigned | 协调者 | `devflow assign <n> -agent codex -machine m2` | 该机器持有的 Assigned+In Progress 任务 < 2 |
+| Assigned → Assigned（改派未开工的任务） | 协调者 | 同上，换 `-agent`/`-machine` | origin 上没有同号任务分支；已开工的走 handoff |
 | Assigned → In Progress | 任务负责人 | `devflow start <n> -slug <slug>`（或 `-adopt <路径>`） | 标签指派给自己；origin 上没有同号分支；本机没有同号工作树 |
 | In Progress → Review | 自动 | `gh pr ready`（Task status 工作流改标签） | CI 必须通过才能合并 |
 | Review → In Progress | 自动 | `gh pr ready --undo` 退回草稿 | — |

@@ -100,7 +100,8 @@ func runReady(args []string) error {
 	return nil
 }
 
-// runAssign gives a Ready task to an agent on a machine.
+// runAssign gives a Ready task to an agent on a machine. It also reassigns a
+// task that is assigned but not started; a started task moves with handoff.
 func runAssign(args []string) error {
 	fs := flag.NewFlagSet("assign", flag.ExitOnError)
 	agent := fs.String("agent", "", "agent ID: claude, codex, antigravity, minimax, human")
@@ -124,7 +125,19 @@ func runAssign(args []string) error {
 	if err != nil {
 		return err
 	}
-	if st := is.labelWith("status"); st != "ready" && st != "paused" {
+	switch st := is.labelWith("status"); st {
+	case "ready", "paused":
+	case "assigned":
+		out, err := git(main, "ls-remote", "--heads", "origin", fmt.Sprintf("task/%03d-*", n))
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(out) != "" {
+			return fmt.Errorf("#%d already has a task branch on origin (started); the owner runs `devflow handoff %d` first", n, n)
+		}
+	case "in-progress":
+		return fmt.Errorf("#%d is already started; the owner runs `devflow handoff %d` first", n, n)
+	default:
 		return fmt.Errorf("#%d is status:%s; run `devflow ready %d` first (dependencies must be merged)", n, st, n)
 	}
 	busy, err := listIssues(main, "--state", "open", "--label", "machine:"+*machine)
