@@ -20,18 +20,29 @@ type SelectedLibrary struct {
 	// Library is the original library entry from ClientJSON.
 	Library Library
 	// Path is the slash-separated relative path under libraries/ for the main
-	// jar, taken from Downloads.Artifact.Path when non-empty or derived from
-	// Library.Name via MavenPath.
+	// jar, taken from Downloads.Artifact.Path when valid or derived from
+	// Library.Name via MavenPath. JSON-provided paths are checked against path
+	// traversal, and callers writing to disk must still guard paths with
+	// fsutil.Within.
+	//
+	// For legacy natives-only entries (such as 1.12.2 lwjgl-platform),
+	// Library.Downloads != nil && Artifact == nil && NativeClassifier != ""
+	// indicates there is no main jar to download: installers should skip
+	// downloading the main jar, while Path remains populated from MavenPath
+	// for upstream classpath parity.
 	Path string
 	// Artifact is the main jar download metadata, when Downloads.Artifact is
-	// present. Nil for Maven-only loader libraries and legacy natives-only
-	// entries.
+	// present. Nil for Maven-only loader libraries (Library.Downloads == nil)
+	// and legacy natives-only entries (Library.Downloads != nil &&
+	// NativeClassifier != "").
 	Artifact *LibraryArtifact
 	// NativeClassifier is the resolved legacy native classifier for the target
 	// platform (with ${arch} expanded), or "" if the library has none.
 	NativeClassifier string
 	// NativePath is the slash-separated relative path under libraries/ for the
-	// legacy native jar, when NativeClassifier is non-empty.
+	// legacy native jar, when NativeClassifier is non-empty. JSON-provided
+	// paths are checked against path traversal; callers writing to disk must
+	// still guard paths with fsutil.Within.
 	NativePath string
 	// NativeArtifact is the legacy native jar download metadata, when
 	// Downloads.Classifiers[NativeClassifier] is present.
@@ -79,7 +90,9 @@ func SelectLibraries(v *ClientJSON, p platform.Platform) []SelectedLibrary {
 		if lib.Downloads != nil && lib.Downloads.Artifact != nil {
 			art := *lib.Downloads.Artifact
 			sel.Artifact = &art
-			sel.Path = art.Path
+			if isSafeRelPath(art.Path) {
+				sel.Path = art.Path
+			}
 		}
 		if sel.Path == "" {
 			if mp, err := MavenPath(lib.Name); err == nil {
@@ -93,7 +106,9 @@ func SelectLibraries(v *ClientJSON, p platform.Platform) []SelectedLibrary {
 				if cls, ok := lib.Downloads.Classifiers[classifier]; ok {
 					clsCopy := cls
 					sel.NativeArtifact = &clsCopy
-					sel.NativePath = clsCopy.Path
+					if isSafeRelPath(clsCopy.Path) {
+						sel.NativePath = clsCopy.Path
+					}
 				}
 			}
 			if sel.NativePath == "" {
@@ -111,4 +126,16 @@ func SelectLibraries(v *ClientJSON, p platform.Platform) []SelectedLibrary {
 		out = append(out, sel)
 	}
 	return out
+}
+
+func isSafeRelPath(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }

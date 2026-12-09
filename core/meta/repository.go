@@ -143,10 +143,10 @@ func (r *FileRepository) Manifest(ctx context.Context) (*VersionManifest, error)
 		r.mu.Unlock()
 
 		if r.cacheDir != "" {
-			if cached, ok := r.readCachedManifest(now); ok {
+			if cached, cachedAt, ok := r.readCachedManifest(now); ok {
 				r.mu.Lock()
 				r.manifest = cloneManifest(cached)
-				r.manifestAt = now
+				r.manifestAt = cachedAt
 				r.mu.Unlock()
 				return cached, nil
 			}
@@ -231,16 +231,11 @@ func (r *FileRepository) Installed(ctx context.Context) ([]InstalledVersion, err
 			continue
 		}
 		var header struct {
-			ID           string `json:"id"`
 			Type         string `json:"type"`
 			InheritsFrom string `json:"inheritsFrom"`
 		}
 		if err := json.Unmarshal(data, &header); err != nil {
 			continue
-		}
-		id := header.ID
-		if id == "" {
-			id = entry.Name()
 		}
 
 		complete := true
@@ -252,7 +247,7 @@ func (r *FileRepository) Installed(ctx context.Context) ([]InstalledVersion, err
 		}
 
 		list = append(list, InstalledVersion{
-			ID:           id,
+			ID:           entry.Name(),
 			Type:         header.Type,
 			InheritsFrom: header.InheritsFrom,
 			Complete:     complete,
@@ -368,27 +363,27 @@ func (r *FileRepository) loadRawVersion(ctx context.Context, id string) (map[str
 	return nil, fmt.Errorf("meta: fetch version %q: %w", id, lastErr)
 }
 
-func (r *FileRepository) readCachedManifest(now time.Time) (*VersionManifest, bool) {
+func (r *FileRepository) readCachedManifest(now time.Time) (*VersionManifest, time.Time, bool) {
 	path, err := fsutil.Within(r.cacheDir, filepath.Join("meta", "version_manifest_v2.json"))
 	if err != nil {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	if now.Sub(info.ModTime()) >= r.manifestTTL {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	var m VersionManifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, false
+		return nil, time.Time{}, false
 	}
-	return &m, true
+	return &m, info.ModTime(), true
 }
 
 func (r *FileRepository) writeCachedFile(rel string, data []byte) error {
@@ -417,7 +412,7 @@ func (r *FileRepository) get(ctx context.Context, rawURL string) ([]byte, error)
 	}
 	resp, err := r.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("meta: GET %s: %w", rawURL, err)
+		return nil, &NetworkError{URL: rawURL, Err: err}
 	}
 	defer resp.Body.Close()
 
@@ -432,7 +427,7 @@ func (r *FileRepository) get(ctx context.Context, rawURL string) ([]byte, error)
 	limited := io.LimitReader(resp.Body, maxMetadataBytes+1)
 	data, err := io.ReadAll(limited)
 	if err != nil {
-		return nil, fmt.Errorf("meta: read %s: %w", rawURL, err)
+		return nil, &NetworkError{URL: rawURL, Err: err}
 	}
 	if int64(len(data)) > maxMetadataBytes {
 		return nil, fmt.Errorf("meta: response from %s exceeds %d bytes", rawURL, maxMetadataBytes)

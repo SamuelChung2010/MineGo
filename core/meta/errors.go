@@ -1,6 +1,8 @@
 package meta
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -112,3 +114,18 @@ func (e *HTTPError) ErrorCode() string { return "meta.http_error" }
 func (e *HTTPError) Retryable() bool {
 	return e.StatusCode == 408 || e.StatusCode == 429 || e.StatusCode >= 500
 }
+
+// NetworkError is returned when an HTTP transport or body read fails before
+// a complete response is received.
+type NetworkError struct {
+	URL string
+	Err error
+}
+
+func (e *NetworkError) Error() string {
+	return fmt.Sprintf("meta: GET %s: %v", e.URL, e.Err)
+}
+
+func (e *NetworkError) Unwrap() error     { return e.Err }
+func (e *NetworkError) ErrorCode() string { return "meta.network" }
+func (e *NetworkError) Retryable() bool   { return !errors.Is(e.Err, context.Canceled) }

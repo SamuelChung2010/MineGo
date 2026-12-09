@@ -403,3 +403,129 @@ func TestRepositoryConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestRepositoryInstalledRenamedVersionMatchesResolve(t *testing.T) {
+	root := t.TempDir()
+	packDir := filepath.Join(root, "versions", "MyPack")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Directory is "MyPack" while JSON "id" is "1.20.1" (common after renaming).
+	packJSON := `{"id":"1.20.1","type":"release","mainClass":"net.minecraft.client.main.Main","libraries":[{"name":"com.example:mypack:1.0"}]}`
+	if err := os.WriteFile(filepath.Join(packDir, "MyPack.json"), []byte(packJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// HTTP is nil so any accidental fallback to remote manifest fails immediately.
+	repo, err := NewRepository(RepoConfig{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	installed, err := repo.Installed(context.Background())
+	if err != nil {
+		t.Fatalf("Installed: %v", err)
+	}
+	if len(installed) != 1 {
+		t.Fatalf("got %d installed, want 1: %+v", len(installed), installed)
+	}
+	if installed[0].ID != "MyPack" {
+		t.Fatalf("Installed[0].ID = %q, want MyPack (directory name)", installed[0].ID)
+	}
+
+	resolved, err := repo.Resolve(context.Background(), installed[0].ID)
+	if err != nil {
+		t.Fatalf("Resolve(%q): %v", installed[0].ID, err)
+	}
+	if len(resolved.Libraries) != 1 || resolved.Libraries[0].Name != "com.example:mypack:1.0" {
+		t.Errorf("resolved wrong version libraries: %+v", resolved.Libraries)
+	}
+}
+
+func TestRepositoryManifestDiskCacheUsesMtime(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"latest":{"release":"26.4"},"versions":[]}`))
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	cacheFile := filepath.Join(cacheDir, "meta", "version_manifest_v2.json")
+	if err := os.MkdirAll(filepath.Dir(cacheFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cacheFile, []byte(`{"latest":{"release":"26.3"},"versions":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	baseTime := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	mtime := baseTime.Add(-50 * time.Minute)
+	if err := os.Chtimes(cacheFile, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+
+	now := baseTime
+	repo, err := NewRepository(RepoConfig{
+		CacheDir:    cacheDir,
+		HTTP:        srv.Client(),
+		ManifestURL: srv.URL + "/manifest.json",
+		ManifestTTL: time.Hour,
+		Now:         func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 50 minutes after mtime: served from disk cache.
+	m1, err := repo.Manifest(context.Background())
+	if err != nil {
+		t.Fatalf("Manifest (50m): %v", err)
+	}
+	if m1.Latest.Release != "26.3" || hits.Load() != 0 {
+		t.Fatalf("50m: release=%q hits=%d, want 26.3 and 0", m1.Latest.Release, hits.Load())
+	}
+
+	// Advance 15 minutes (65 minutes after mtime): must expire and refetch,
+	// NOT stay cached for another 45 minutes.
+	now = baseTime.Add(15 * time.Minute)
+	m2, err := repo.Manifest(context.Background())
+	if err != nil {
+		t.Fatalf("Manifest (65m): %v", err)
+	}
+	if m2.Latest.Release != "26.4" || hits.Load() != 1 {
+		t.Fatalf("65m: release=%q hits=%d, want 26.4 and 1", m2.Latest.Release, hits.Load())
+	}
+}
+
+func TestRepositoryNetworkErrorCodeAndRetryable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	closedURL := srv.URL + "/manifest.json"
+	client := srv.Client()
+	srv.Close()
+
+	repo, err := NewRepository(RepoConfig{
+		HTTP:        client,
+		ManifestURL: closedURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = repo.Manifest(context.Background())
+	if err == nil {
+		t.Fatal("expected network error from closed server")
+	}
+	var ne *NetworkError
+	if !errors.As(err, &ne) {
+		t.Fatalf("expected *NetworkError, got %T (%v)", err, err)
+	}
+	if ne.ErrorCode() != "meta.network" || !ne.Retryable() {
+		t.Errorf("NetworkError code=%q retryable=%v, want meta.network / true", ne.ErrorCode(), ne.Retryable())
+	}
+
+	cancelErr := &NetworkError{URL: closedURL, Err: context.Canceled}
+	if cancelErr.Retryable() {
+		t.Error("canceled NetworkError should not be retryable")
+	}
+}

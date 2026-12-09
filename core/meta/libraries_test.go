@@ -143,3 +143,38 @@ func TestSelectLibraries(t *testing.T) {
 		t.Errorf("linuxX64 fallback native: %+v", linuxX64[3])
 	}
 }
+
+func TestSelectLibrariesRejectsUnsafeJSONPaths(t *testing.T) {
+	v := &ClientJSON{
+		ID: "unsafe",
+		Libraries: []Library{
+			{
+				Name:    "org.example:safe:1.0",
+				Natives: map[string]string{"windows": "natives-windows"},
+				Downloads: &LibraryDownloads{
+					Artifact: &LibraryArtifact{
+						Path: "../../escape.jar",
+						URL:  "https://example.invalid/a.jar",
+					},
+					Classifiers: map[string]LibraryArtifact{
+						"natives-windows": {
+							Path: "/abs/evil.jar",
+							URL:  "https://example.invalid/n.jar",
+						},
+					},
+				},
+			},
+		},
+	}
+
+	libs := SelectLibraries(v, platform.Platform{OS: platform.Windows, Arch: platform.X86_64})
+	if len(libs) != 1 {
+		t.Fatalf("got %d libs, want 1", len(libs))
+	}
+	if libs[0].Path != "org/example/safe/1.0/safe-1.0.jar" {
+		t.Errorf("unsafe Artifact.Path was not rejected: got %q", libs[0].Path)
+	}
+	if libs[0].NativePath != "org/example/safe/1.0/safe-1.0-natives-windows.jar" {
+		t.Errorf("unsafe Classifier.Path was not rejected: got %q", libs[0].NativePath)
+	}
+}
