@@ -1,7 +1,7 @@
 latest release=26.3 snapshot=26.4-rc-2
 versions in manifest: 930 map[old_alpha:35 old_beta:26 release:103 snapshot:766]
 newest 12 ids: 26.4-rc-2 26.4-rc-1 26.4-pre-3 26.4-pre-2 26.4-pre-1 26.4-snapshot-10 26.4-snapshot-9 26.4-snapshot-8 26.4-snapshot-7 26.4-snapshot-6 26.4-snapshot-5 26.4-snapshot-4 
-IsPlatformSupported=true DefaultMinecraftDirectory=C:\Users\Zhong\AppData\Roaming\.minecraft
+IsPlatformSupported=true DefaultMinecraftDirectory=C:\Users\user\AppData\Roaming\.minecraft
 DefaultJavaExecutable=C:\Program Files\Java\jdk-21\bin\javaw.exe
 FindSystemJavaVersionsInformation: 3 found
   C:\Program Files\Java\jdk-21 version=21.0.8 64bit=true openjdk=false javaw=C:\Program Files\Java\jdk-21\bin\javaw.exe

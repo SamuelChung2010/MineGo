@@ -1,7 +1,7 @@
 {
   "Replace": {
-    "C:\\Users\\Zhong\\Documents\\MineGo Launcher\\research\\upstream\\minecraft-lib-golang\\mcl\\zz_verify_forge_test.go": "C:\\Users\\Zhong\\Documents\\MineGo Launcher\\research\\verify\\_whitebox\\zz_verify_forge_test.go",
-    "C:\\Users\\Zhong\\Documents\\MineGo Launcher\\research\\upstream\\minecraft-lib-golang\\mcl\\zz_verify_msa_test.go": "C:\\Users\\Zhong\\Documents\\MineGo Launcher\\research\\verify\\_whitebox\\zz_verify_msa_test.go",
-    "C:\\Users\\Zhong\\Documents\\MineGo Launcher\\research\\upstream\\minecraft-lib-golang\\mcl\\zz_verify_net_test.go": "C:\\Users\\Zhong\\Documents\\MineGo Launcher\\research\\verify\\_whitebox\\zz_verify_net_test.go"
+    "C:\\Users\\user\\Documents\\MineGo Launcher\\research\\upstream\\minecraft-lib-golang\\mcl\\zz_verify_forge_test.go": "C:\\Users\\user\\Documents\\MineGo Launcher\\research\\verify\\_whitebox\\zz_verify_forge_test.go",
+    "C:\\Users\\user\\Documents\\MineGo Launcher\\research\\upstream\\minecraft-lib-golang\\mcl\\zz_verify_msa_test.go": "C:\\Users\\user\\Documents\\MineGo Launcher\\research\\verify\\_whitebox\\zz_verify_msa_test.go",
+    "C:\\Users\\user\\Documents\\MineGo Launcher\\research\\upstream\\minecraft-lib-golang\\mcl\\zz_verify_net_test.go": "C:\\Users\\user\\Documents\\MineGo Launcher\\research\\verify\\_whitebox\\zz_verify_net_test.go"
   }
 }

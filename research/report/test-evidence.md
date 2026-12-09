@@ -112,6 +112,6 @@ python research\verify\python\msa_parity.py
 
 ## 7. 资源占用与清理
 
-- 会话临时目录（`C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad`）：游戏文件约 2.4 GB、Go 构建缓存 1.4 GB、Go 工具链 268 MB、Python venv 37 MB。可整体删除，不影响本报告。
+- 会话临时目录（`C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad`）：游戏文件约 2.4 GB、Go 构建缓存 1.4 GB、Go 工具链 268 MB、Python venv 37 MB。可整体删除，不影响本报告。
 - 项目内 `research/upstream`（三个只读克隆，约 39 MB）与 `research/verify`（验证代码与日志）。若 MineGo 仓库将来 `git init`，建议把 `research/upstream/` 加入 `.gitignore`，避免把嵌套仓库提交进去。
 - WSL 中的 `/tmp/minego-verify` 已随发行版停机自动清除；未改动 WSL 系统包与用户目录。

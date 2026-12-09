@@ -1,4 +1,4 @@
-### good.mrpack -> C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\instances\verifypack (no optional files)
+### good.mrpack -> C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\instances\verifypack (no optional files)
 mrpack: {Name:MineGo Verify Pack Summary:Evaluation modpack VersionID:0.1.0 FormatVersion:1 MinecraftVersion:26.3 OptionalFiles:[mods/modmenu-21.0.2.jar]}
 MrpackLaunchVersion: "fabric-loader-0.20.1-26.3" err=<nil>
 InstallMrpack err=<nil>
@@ -20,7 +20,7 @@ config/minego-client.txt
 config/minego-verify.txt
 empty.txt
 mods/fabric-api-0.169.0+26.3.jar
-java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+java: C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
   [  5.3s] [21:47:20] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.20.1
   [ 47.9s] [21:48:03] [Render thread/INFO]: Setting user: MineGoTest
   [ 51.5s] [21:48:06] [Render thread/INFO]: Backend library: LWJGL version 3.4.3-snapshot

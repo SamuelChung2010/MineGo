@@ -1,7 +1,7 @@
 2026-12-08T13:44:22.249382400Z main WARN Advanced terminal features are not available in this environment
 [21:44:22] [main/INFO] [ne.ne.fm.st.Entrypoint/]: JVM Uptime at startup: 1076ms
 [21:44:23] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Starting FancyModLoader version 12.0.17 (CLIENT in PROD)
-[21:44:23] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Game directory: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc
+[21:44:23] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Game directory: C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc
 [21:44:24] [main/INFO] [ne.ne.fm.lo.EarlyServiceDiscovery/]: Found 2 early service jars (out of 101) in 197ms
 [21:44:24] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Loading FML Early Services:
 [21:44:24] [main/INFO] [ne.ne.fm.lo.FMLLoader/]:  - libraries/net/neoforged/fancymodloader/earlydisplay/12.0.17/earlydisplay-12.0.17.jar
@@ -9,7 +9,7 @@
 [21:44:24] [main/INFO] [ne.ne.fm.lo.ImmediateWindowHandler/]: Loading ImmediateWindowProvider fmlearlywindow
 [21:44:25] [main/ERROR] [EARLYDISPLAY/]: WARNING : SDL_Init took 1.1886018 seconds to start.
 [21:44:27] [main/INFO] [ne.ne.fm.ea.re.ba.op.GlRenderer/]: GL info: Intel(R) Arc(TM) 130V GPU (16GB) GL version 3.3.0 - Build 32.0.101.9150, Intel
-[21:44:27] [ForkJoinPool.commonPool-worker-7/INFO] [ne.ne.fm.lo.mo.lo.GameLocator/]: Marking unmodified client jar as claimed to prevent loading: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\versions\neoforge-26.3.0.119\neoforge-26.3.0.119.jar
+[21:44:27] [ForkJoinPool.commonPool-worker-7/INFO] [ne.ne.fm.lo.mo.lo.GameLocator/]: Marking unmodified client jar as claimed to prevent loading: C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\versions\neoforge-26.3.0.119\neoforge-26.3.0.119.jar
 [21:44:27] [ForkJoinPool.commonPool-worker-7/INFO] [ne.ne.fm.lo.mo.lo.GameLocator/]: Failed to find common Minecraft classes and resources on the classpath. Assuming we're launching production.
 [21:44:28] [ForkJoinPool.commonPool-worker-7/INFO] [ne.ne.fm.lo.mo.lo.JarInJarDependencyLocator/]: Found 2 dependencies adding them to mods collection
 [21:44:28] [ForkJoinPool.commonPool-worker-7/INFO] [ne.ne.fm.lo.mo.ModDiscoverer/]: 
@@ -18,7 +18,7 @@
 
 		Minecraft 26.3 (minecraft)
 		NeoForge 26.3.0.119 (neoforge)
-[21:44:29] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.7 Source=file:/C:/Users/Zhong/AppData/Local/Temp/claude/s/298040556736/scratchpad/mc/libraries/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar Service=FML Env=CLIENT
+[21:44:29] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.7 Source=file:/C:/Users/user/AppData/Local/Temp/claude/s/298040556736/scratchpad/mc/libraries/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar Service=FML Env=CLIENT
 [21:44:29] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Loading FML Plugins:
 [21:44:29] [main/INFO] [ne.ne.fm.lo.FMLLoader/]:  - ~libraries/net/neoforged/neoforge/26.3.0.119/neoforge-26.3.0.119-universal.jar > net.neoforged.neoforge-coremods-26.3.0.119.jar
 [21:44:30] [main/INFO] [ne.ne.fm.lo.FMLLoader/]: Building game content classloader:
@@ -54,7 +54,7 @@ com.sun.jna.platform.win32.Win32Exception: The parameter is incorrect.
 [21:44:49] [Datafixer Bootstrap #0/INFO] [mojang/DataFixerBuilder]: 310 Datafixer optimizations took 12209 milliseconds
 [21:44:56] [modloading-worker-0/INFO] [ne.ne.ne.co.NeoForgeMod/NEOFORGE-MOD]: NeoForge mod loading, version 26.3.0.119, for MC 26.3
 WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
-WARNING: sun.misc.Unsafe::staticFieldOffset has been called by net.jodah.typetools.TypeResolver (file:/C:/Users/Zhong/AppData/Local/Temp/claude/s/298040556736/scratchpad/mc/libraries/net/jodah/typetools/0.6.3/typetools-0.6.3.jar)
+WARNING: sun.misc.Unsafe::staticFieldOffset has been called by net.jodah.typetools.TypeResolver (file:/C:/Users/user/AppData/Local/Temp/claude/s/298040556736/scratchpad/mc/libraries/net/jodah/typetools/0.6.3/typetools-0.6.3.jar)
 WARNING: Please consider reporting this to the maintainers of class net.jodah.typetools.TypeResolver
 WARNING: sun.misc.Unsafe::staticFieldOffset will be removed in a future release
 [21:44:58] [Render thread/INFO] [mojang/MinecraftServicesDiscoveryService]: Environment: Environment[discoveryUrl=https://discovery.minecraftservices.com/minecraft/client, name=PROD]

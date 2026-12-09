@@ -12,10 +12,10 @@ phase transitions:
      0.7s Installing Quilt
      1.8s Installation complete
      8.2s Installation complete
-executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+executable: C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
 args: 40
 classpath entries: 84, missing: 0
-java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
+java: C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-25\windows-x64\jdk-25.0.5.1+2-jre\bin\java.exe
   [  4.8s] [21:45:54] [main/INFO]: Loading Minecraft 26.3 with Quilt Loader 0.30.2
   [ 38.3s] [21:46:28] [Render thread/INFO]: Setting user: MineGoTest
   [ 38.5s] [21:46:28] [Render thread/INFO]: Backend library: LWJGL version 3.4.3-snapshot

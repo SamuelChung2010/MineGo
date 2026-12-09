@@ -4,67 +4,67 @@
 WARNING: DATA RACE
 Write at 0x00c00000d510 by goroutine 12:
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installLibraries.func1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:185 +0x64
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:185 +0x64
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installLibraries.func2()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:199 +0x244
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:199 +0x244
   github.com/syaniclauncher/minecraft-lib-golang/mcl.runParallel.func1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:403 +0x13e
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:403 +0x13e
   github.com/syaniclauncher/minecraft-lib-golang/mcl.runParallel.gowrap1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:410 +0x38
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:410 +0x38
 
 Previous read at 0x00c00000d510 by goroutine 13:
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installLibraries.func1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:187 +0x88
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:187 +0x88
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installLibraries.func2()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:199 +0x244
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:199 +0x244
   github.com/syaniclauncher/minecraft-lib-golang/mcl.runParallel.func1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:403 +0x13e
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:403 +0x13e
   github.com/syaniclauncher/minecraft-lib-golang/mcl.runParallel.gowrap1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:410 +0x38
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:410 +0x38
 
 Goroutine 12 (running) created at:
   github.com/syaniclauncher/minecraft-lib-golang/mcl.runParallel()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:399 +0x104
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:399 +0x104
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installLibraries()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:190 +0x409
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:190 +0x409
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installVersion()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:130 +0x427
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:130 +0x427
   github.com/syaniclauncher/minecraft-lib-golang/mcl.InstallWithOptions.func1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:65 +0xaa
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:65 +0xaa
   github.com/syaniclauncher/minecraft-lib-golang/mcl.withIncomplete()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:97 +0x1a5
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:97 +0x1a5
   github.com/syaniclauncher/minecraft-lib-golang/mcl.InstallWithOptions()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:64 +0x2cd
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:64 +0x2cd
   github.com/syaniclauncher/minecraft-lib-golang/mcl.Install()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:36 +0xdcb
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:36 +0xdcb
   github.com/syaniclauncher/minecraft-lib-golang/mcl.TestVerifySamePathConcurrentDownloads()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/zz_verify_net_test.go:155 +0xd96
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/zz_verify_net_test.go:155 +0xd96
   testing.tRunner()
-      C:/Users/Zhong/AppData/Local/Temp/claude/s/298040556736/scratchpad/toolchain/go/src/testing/testing.go:2195 +0x1ca
+      C:/Users/user/AppData/Local/Temp/claude/s/298040556736/scratchpad/toolchain/go/src/testing/testing.go:2195 +0x1ca
   testing.(*T).Run.gowrap1()
-      C:/Users/Zhong/AppData/Local/Temp/claude/s/298040556736/scratchpad/toolchain/go/src/testing/testing.go:2260 +0x38
+      C:/Users/user/AppData/Local/Temp/claude/s/298040556736/scratchpad/toolchain/go/src/testing/testing.go:2260 +0x38
 
 Goroutine 13 (finished) created at:
   github.com/syaniclauncher/minecraft-lib-golang/mcl.runParallel()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:399 +0x104
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:399 +0x104
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installLibraries()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:190 +0x409
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:190 +0x409
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installVersion()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:130 +0x427
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:130 +0x427
   github.com/syaniclauncher/minecraft-lib-golang/mcl.InstallWithOptions.func1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:65 +0xaa
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:65 +0xaa
   github.com/syaniclauncher/minecraft-lib-golang/mcl.withIncomplete()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:97 +0x1a5
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:97 +0x1a5
   github.com/syaniclauncher/minecraft-lib-golang/mcl.InstallWithOptions()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:64 +0x2cd
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:64 +0x2cd
   github.com/syaniclauncher/minecraft-lib-golang/mcl.Install()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:36 +0xdcb
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:36 +0xdcb
   github.com/syaniclauncher/minecraft-lib-golang/mcl.TestVerifySamePathConcurrentDownloads()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/zz_verify_net_test.go:155 +0xd96
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/zz_verify_net_test.go:155 +0xd96
   testing.tRunner()
-      C:/Users/Zhong/AppData/Local/Temp/claude/s/298040556736/scratchpad/toolchain/go/src/testing/testing.go:2195 +0x1ca
+      C:/Users/user/AppData/Local/Temp/claude/s/298040556736/scratchpad/toolchain/go/src/testing/testing.go:2195 +0x1ca
   testing.(*T).Run.gowrap1()
-      C:/Users/Zhong/AppData/Local/Temp/claude/s/298040556736/scratchpad/toolchain/go/src/testing/testing.go:2260 +0x38
+      C:/Users/user/AppData/Local/Temp/claude/s/298040556736/scratchpad/toolchain/go/src/testing/testing.go:2260 +0x38
 ==================
     zz_verify_net_test.go:183: max concurrent GETs of lwjgl-3.3.3.jar observed by the server: 4
     zz_verify_net_test.go:184: installs that returned nil but left a wrong lwjgl-3.3.3.jar: 0
@@ -75,7 +75,7 @@ Goroutine 13 (finished) created at:
 WARNING: DATA RACE
 Write at 0x00c00011ba90 by goroutine 342:
   github.com/syaniclauncher/minecraft-lib-golang/mcl.installAssets.func1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:325 +0x3bc
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/install.go:325 +0x3bc
   github.com/syaniclauncher/minecraft-lib-golang/mcl.runParallel.func1()
-      C:/Users/Zhong/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:403 +0x13e
+      C:/Users/user/Documents/MineGo Launcher/research/upstream/minecraft-lib-golang/mcl/net.go:403 +0x13e
   github.com/syaniclauncher/minecraft-lib-golang/mcl.runParallel.gowrap1()
