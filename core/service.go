@@ -8,10 +8,12 @@ import (
 
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/install"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/netx"
+	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
@@ -77,6 +79,9 @@ type service struct {
 	// javas discovers local and MineGo-managed Java runtimes and installs
 	// Mojang's official runtimes through downloads and client.
 	javas java.Manager
+
+	installer install.Installer
+	platform  platform.Platform
 }
 
 func newService(deps Deps) (*service, error) {
@@ -133,6 +138,8 @@ func newService(deps Deps) (*service, error) {
 		downloads: downloads,
 		versions:  versions,
 		javas:     javas,
+		installer: install.New(versions, downloads, client, nil),
+		platform:  deps.Platform,
 	}, nil
 }
 
@@ -178,8 +185,20 @@ func (s *service) Versions(ctx context.Context) (*VersionList, error) {
 }
 
 func (s *service) Install(versionID string) task.ID {
-	err := notImplemented("Install", "the installer (package install, task #7) and its orchestration (task #15)")
-	return s.tasks.Start("安装 Minecraft "+versionID, func(task.Handle) error { return err })
+	return s.tasks.Start("安装 Minecraft "+versionID, func(h task.Handle) error {
+		cfg, err := s.Settings()
+		if errors.Is(err, ErrNotImplemented) {
+			return notImplemented("Install", "the game directory from the settings store (task #8) for the vanilla installer (task #7)")
+		}
+		if err != nil {
+			return fmt.Errorf("core: load game directory: %w", err)
+		}
+		return s.installer.Install(h.Context(), install.Request{
+			VersionID: versionID,
+			Root:      cfg.GameRoot,
+			Platform:  s.platform,
+		}, h)
+	})
 }
 
 func (s *service) Launch(instanceID string) task.ID {
