@@ -118,29 +118,41 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
-// Until a module is wired into core.New, its command fails with Core's
-// message, which names the task it waits for. A command whose module is
-// wired is covered by Core's end-to-end test (core/e2e_test.go) instead.
+// Until a module is wired into core.New, the commands that need it fail with
+// status 1 and Core's message, which names the task they wait for. The list
+// is kept by hand, like Core's TestUnwiredMethodsReturnNotImplemented: a
+// module task that wires its module removes its commands here
+// (docs/TESTING.md §7), and Core's end-to-end test covers them from then on.
 func TestUnwiredCommandsFail(t *testing.T) {
-	for _, args := range [][]string{
-		{"versions"},
-		{"java"},
-		{"install", "1.20.1"},
-		{"launch", "e2e"},
-		{"launch", "e2e", "--name", "Steve"},
-		{"--root", "game", "versions"},
+	for _, tc := range []struct {
+		args []string
+		want []string // in stderr
+	}{
+		{[]string{"versions"}, []string{"minego-cli: core: Versions is not implemented yet", "task #3"}},
+		{[]string{"java"}, []string{"minego-cli: core: JavaRuntimes is not implemented yet", "task #5"}},
+		{[]string{"install", "1.20.1"}, []string{
+			"[t1] failed: 安装 Minecraft 1.20.1: core: Install is not implemented yet", "task #7", "(core.not-implemented)",
+		}},
+		{[]string{"launch", "e2e"}, []string{
+			"[t1] failed: 启动 e2e: core: Launch is not implemented yet", "tasks #6 and #9", "(core.not-implemented)",
+		}},
+		{[]string{"launch", "e2e", "--name", "Steve"}, []string{
+			"minego-cli: saving --name in the settings: core: Settings is not implemented yet", "task #8",
+		}},
+		{[]string{"--root", "game", "versions"}, []string{
+			"minego-cli: saving --root in the settings: core: Settings is not implemented yet", "task #8",
+		}},
 	} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			c := newCLI(t, offlineCore)
-			code := c.run(t.Context(), args)
-			if !strings.Contains(c.err.String(), "is not implemented yet") {
-				t.Skipf("its modules are wired (status %d):\n%s", code, c.err.String())
+			code := c.run(t.Context(), tc.args)
+			for _, want := range tc.want {
+				if !strings.Contains(c.err.String(), want) {
+					t.Errorf("stderr lacks %q:\n%s", want, c.err.String())
+				}
 			}
-			if code != exitFailed || !strings.Contains(c.err.String(), "task #") {
-				t.Errorf("status %d, stderr:\n%s\nwant status 1 and the task it waits for", code, c.err.String())
-			}
-			if c.out.Len() > 0 {
-				t.Errorf("stdout: %s", c.out.String())
+			if code != exitFailed || c.out.Len() > 0 {
+				t.Errorf("status %d, stdout %q; want status 1 and nothing on stdout", code, c.out.String())
 			}
 		})
 	}
@@ -268,11 +280,11 @@ func TestInterruptCancelsTheTask(t *testing.T) {
 		interrupt()
 	}()
 	c := newCLI(t, f.newCore)
-	interrupts := 0
-	c.interrupted = func() { interrupts++ }
 	code := c.run(ctx, []string{"install", "1.21.4"})
-	if code != exitFailed || interrupts != 1 || !strings.Contains(c.err.String(), "[t1] cancelled: 安装 Minecraft 1.21.4") {
-		t.Errorf("status %d after %d interrupts, stderr:\n%s", code, interrupts, c.err.String())
+	for _, want := range []string{"Interrupted: cancelling.", "[t1] cancelled: 安装 Minecraft 1.21.4"} {
+		if code != exitFailed || !strings.Contains(c.err.String(), want) {
+			t.Errorf("status %d, stderr lacks %q:\n%s", code, want, c.err.String())
+		}
 	}
 }
 
@@ -305,17 +317,32 @@ func TestLaunchSavesChoicesAndWaitsForTheGame(t *testing.T) {
 	}
 }
 
+// launch fails when a game does not exit cleanly, though the launch task
+// succeeded: a status other than "exit status 0" is enough, and so is Err.
 func TestLaunchFailsWhenTheGameFails(t *testing.T) {
-	f := newFakeCore()
-	f.run = func(task.Handle) error {
-		f.bus.Publish(event.Event{Kind: event.GameStarted, TaskID: "g1"})
-		f.bus.Publish(event.Event{Kind: event.GameExited, TaskID: "g1", Message: "exit status 1",
-			Err: &event.ErrorInfo{Code: "game.crashed", Message: "the game crashed"}})
-		return nil
-	}
-	c := newCLI(t, f.newCore)
-	code := c.run(t.Context(), []string{"launch", "e2e"})
-	if want := "[game g1] exited: exit status 1: the game crashed (game.crashed)"; code != exitFailed || !strings.Contains(c.err.String(), want) {
-		t.Errorf("status %d, stderr:\n%s\nwant status 1 and %q", code, c.err.String(), want)
+	crashed := &event.ErrorInfo{Code: "game.crashed", Message: "the game crashed"}
+	for _, tc := range []struct {
+		exit event.Event
+		want string
+	}{
+		{event.Event{Message: "exit status 1"}, "[game g1] exited: exit status 1\n"},
+		{event.Event{Message: "signal: killed"}, "[game g1] exited: signal: killed\n"},
+		{event.Event{Message: "exit status 1", Err: crashed}, "[game g1] exited: exit status 1: the game crashed (game.crashed)\n"},
+		{event.Event{Message: "exit status 0", Err: crashed}, "[game g1] exited: exit status 0: the game crashed (game.crashed)\n"},
+		{event.Event{}, "[game g1] exited: \n"},
+	} {
+		f := newFakeCore()
+		f.run = func(task.Handle) error {
+			f.bus.Publish(event.Event{Kind: event.GameStarted, TaskID: "g1"})
+			exit := tc.exit
+			exit.Kind, exit.TaskID = event.GameExited, "g1"
+			f.bus.Publish(exit)
+			return nil
+		}
+		c := newCLI(t, f.newCore)
+		code := c.run(t.Context(), []string{"launch", "e2e"})
+		if code != exitFailed || !strings.Contains(c.err.String(), tc.want) || !strings.Contains(c.err.String(), "[t1] done: 启动 e2e") {
+			t.Errorf("exit %+v: status %d, stderr:\n%s\nwant status 1 after the task's success, and %q", tc.exit, code, c.err.String(), tc.want)
+		}
 	}
 }

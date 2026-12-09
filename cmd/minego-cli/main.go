@@ -15,8 +15,9 @@
 //
 // Results go to stdout; what Core reports while it works (task progress and
 // logs, the game's output) goes to stderr. The exit status is 0 on success,
-// 1 when the command fails or is cancelled, 2 for a usage error. Ctrl+C
-// cancels the running task; a second Ctrl+C ends the program at once.
+// 1 when the command fails or is cancelled, 2 for a usage error; launch
+// succeeds only when every game it started exited with status 0. Ctrl+C
+// cancels the running command; a second Ctrl+C ends the program at once.
 //
 // Core takes the game directory and the offline player from the settings,
 // as in the desktop app, so --root and --name change the saved settings.
@@ -77,21 +78,20 @@ type cli struct {
 	newCore func(core.Deps) (core.API, error)
 	// configDir and cacheDir are os.UserConfigDir and os.UserCacheDir.
 	configDir, cacheDir func() (string, error)
-	// interrupted, when set, runs at the first interrupt. main restores the
-	// default handling of Ctrl+C there, so that a second one ends the
-	// program at once.
-	interrupted func()
 }
 
 func main() {
+	// The first Ctrl+C cancels ctx, which every command stops on. Then the
+	// default handling comes back, whatever the command is still doing, so
+	// that a second Ctrl+C ends the program at once.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	context.AfterFunc(ctx, stop)
 	c := &cli{
-		stdout:      os.Stdout,
-		stderr:      os.Stderr,
-		newCore:     core.New,
-		configDir:   os.UserConfigDir,
-		cacheDir:    os.UserCacheDir,
-		interrupted: stop,
+		stdout:    os.Stdout,
+		stderr:    os.Stderr,
+		newCore:   core.New,
+		configDir: os.UserConfigDir,
+		cacheDir:  os.UserCacheDir,
 	}
 	code := c.run(ctx, os.Args[1:])
 	stop()
@@ -304,7 +304,8 @@ func (c *cli) java(ctx context.Context, api core.API) error {
 
 // watch starts a task and prints Core's events until the task ends; with
 // game set, it then waits until the games started meanwhile have exited.
-// The first interrupt cancels the task.
+// It fails when the task fails or a game does not exit cleanly. The first
+// interrupt cancels the task.
 func (c *cli) watch(ctx context.Context, api core.API, start func() task.ID, game bool) error {
 	// Subscribe first, so that no event of the task is missed.
 	sub := api.Subscribe(event.SubscribeOptions{Interval: 200 * time.Millisecond})
@@ -318,9 +319,6 @@ func (c *cli) watch(ctx context.Context, api core.API, start func() task.ID, gam
 		select {
 		case <-interrupt:
 			interrupt = nil
-			if c.interrupted != nil {
-				c.interrupted()
-			}
 			// After a launch, the task may have ended while the game runs
 			// on: then only the second Ctrl+C helps, so say so.
 			fmt.Fprintln(c.stderr, "Interrupted: cancelling. Press Ctrl+C again to quit.")
@@ -341,7 +339,7 @@ func (c *cli) watch(ctx context.Context, api core.API, start func() task.ID, gam
 					running[ev.TaskID] = true
 				case event.GameExited:
 					delete(running, ev.TaskID)
-					failed = failed || ev.Err != nil
+					failed = failed || !exitedCleanly(ev)
 				}
 			}
 		}
@@ -350,6 +348,19 @@ func (c *cli) watch(ctx context.Context, api core.API, start func() task.ID, gam
 		return errReported // the printer showed why
 	}
 	return nil
+}
+
+// cleanExit is the Message of a game.exited event when the game exited with
+// status 0. Message holds the exit status as os.ProcessState.String() writes
+// it ("exit status 0", "exit status 1", "signal: killed"); a game that did
+// not exit with status 0 also carries Err (docs/TESTING.md §7).
+const cleanExit = "exit status 0"
+
+// exitedCleanly reports whether a game.exited event says the game exited
+// with status 0. Either a non-zero status or an Err makes it a failure, so
+// that a script running minego-cli learns of the failure from either one.
+func exitedCleanly(ev event.Event) bool {
+	return ev.Err == nil && ev.Message == cleanExit
 }
 
 // printer writes Core's events as lines of text.

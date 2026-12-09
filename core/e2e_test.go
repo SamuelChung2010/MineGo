@@ -312,8 +312,10 @@ func (e *e2e) install(t *testing.T) {
 }
 
 // launch: an instance of the release starts the fake Java from the settings
-// with the offline player, and its output arrives as game events up to the
-// exit.
+// with the offline player; the game's output arrives as events of its
+// session, which ends with a clean exit: game.exited with the Message
+// "exit status 0" and no Err (docs/TESTING.md §7). The fake Java exits with
+// status 1 when the class path lacks a library or the main class.
 func (e *e2e) launch(t *testing.T) {
 	in := instance.Instance{ID: "e2e", Name: "E2E", VersionID: e.w.release.ID}
 	err := e.s.SaveInstance(t.Context(), in)
@@ -325,15 +327,24 @@ func (e *e2e) launch(t *testing.T) {
 	if end := evs[len(evs)-1]; end.Kind != event.TaskFinished {
 		t.Fatalf("the launch ended with %s: %+v", end.Kind, end.Err)
 	}
+	// The only game session of the test is the one this launch started.
+	evs = e.rec.waitFor(t, "the game's start", func(ev event.Event) bool { return ev.Kind == event.GameStarted })
+	session := evs[len(evs)-1].TaskID
+	evs = e.rec.waitFor(t, "the game's exit", func(ev event.Event) bool {
+		return ev.Kind == event.GameExited && ev.TaskID == session
+	})
 	var lines []string
-	for _, ev := range e.rec.waitFor(t, "the game's exit", func(ev event.Event) bool { return ev.Kind == event.GameExited }) {
-		if ev.Kind == event.GameLog && ev.Log != nil {
+	for _, ev := range evs {
+		if ev.Kind == event.GameLog && ev.TaskID == session && ev.Log != nil {
 			lines = append(lines, ev.Log.Text)
 		}
 	}
+	if exit := evs[len(evs)-1]; exit.Message != "exit status 0" || exit.Err != nil {
+		t.Errorf("game %s exited with %q, error %+v; want \"exit status 0\" and no error\nits log: %q", session, exit.Message, exit.Err, lines)
+	}
 	for _, want := range []string{"Setting user: " + e.player, "Stopping!"} {
 		if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, want) }) {
-			t.Errorf("the game's log %q has no %q", lines, want)
+			t.Errorf("the log of game %s %q has no %q", session, lines, want)
 		}
 	}
 	var args []string
@@ -394,11 +405,32 @@ func TestIntegrationFakeJava(t *testing.T) {
 		t.Errorf("java.home %q, want %s", home, rt.Home)
 	}
 
+	// The main class in a jar, and in a directory of classes.
+	const mainClass = "net.minecraft.client.main.Main"
+	classFile := "net/minecraft/client/main/Main.class"
 	lib := filepath.Join(dir, "lib.jar")
-	if err := os.WriteFile(lib, []byte("jar"), 0o644); err != nil {
+	other := filepath.Join(dir, "other.jar")
+	classes := filepath.Join(dir, "classes")
+	notJar := filepath.Join(dir, "lib.txt")
+	err = os.WriteFile(lib, zipBytes(t, map[string]string{classFile: "fake class"}), 0o644)
+	if err == nil {
+		err = os.WriteFile(other, zipBytes(t, map[string]string{"com/example/e2e/Lib.class": "fake class"}), 0o644)
+	}
+	if err == nil {
+		err = os.MkdirAll(filepath.Join(classes, filepath.Dir(filepath.FromSlash(classFile))), 0o755)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(classes, filepath.FromSlash(classFile)), []byte("fake class"), 0o644)
+	}
+	if err == nil {
+		err = os.WriteFile(notJar, []byte("not a jar"), 0o644)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	game := []string{"-Xmx2G", "-cp", lib, "net.minecraft.client.main.Main", "--username", "Steve", "--version", "e2e"}
+	cp := func(entries ...string) string { return strings.Join(entries, string(os.PathListSeparator)) }
+
+	game := []string{"-Xmx2G", "-cp", cp(other, lib), mainClass, "--username", "Steve", "--version", "e2e"}
 	stdout, stderr, code := java(game...)
 	if code != 0 || !strings.Contains(stdout, "Setting user: Steve") || !strings.Contains(stdout, "Stopping!") {
 		t.Errorf("game: status %d, stdout:\n%s\nstderr:\n%s", code, stdout, stderr)
@@ -408,11 +440,26 @@ func TestIntegrationFakeJava(t *testing.T) {
 	if !slices.Equal(args, game) {
 		t.Errorf("recorded arguments %q, want %q", args, game)
 	}
+	if _, stderr, code := java("-classpath", classes, mainClass); code != 0 {
+		t.Errorf("main class in a directory: status %d, stderr:\n%s", code, stderr)
+	}
 
-	missing := filepath.Join(dir, "missing.jar")
-	_, stderr, code = java("-cp", lib+string(os.PathListSeparator)+missing, "net.minecraft.client.main.Main")
-	if code != 1 || !strings.Contains(stderr, "Could not find or load main class net.minecraft.client.main.Main") {
-		t.Errorf("missing class path entry: status %d, stderr:\n%s", code, stderr)
+	// Launches that java would refuse, or that left a library out.
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"no class path", []string{mainClass}}, // the working directory has no classes
+		{"main class not on the class path", []string{"-cp", other, mainClass}},
+		{"wrong main class", []string{"-cp", lib, "net.minecraft.client.Main"}},
+		{"missing class path entry", []string{"-cp", cp(lib, filepath.Join(dir, "missing.jar")), mainClass}},
+		{"class path entry not a jar", []string{"-cp", cp(lib, notJar), mainClass}},
+	} {
+		class := tc.args[len(tc.args)-1]
+		_, stderr, code := java(tc.args...)
+		if code != 1 || !strings.Contains(stderr, "Error: Could not find or load main class "+class) {
+			t.Errorf("%s: status %d, stderr:\n%s\nwant status 1 and java's error", tc.name, code, stderr)
+		}
 	}
 }
 

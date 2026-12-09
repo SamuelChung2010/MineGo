@@ -9,15 +9,22 @@
 //   - "-version": the version banner on stderr, after the system properties
 //     when "-XshowSettings:properties" comes first; "--version": the banner
 //     on stdout.
-//   - "<options> <main class> <arguments>": a game launch. It fails like
-//     java ("Could not find or load main class", exit status 1) when an entry
-//     of the class path is missing. Otherwise it writes all its arguments as
-//     JSON to fakejava-args.json in the working directory, prints what a game
-//     prints when it starts and when it quits from the main menu ("Setting
-//     user: <name>", "Stopping!") and exits with status 0.
+//   - "<options> <main class> <arguments>": a game launch. Like java, it
+//     looks for the main class on the class path (-cp, or the working
+//     directory without it; CLASSPATH is ignored): net.minecraft.client.main.Main
+//     must be net/minecraft/client/main/Main.class in a jar or under a
+//     directory of the class path. It fails like java ("Error: Could not find
+//     or load main class", exit status 1) when the class is not there, and
+//     also when an entry of the class path is missing or neither a jar nor a
+//     directory: java skips such an entry, but a launch with one has left a
+//     library out. Otherwise it writes all its arguments as JSON to
+//     fakejava-args.json in the working directory, prints what a game prints
+//     when it starts and when it quits from the main menu ("Setting user:
+//     <name>", "Stopping!") and exits with status 0.
 package main
 
 import (
+	"archive/zip"
 	"bufio"
 	"encoding/json"
 	"fmt"
@@ -72,11 +79,12 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "Usage: java [options] <mainclass> [args...]")
 		return 1
 	}
-	for _, entry := range classpath {
-		if _, err := os.Stat(entry); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: Could not find or load main class %s\nCaused by: java.lang.ClassNotFoundException: %s\n", mainClass, mainClass)
-			return 1
-		}
+	if classpath == nil {
+		classpath = []string{"."} // java's default: the working directory
+	}
+	if !onClassPath(classpath, mainClass) {
+		fmt.Fprintf(os.Stderr, "Error: Could not find or load main class %s\nCaused by: java.lang.ClassNotFoundException: %s\n", mainClass, mainClass)
+		return 1
 	}
 	data, err := json.MarshalIndent(args, "", "  ")
 	if err == nil {
@@ -93,6 +101,36 @@ func run(args []string) int {
 	fmt.Printf("[12:00:00] [main/INFO]: Setting user: %s\n", user)
 	fmt.Println("[12:00:01] [Render thread/INFO]: Stopping!")
 	return 0
+}
+
+// onClassPath reports whether the class file of class is in a jar or under a
+// directory of the class path, and every entry of the class path is a jar or
+// a directory.
+func onClassPath(classpath []string, class string) bool {
+	name := strings.ReplaceAll(class, ".", "/") + ".class"
+	found := false
+	for _, entry := range classpath {
+		fi, err := os.Stat(entry)
+		if err != nil {
+			return false
+		}
+		if fi.IsDir() {
+			if fi, err := os.Stat(filepath.Join(entry, filepath.FromSlash(name))); err == nil && fi.Mode().IsRegular() {
+				found = true
+			}
+			continue
+		}
+		jar, err := zip.OpenReader(entry)
+		if err != nil {
+			return false
+		}
+		if f, err := jar.Open(name); err == nil {
+			f.Close()
+			found = true
+		}
+		jar.Close()
+	}
+	return found
 }
 
 // javaRuntime is what the runtime directory around the executable says.
