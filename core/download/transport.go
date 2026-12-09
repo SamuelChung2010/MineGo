@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -17,140 +16,172 @@ type largeFileKey struct{}
 // Limit each actual HTTP hop, including redirects. Hold the slot until
 // the response body closes, and never charge queue time as a network stall.
 type transport struct {
-	next   http.RoundTripper
-	opts   Options
-	mu     sync.Mutex
-	hosts  map[string]int
-	busy   int
-	queues [2]list.List
-	turn   int
+	next       http.RoundTripper
+	opts       Options
+	mu         sync.Mutex
+	hosts      map[string]*hostQueue
+	order      list.List
+	busy, turn int
+}
+
+type hostQueue struct {
+	name    string
+	pos     *list.Element
+	busy    int
+	waiting [2]list.List
 }
 
 func newTransport(next http.RoundTripper, opts Options) *transport {
 	if next == nil {
 		next = http.DefaultTransport
 	}
-	return &transport{next: next, opts: opts, hosts: make(map[string]int)}
+	return &transport{next: next, opts: opts, hosts: make(map[string]*hostQueue)}
 }
 
-type waiter struct {
-	host  string
-	ready chan struct{}
-}
-
-// Alternate small and large files when both are runnable. Bypass saturated
-// hosts so they cannot occupy slots needed by an unrelated source.
+// Alternate small and large files and rotate hosts. Scan hosts rather than
+// thousands of waiting assets when one origin is at its limit.
 func (t *transport) dispatch() {
 	for t.busy < t.opts.Concurrency {
-		var chosen *waiter
-		for k := range 2 {
-			i := (t.turn + k) % 2
-			q := &t.queues[i]
-			for el := q.Front(); el != nil; el = el.Next() {
-				w := el.Value.(*waiter)
-				if t.hosts[w.host] >= t.opts.PerHost {
-					continue
-				}
-				chosen = w
-				q.Remove(el)
-				t.turn = 1 - i
-				break
-			}
-			if chosen != nil {
-				break
-			}
-		}
-		if chosen == nil {
+		if !t.start(t.turn) && !t.start(1-t.turn) {
 			return
 		}
-		t.busy++
-		t.hosts[chosen.host]++
-		close(chosen.ready)
 	}
 }
 
-func (t *transport) acquire(ctx context.Context, host string) error {
-	i := 0
-	if large, _ := ctx.Value(largeFileKey{}).(bool); large {
-		i = 1
+func (t *transport) start(class int) bool {
+	for el := t.order.Front(); el != nil; el = el.Next() {
+		host := el.Value.(*hostQueue)
+		q := &host.waiting[class]
+		if host.busy >= t.opts.PerHost || q.Len() == 0 {
+			continue
+		}
+		host.busy++
+		t.busy++
+		t.turn = 1 - class
+		t.order.MoveToBack(el)
+		close(q.Remove(q.Front()).(chan struct{}))
+		return true
 	}
-	w := &waiter{host, make(chan struct{})}
+	return false
+}
+
+func (t *transport) acquire(ctx context.Context, name string) (*hostQueue, error) {
+	class := 0
+	if large, _ := ctx.Value(largeFileKey{}).(bool); large {
+		class = 1
+	}
+	ready := make(chan struct{})
 	t.mu.Lock()
-	el := t.queues[i].PushBack(w)
+	host := t.hosts[name]
+	if host == nil {
+		host = &hostQueue{name: name}
+		host.pos = t.order.PushBack(host)
+		t.hosts[name] = host
+	}
+	q := &host.waiting[class]
+	el := q.PushBack(ready)
 	t.dispatch()
 	t.mu.Unlock()
 	select {
-	case <-w.ready:
-		return nil
+	case <-ready:
+		return host, nil
 	case <-ctx.Done():
 		t.mu.Lock()
 		select {
-		case <-w.ready:
+		case <-ready:
 			t.releaseLocked(host)
 		default:
-			t.queues[i].Remove(el)
+			q.Remove(el)
+			t.prune(host)
 		}
 		t.mu.Unlock()
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 }
 
-func (t *transport) releaseLocked(host string) {
-	t.busy--
-	t.hosts[host]--
-	if t.hosts[host] == 0 {
-		delete(t.hosts, host)
+func (t *transport) prune(host *hostQueue) {
+	if host.busy == 0 && host.waiting[0].Len() == 0 && host.waiting[1].Len() == 0 {
+		delete(t.hosts, host.name)
+		t.order.Remove(host.pos)
 	}
+}
+
+func (t *transport) releaseLocked(host *hostQueue) {
+	t.busy--
+	host.busy--
+	t.prune(host)
 	t.dispatch()
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	host := strings.ToLower(strings.TrimSuffix(req.URL.Hostname(), "."))
-	if err := t.acquire(req.Context(), host); err != nil {
+	host, err := t.acquire(req.Context(), strings.ToLower(strings.TrimSuffix(req.URL.Hostname(), ".")))
+	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancelCause(req.Context())
+	ctx, cancel := context.WithCancel(req.Context())
 	done := sync.OnceFunc(func() {
-		cancel(nil)
+		cancel()
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.releaseLocked(host)
 	})
-	b := &watchedBody{ctx: ctx, done: done, activity: make(chan struct{}, 1)}
-	go b.watch(cancel, t.opts)
+	timer := time.AfterFunc(t.opts.StallTimeout, cancel)
 	resp, err := t.next.RoundTrip(req.WithContext(ctx))
-	if err != nil {
-		cause := context.Cause(ctx)
-		done()
-		if cause != nil {
-			return nil, cause
+	if !timer.Stop() {
+		if resp != nil && resp.Body != nil {
+			resp.Body.Close()
 		}
+		done()
+		return nil, stallError()
+	}
+	if err != nil {
+		done()
 		return nil, err
 	}
-	b.ReadCloser = resp.Body
-	resp.Body = b
+	// Custom transports may omit Request. Keep the actual hop available for
+	// validating a resumed response after redirects.
+	resp.Request = req
+	if resp.Body == nil {
+		if resp.ContentLength > 0 {
+			done()
+			return nil, io.ErrUnexpectedEOF
+		}
+		resp.Body = http.NoBody
+	}
+	resp.Body = &watchedBody{ReadCloser: resp.Body, opts: t.opts, cancel: cancel, done: done}
 	return resp, nil
 }
 
+func stallError() error { return failure{"download.stall", true, errors.New("download stalled")} }
+
+// Time only blocking network reads. Restoring a large prefix, hashing and
+// waiting for disk writes must not make a healthy source look stalled.
 type watchedBody struct {
 	io.ReadCloser
-	ctx      context.Context
-	done     func()
-	activity chan struct{}
-	bytes    atomic.Int64
+	opts    Options
+	cancel  context.CancelFunc
+	done    func()
+	elapsed time.Duration
+	bytes   int64
 }
 
 func (b *watchedBody) Read(p []byte) (int, error) {
+	start := time.Now()
+	timer := time.AfterFunc(b.opts.StallTimeout, b.cancel)
 	n, err := b.ReadCloser.Read(p)
-	if n > 0 {
-		b.bytes.Add(int64(n))
-		select {
-		case b.activity <- struct{}{}:
-		default:
-		}
+	if !timer.Stop() {
+		return n, stallError()
 	}
-	if cause := context.Cause(b.ctx); cause != nil {
-		return n, cause
+	if b.opts.MinBytesPerSecond > 0 {
+		b.elapsed += time.Since(start)
+		b.bytes += int64(n)
+		if b.elapsed >= b.opts.StallTimeout {
+			if float64(b.bytes)/b.elapsed.Seconds() < float64(b.opts.MinBytesPerSecond) {
+				b.cancel()
+				return n, failure{"download.slow", true, errors.New("below minimum download speed")}
+			}
+			b.elapsed, b.bytes = 0, 0
+		}
 	}
 	return n, err
 }
@@ -158,31 +189,4 @@ func (b *watchedBody) Read(p []byte) (int, error) {
 func (b *watchedBody) Close() error {
 	defer b.done()
 	return b.ReadCloser.Close()
-}
-
-func (b *watchedBody) watch(cancel context.CancelCauseFunc, opts Options) {
-	idle := time.NewTimer(opts.StallTimeout)
-	defer idle.Stop()
-	var ticks <-chan time.Time
-	if opts.MinBytesPerSecond > 0 {
-		speed := time.NewTicker(opts.StallTimeout)
-		defer speed.Stop()
-		ticks = speed.C
-	}
-	for {
-		select {
-		case <-b.ctx.Done():
-			return
-		case <-b.activity:
-			idle.Reset(opts.StallTimeout)
-		case <-idle.C:
-			cancel(failure{"download.stall", true, errors.New("download stalled")})
-			return
-		case <-ticks:
-			if float64(b.bytes.Swap(0))/opts.StallTimeout.Seconds() < float64(opts.MinBytesPerSecond) {
-				cancel(failure{"download.slow", true, errors.New("below minimum download speed")})
-				return
-			}
-		}
-	}
 }

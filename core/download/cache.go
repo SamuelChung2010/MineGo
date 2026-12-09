@@ -54,10 +54,10 @@ func (c *hashCache) flush() {
 	}
 }
 
-func (c *hashCache) remember(path string, info os.FileInfo, sum Hash) {
+func (c *hashCache) remember(path string, entry cacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[path] = cacheEntry{info.Size(), info.ModTime().UnixNano(), sum, info}
+	c.entries[path] = entry
 	c.dirty = true
 }
 
@@ -66,6 +66,12 @@ func (c *hashCache) lookup(ctx context.Context, path string, info os.FileInfo) (
 	entry, ok := c.entries[path]
 	c.mu.Unlock()
 	if ok && entry.Size == info.Size() && entry.Modified == info.ModTime().UnixNano() && (entry.info == nil || os.SameFile(entry.info, info)) {
+		if entry.info == nil {
+			c.mu.Lock()
+			entry.info = info
+			c.entries[path] = entry
+			c.mu.Unlock()
+		}
 		return entry.Hash, nil
 	}
 	got, err := c.hashFile(ctx, path)
@@ -79,12 +85,16 @@ func (c *hashCache) lookup(ctx context.Context, path string, info os.FileInfo) (
 	if !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
 		return Hash{}, errors.New("file changed during verification")
 	}
-	c.remember(path, info, Hash(got))
+	c.remember(path, cacheEntry{info.Size(), info.ModTime().UnixNano(), Hash(got), info})
 	return Hash(got), nil
 }
 
 func verify(want, got Hash) error {
-	for _, d := range []struct{ name, want, got string }{{"SHA-1", want.SHA1, got.SHA1}, {"SHA-256", want.SHA256, got.SHA256}, {"SHA-512", want.SHA512, got.SHA512}} {
+	for _, d := range []struct{ name, want, got string }{
+		{"SHA-1", want.SHA1, got.SHA1},
+		{"SHA-256", want.SHA256, got.SHA256},
+		{"SHA-512", want.SHA512, got.SHA512},
+	} {
 		if d.want != "" && !strings.EqualFold(d.want, d.got) {
 			return failure{"download.checksum", true, fmt.Errorf("%s checksum mismatch", d.name)}
 		}

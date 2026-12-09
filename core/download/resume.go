@@ -20,6 +20,7 @@ import (
 type checkpoint struct {
 	Source, Final [32]byte
 	Validator     string
+	PrefixSHA256  string
 	Offset, Total int64
 }
 
@@ -37,7 +38,13 @@ func loadPartial(f File, source string) checkpoint {
 	part := partialPath(f.Path)
 	var c checkpoint
 	b, err := os.ReadFile(part + ".json")
-	if err != nil || json.Unmarshal(b, &c) != nil || c.Source != sha256.Sum256([]byte(source)) || c.Validator == "" || c.Offset <= 0 || c.Total < 0 || c.Total > 0 && c.Offset >= c.Total || f.Size > 0 && (c.Offset >= f.Size || c.Total > 0 && c.Total != f.Size) {
+	if err != nil || json.Unmarshal(b, &c) != nil || c.Source != sha256.Sum256([]byte(source)) {
+		return checkpoint{}
+	}
+	if c.Validator == "" || c.PrefixSHA256 == "" || c.Offset <= 0 || c.Total < 0 || (c.Total > 0 && c.Offset >= c.Total) {
+		return checkpoint{}
+	}
+	if f.Size > 0 && (c.Offset >= f.Size || c.Total > 0 && c.Total != f.Size) {
 		return checkpoint{}
 	}
 	info, err := os.Lstat(part)
@@ -79,6 +86,9 @@ func (c checkpoint) save(path, tmp string) {
 // If-Range requires a strong entity tag. A date is usable only without
 // an ETag and with a sufficiently earlier Last-Modified (HTTP strong date).
 func validator(h http.Header) string {
+	if len(h.Values("ETag")) > 1 || len(h.Values("Last-Modified")) > 1 {
+		return ""
+	}
 	if tag := h.Get("ETag"); tag != "" {
 		if len(tag) < 2 || tag[0] != '"' || tag[len(tag)-1] != '"' {
 			return ""
@@ -119,7 +129,10 @@ func (c checkpoint) validate(resp *http.Response, size int64) (int64, error) {
 	start, a := decimal(first)
 	end, b := decimal(last)
 	total, d := decimal(length)
-	if len(h.Values("Content-Range")) != 1 || !strings.EqualFold(unit, "bytes") || !a || !b || !d || start != c.Offset || end < start || end != total-1 || c.Total > 0 && total != c.Total || size > 0 && total != size || resp.ContentLength >= 0 && resp.ContentLength != total-start {
+	validSpan := a && b && d && start == c.Offset && end >= start && end == total-1
+	validTotal := (c.Total == 0 || total == c.Total) && (size == 0 || total == size)
+	validBody := resp.ContentLength < 0 || resp.ContentLength == total-start
+	if len(h.Values("Content-Range")) != 1 || !strings.EqualFold(unit, "bytes") || !validSpan || !validTotal || !validBody {
 		return 0, errors.New("invalid Content-Range or length")
 	}
 	return total, nil

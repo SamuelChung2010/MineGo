@@ -19,7 +19,7 @@ import (
 // T13. Wait for actual body progress before cancelling via the task, then
 // create a fresh engine to prove that resume works across process lifetimes.
 func TestCancelAndResume(t *testing.T) {
-	for _, mode := range []string{"suffix", "ignored", "wrong-start", "wrong-end", "wrong-total", "changed-tag", "missing-tag", "unsatisfied", "bad-suffix", "weak-tag"} {
+	for _, mode := range []string{"suffix", "ignored", "wrong-start", "wrong-end", "wrong-total", "changed-tag", "missing-tag", "unsatisfied", "bad-suffix", "weak-tag", "damaged-prefix"} {
 		t.Run(mode, func(t *testing.T) {
 			var hits atomic.Int64
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +96,14 @@ func TestCancelAndResume(t *testing.T) {
 			}
 			if _, err := os.Stat(f.Path); !os.IsNotExist(err) {
 				t.Fatalf("partial target exposed: %v", err)
+			}
+			if mode == "damaged-prefix" {
+				// Even without a manifest digest, a same-size damaged local
+				// prefix must never be joined to a valid suffix.
+				f.Hash = Hash{}
+				if err := os.WriteFile(partialPath(f.Path), []byte("xyz"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			h2 := counting(t.Context())
 			report, err := New(s.Client(), Options{}).Fetch(t.Context(), []File{f}, h2)

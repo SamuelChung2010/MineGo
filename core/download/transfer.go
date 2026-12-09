@@ -23,12 +23,9 @@ type requestError struct{ err error }
 
 func (e requestError) Unwrap() error { return e.err }
 func (e requestError) Error() string {
-	var f failure
 	var dns *net.DNSError
 	var ne net.Error
 	switch {
-	case errors.As(e.err, &f):
-		return f.Error()
 	case errors.Is(e.err, context.Canceled):
 		return "request cancelled"
 	case errors.As(e.err, &dns):
@@ -145,7 +142,12 @@ func (e *engine) attempt(ctx context.Context, f File, raw string, c checkpoint, 
 		if resp.Header.Get("Content-Range") != "" {
 			return false, errors.New("unexpected Content-Range on full response")
 		}
-		c = checkpoint{Source: sha256.Sum256([]byte(raw)), Final: sha256.Sum256([]byte(resp.Request.URL.String())), Validator: validator(resp.Header), Total: max(0, resp.ContentLength)}
+		c = checkpoint{
+			Source:    sha256.Sum256([]byte(raw)),
+			Final:     sha256.Sum256([]byte(resp.Request.URL.String())),
+			Validator: validator(resp.Header),
+			Total:     max(0, resp.ContentLength),
+		}
 		if f.Size > 0 && resp.ContentLength >= 0 && resp.ContentLength != f.Size {
 			return false, sizeError(f.Size, resp.ContentLength)
 		}
@@ -202,6 +204,9 @@ func (e *engine) receive(ctx context.Context, f File, body io.Reader, c checkpoi
 		if err != nil {
 			return true, fmt.Errorf("restore partial file: %w", err)
 		}
+		if hashes.Sum().SHA256 != c.PrefixSHA256 {
+			return true, errors.New("partial file checksum mismatch")
+		}
 	}
 	buf := make([]byte, 32<<10)
 	for {
@@ -221,6 +226,7 @@ func (e *engine) receive(ctx context.Context, f File, body io.Reader, c checkpoi
 				break
 			}
 			if tmp.Close() == nil {
+				c.PrefixSHA256 = hashes.Sum().SHA256
 				c.save(f.Path, name)
 			}
 			if readErr == io.EOF {
@@ -256,6 +262,8 @@ func (e *engine) receive(ctx context.Context, f File, body io.Reader, c checkpoi
 	if err := fsutil.ReplaceVerified(name, f.Path); err != nil {
 		return false, err
 	}
-	e.cache.remember(f.Path, info, sum)
+	// The temporary name is gone. Windows can resolve file identity lazily
+	// by name, so pin identity on the first lookup at the published path.
+	e.cache.remember(f.Path, cacheEntry{Size: info.Size(), Modified: info.ModTime().UnixNano(), Hash: sum})
 	return false, nil
 }

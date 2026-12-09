@@ -282,3 +282,67 @@ func TestDuplicateRequirementsAndEveryHash(t *testing.T) {
 		t.Fatal("conflicting sizes accepted")
 	}
 }
+
+func TestPublishedBatchSkipsWithoutRehash(t *testing.T) {
+	var hits atomic.Int64
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); io.WriteString(w, "data") }))
+	defer s.Close()
+	dir := t.TempDir()
+	files := []File{fileAt(filepath.Join(dir, "a"), "data", s.URL), fileAt(filepath.Join(dir, "sub", "b"), "data", s.URL)}
+	e := New(s.Client(), Options{}).(*engine)
+	if _, err := e.Fetch(t.Context(), files, task.Nop(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	e.cache.hashFile = func(context.Context, string) (fsutil.Digests, error) {
+		return fsutil.Digests{}, errors.New("unexpected rehash")
+	}
+	for range 2 {
+		h := counting(t.Context())
+		r, err := e.Fetch(t.Context(), files, h)
+		if err != nil || !r.Results[0].Skipped || !r.Results[1].Skipped || r.Bytes != 0 || h.plannedItems != 0 || hits.Load() != 2 {
+			t.Fatalf("cached batch: %+v %v", r, err)
+		}
+	}
+}
+
+func TestCancelQueuedRequest(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var hits atomic.Int64
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		io.WriteString(w, "ok")
+	}))
+	defer s.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	e := New(s.Client(), Options{Concurrency: 1})
+	dir := t.TempDir()
+	first := fileAt(filepath.Join(dir, "first"), "ok", s.URL)
+	second := fileAt(filepath.Join(dir, "second"), "ok", s.URL)
+	done := make(chan error, 1)
+	go func() { _, err := e.Fetch(t.Context(), []File{first}, task.Nop(t.Context())); done <- err }()
+	waitFor(t, entered)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := e.Fetch(ctx, []File{second}, task.Nop(ctx)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued cancellation: %v", err)
+	}
+	unblock()
+	if err := waitFor(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Fetch(t.Context(), []File{second}, task.Nop(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("requests = %d", hits.Load())
+	}
+}
