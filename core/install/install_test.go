@@ -480,3 +480,104 @@ func TestIntegrationRejectsLibraryDirectorySymlink(t *testing.T) {
 		t.Fatalf("outside directory changed: %v, %v", entries, err)
 	}
 }
+
+func TestIntegrationSameRootInstallsSerialize(t *testing.T) {
+	waiting := make(chan struct{})
+	proceed := make(chan struct{})
+	var first sync.Once
+	f := newFixture(t, true, func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/client.jar" {
+			first.Do(func() { close(waiting) })
+			select {
+			case <-proceed:
+			case <-r.Context().Done():
+			}
+		}
+		return false
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f.inst.Install(ctx, f.req, task.Nop(ctx)) }()
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("first install returned early: %v", err)
+	case <-ctx.Done():
+		t.Fatal("first install did not reach the download stage")
+	}
+
+	waitCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	second := make(chan error, 1)
+	started := make(chan struct{})
+	go func() {
+		h := &planStarted{Handle: task.Nop(waitCtx), started: started}
+		second <- f.inst.Install(waitCtx, f.req, h)
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("second install did not start")
+	}
+	stop()
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("second install = %v, want cancellation", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("second install is still waiting for the first")
+	}
+	assertFile(t, f.local("versions/1.12.2/.incomplete"), nil)
+
+	close(proceed)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("first install did not complete")
+	}
+	assertAbsent(t, f.local("versions/1.12.2/.incomplete"))
+	if f.engine.calls != 1 {
+		t.Errorf("got %d fetches, want one", f.engine.calls)
+	}
+}
+
+type planStarted struct {
+	task.Handle
+	started chan struct{}
+}
+
+func (h *planStarted) SetStage(stage string) {
+	if stage == "plan" {
+		close(h.started)
+	}
+}
+
+func TestIntegrationPlanSelectsTargetNatives(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		f := newFixture(t, legacy, nil)
+		for _, osName := range []platform.OS{platform.Windows, platform.Linux, platform.MacOS} {
+			for _, arch := range []platform.Arch{platform.X86_64, platform.ARM64} {
+				req := f.req
+				req.Platform = platform.Platform{OS: osName, Arch: arch}
+				p, err := f.inst.Plan(t.Context(), req)
+				if err != nil {
+					t.Fatalf("%s %s/%s: %v", req.VersionID, osName, arch, err)
+				}
+				// Only the Windows natives appear in these fixtures. Mojang's
+				// old 64-bit classifier ignores the architecture family.
+				want := osName == platform.Windows && (legacy || arch == platform.X86_64)
+				got := slices.ContainsFunc(p.Files, func(file download.File) bool {
+					return strings.Contains(filepath.Base(file.Path), "-natives-")
+				})
+				if got != want {
+					t.Errorf("%s %s/%s: native selected = %v, want %v", req.VersionID, osName, arch, got, want)
+				}
+			}
+		}
+	}
+}
