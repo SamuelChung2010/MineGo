@@ -665,6 +665,114 @@ func TestInstallKeepsRootLockAcrossGameRootSwitch(t *testing.T) {
 	}
 }
 
+// Regression test for PR #34 re-review: when a second install targeting rootA
+// is queued on rootA's lock and SaveSettings switches GameRoot to rootB before
+// the first install finishes, the queued install must still resolve metadata
+// from rootA's bound repository instead of reading rootB's local version JSON.
+func TestQueuedInstallUsesBoundRootRepoAfterGameRootSwitch(t *testing.T) {
+	w := newFakeWorld(t)
+	gate := &gatingTransport{
+		next:    w.client.Transport,
+		gateURL: w.release.JSON.URL,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	deps := testDeps(t)
+	deps.HTTP = &http.Client{Transport: gate}
+
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := record(t, s)
+	ctx := t.Context()
+
+	rootA := filepath.Join(t.TempDir(), "root-a")
+	rootB := filepath.Join(t.TempDir(), "root-b")
+
+	// Pre-populate rootB with a same-ID version JSON that has a distinct
+	// mainClass. If the queued rootA install mistakenly resolves through rootB's
+	// repository, rootA's written version JSON will get rootB's mainClass.
+	resp, err := w.client.Get(w.release.JSON.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawJSON, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wrongMainClass = "com.example.wrong.RootBMain"
+	if !strings.Contains(string(rawJSON), w.release.MainClass) {
+		t.Fatalf("release JSON does not contain expected mainClass %q", w.release.MainClass)
+	}
+	rootBJSON := strings.Replace(string(rawJSON), w.release.MainClass, wrongMainClass, 1)
+	rootBVerDir := filepath.Join(rootB, "versions", w.release.ID)
+	if err := os.MkdirAll(rootBVerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootBVerDir, w.release.ID+".json"), []byte(rootBJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	setRoot := func(root string) {
+		t.Helper()
+		cfg, err := s.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.GameRoot = root
+		if err := s.SaveSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setRoot(rootA)
+	id1 := s.Install(w.release.ID)
+	select {
+	case <-gate.entered:
+	case <-time.After(waitTimeout):
+		t.Fatal("timed out waiting for install #1 to reach version JSON fetch")
+	}
+
+	// Queue install #2 for rootA and wait until it enters plan (bound to rootA,
+	// queued behind install #1 on rootA's lock).
+	id2 := s.Install(w.release.ID)
+	rec.waitFor(t, "install #2 entering plan stage", func(ev event.Event) bool {
+		return ev.TaskID == string(id2) && ev.Kind == event.TaskProgress && ev.Stage == "plan"
+	})
+
+	// Switch GameRoot to rootB before releasing install #1.
+	setRoot(rootB)
+
+	gate.released.Store(true)
+	close(gate.release)
+
+	end1 := rec.waitEnd(t, id1)
+	end2 := rec.waitEnd(t, id2)
+	if last := end1[len(end1)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install #1 ended with %s: %+v", last.Kind, last.Err)
+	}
+	if last := end2[len(end2)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install #2 ended with %s: %+v", last.Kind, last.Err)
+	}
+	if err := s.tasks.Wait(ctx, id1); err != nil {
+		t.Fatalf("install #1 Wait: %v", err)
+	}
+	if err := s.tasks.Wait(ctx, id2); err != nil {
+		t.Fatalf("install #2 Wait: %v", err)
+	}
+	if gate.bypassedErr.Load() {
+		t.Fatal("install #2 sent HTTP requests while install #1 still held rootA's lock")
+	}
+
+	var written meta.ClientJSON
+	readJSON(t, filepath.Join(rootA, "versions", w.release.ID, w.release.ID+".json"), &written)
+	if written.MainClass != w.release.MainClass {
+		t.Fatalf("rootA version JSON mainClass = %q, want %q (must not read from rootB)", written.MainClass, w.release.MainClass)
+	}
+}
+
 func TestNewAppliesSavedProxyConfig(t *testing.T) {
 	var seen []string
 	var mu sync.Mutex

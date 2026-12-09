@@ -245,24 +245,56 @@ func (s *service) Versions(ctx context.Context) (*VersionList, error) {
 	}, nil
 }
 
-// dynamicVersionRepo delegates every meta.Repository call to the service's
-// current version repository, so long-lived consumers such as
-// install.Installer keep one instance (and one per-root lock table) across
-// GameRoot changes in SaveSettings.
+// repoContextKey binds an install task's context to the meta.Repository for
+// its target GameRoot, so switching GameRoot while a task is queued on the
+// shared installer lock cannot make it resolve metadata from another root.
+type repoContextKey struct{}
+
+// dynamicVersionRepo delegates every meta.Repository call to the repository
+// bound to ctx (when set by Install), or otherwise to the service's current
+// version repository. This lets install.Installer stay a single instance with
+// one shared per-root lock table across GameRoot changes.
 type dynamicVersionRepo struct {
 	s *service
 }
 
+func (d dynamicVersionRepo) repoFor(ctx context.Context) meta.Repository {
+	if r, ok := ctx.Value(repoContextKey{}).(meta.Repository); ok && r != nil {
+		return r
+	}
+	return d.s.versionRepo()
+}
+
 func (d dynamicVersionRepo) Manifest(ctx context.Context) (*meta.VersionManifest, error) {
-	return d.s.versionRepo().Manifest(ctx)
+	return d.repoFor(ctx).Manifest(ctx)
 }
 
 func (d dynamicVersionRepo) Installed(ctx context.Context) ([]meta.InstalledVersion, error) {
-	return d.s.versionRepo().Installed(ctx)
+	return d.repoFor(ctx).Installed(ctx)
 }
 
 func (d dynamicVersionRepo) Resolve(ctx context.Context, id string) (*meta.ClientJSON, error) {
-	return d.s.versionRepo().Resolve(ctx, id)
+	return d.repoFor(ctx).Resolve(ctx, id)
+}
+
+func (s *service) versionRepoForRoot(root string) (meta.Repository, error) {
+	clean := root
+	if clean != "" {
+		clean = filepath.Clean(clean)
+	}
+	s.mu.RLock()
+	if clean == s.gameRoot && s.versions != nil {
+		repo := s.versions
+		s.mu.RUnlock()
+		return repo, nil
+	}
+	s.mu.RUnlock()
+	return meta.NewRepository(meta.RepoConfig{
+		Root:     clean,
+		CacheDir: s.cacheDir,
+		HTTP:     s.client,
+		Now:      s.clock.Now,
+	})
 }
 
 func (s *service) Install(versionID string) task.ID {
@@ -274,7 +306,12 @@ func (s *service) Install(versionID string) task.ID {
 		if err != nil {
 			return fmt.Errorf("core: load game directory: %w", err)
 		}
-		return s.installer.Install(h.Context(), install.Request{
+		repo, err := s.versionRepoForRoot(cfg.GameRoot)
+		if err != nil {
+			return fmt.Errorf("core: version repository: %w", err)
+		}
+		ctx := context.WithValue(h.Context(), repoContextKey{}, repo)
+		return s.installer.Install(ctx, install.Request{
 			VersionID: versionID,
 			Root:      cfg.GameRoot,
 			Platform:  s.platform,
