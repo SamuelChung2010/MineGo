@@ -17,10 +17,11 @@
 //     or load main class", exit status 1) when the class is not there, and
 //     also when an entry of the class path is missing or neither a jar nor a
 //     directory: java skips such an entry, but a launch with one has left a
-//     library out. Otherwise it writes all its arguments as JSON to
-//     fakejava-args.json in the working directory, prints what a game prints
-//     when it starts and when it quits from the main menu ("Setting user:
-//     <name>", "Stopping!") and exits with status 0.
+//     library out. Otherwise it records the launch in fakejava-run.json in
+//     the working directory: all its arguments ("args"), the main class
+//     ("mainClass") and the entries of the class path ("classPath"). Then it
+//     prints what a game prints when it starts and when it quits from the
+//     main menu ("Setting user: <name>", "Stopping!") and exits with status 0.
 package main
 
 import (
@@ -86,9 +87,13 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "Error: Could not find or load main class %s\nCaused by: java.lang.ClassNotFoundException: %s\n", mainClass, mainClass)
 		return 1
 	}
-	data, err := json.MarshalIndent(args, "", "  ")
+	data, err := json.MarshalIndent(map[string]any{
+		"args":      args,
+		"mainClass": mainClass,
+		"classPath": classpath,
+	}, "", "  ")
 	if err == nil {
-		err = os.WriteFile("fakejava-args.json", data, 0o644)
+		err = os.WriteFile("fakejava-run.json", data, 0o644)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakejava:", err)

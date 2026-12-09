@@ -16,7 +16,7 @@
 // Results go to stdout; what Core reports while it works (task progress and
 // logs, the game's output) goes to stderr. The exit status is 0 on success,
 // 1 when the command fails or is cancelled, 2 for a usage error; launch
-// succeeds only when every game it started exited with status 0. Ctrl+C
+// succeeds only when every game it started exited with code 0. Ctrl+C
 // cancels the running command; a second Ctrl+C ends the program at once.
 //
 // Core takes the game directory and the offline player from the settings,
@@ -33,6 +33,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -350,17 +352,24 @@ func (c *cli) watch(ctx context.Context, api core.API, start func() task.ID, gam
 	return nil
 }
 
-// cleanExit is the Message of a game.exited event when the game exited with
-// status 0. Message holds the exit status as os.ProcessState.String() writes
-// it ("exit status 0", "exit status 1", "signal: killed"); a game that did
-// not exit with status 0 also carries Err (docs/TESTING.md §7).
-const cleanExit = "exit status 0"
+// exitCode finds the exit code in the Message of a game.exited event, which
+// holds the game's exit status (docs/TESTING.md §7): "exit status 1", as
+// os.ProcessState.String() writes it, or "exit 0", as in "正常退出 (exit 0)"
+// of the GUI's fake Core. A game ended by a signal ("signal: killed") has
+// none.
+var exitCode = regexp.MustCompile(`\bexit (?:status )?(-?\d+)\b`)
 
 // exitedCleanly reports whether a game.exited event says the game exited
-// with status 0. Either a non-zero status or an Err makes it a failure, so
-// that a script running minego-cli learns of the failure from either one.
+// with code 0 and carries no Err. A non-zero code, a missing code or an Err
+// makes it a failure, so that a script running minego-cli learns of the
+// failure from any of them.
 func exitedCleanly(ev event.Event) bool {
-	return ev.Err == nil && ev.Message == cleanExit
+	m := exitCode.FindStringSubmatch(ev.Message)
+	if ev.Err != nil || m == nil {
+		return false
+	}
+	code, err := strconv.Atoi(m[1])
+	return err == nil && code == 0
 }
 
 // printer writes Core's events as lines of text.

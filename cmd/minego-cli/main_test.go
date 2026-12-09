@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/event"
@@ -16,6 +17,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
+	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
 )
 
 // testCLI is a cli writing to buffers, with the user's directories in a
@@ -343,6 +345,46 @@ func TestLaunchFailsWhenTheGameFails(t *testing.T) {
 		code := c.run(t.Context(), []string{"launch", "e2e"})
 		if code != exitFailed || !strings.Contains(c.err.String(), tc.want) || !strings.Contains(c.err.String(), "[t1] done: 启动 e2e") {
 			t.Errorf("exit %+v: status %d, stderr:\n%s\nwant status 1 after the task's success, and %q", tc.exit, code, c.err.String(), tc.want)
+		}
+	}
+}
+
+// The exit code is "exit status N" (os.ProcessState.String()) or "exit N"
+// (the GUI's fake Core) in Message; only code 0 without Err is clean.
+func TestExitedCleanly(t *testing.T) {
+	crashed := &event.ErrorInfo{Code: "game.crashed", Message: "the game crashed"}
+	for _, tc := range []struct {
+		exit event.Event
+		want bool
+	}{
+		{event.Event{Message: "exit status 0"}, true},
+		{event.Event{Message: "正常退出 (exit 0)"}, true},
+		{event.Event{Message: "exit status 1"}, false},
+		{event.Event{Message: "exit status 10"}, false},
+		{event.Event{Message: "exit status -1"}, false},
+		{event.Event{Message: "异常退出 (exit 1)"}, false},
+		{event.Event{Message: "signal: killed"}, false},
+		{event.Event{Message: "正常退出"}, false}, // no exit code
+		{event.Event{}, false},
+		{event.Event{Message: "exit status 0", Err: crashed}, false},
+	} {
+		if got := exitedCleanly(tc.exit); got != tc.want {
+			t.Errorf("exitedCleanly(Message %q, Err %v) = %v, want %v", tc.exit.Message, tc.exit.Err, got, tc.want)
+		}
+	}
+}
+
+// The desktop app runs on the GUI's fake Core (internal/gui/fakecore) until
+// task #11 wires real Core. Its launch reports a clean exit as
+// "正常退出 (exit 0)", which launch counts as a success, as the GUI does.
+func TestLaunchWithTheGUIFakeCore(t *testing.T) {
+	f := fakecore.New(fakecore.Options{StepInterval: time.Millisecond})
+	t.Cleanup(f.Close)
+	c := newCLI(t, func(core.Deps) (core.API, error) { return f, nil })
+	code := c.run(t.Context(), []string{"launch", "inst-1.21.4"})
+	for _, want := range []string{"Setting user: Steve\n", "exited: 正常退出 (exit 0)\n", "done: 启动 "} {
+		if code != exitOK || !strings.Contains(c.err.String(), want) {
+			t.Errorf("status %d, stderr lacks %q:\n%s", code, want, c.err.String())
 		}
 	}
 }

@@ -51,6 +51,8 @@ type fakeVersion struct {
 	ID, Type, Released string
 	// JSON is the version JSON the manifest points at.
 	JSON fakeFile
+	// MainClass is the version JSON's mainClass; the client jar holds it.
+	MainClass string
 	// Client is the client jar.
 	Client fakeFile
 	// common are the files every platform installs; natives holds the one
@@ -148,10 +150,11 @@ func newFakeWorld(t testing.TB) *fakeWorld {
 	logging := w.add(t, "assets/log_configs/client-1.12.xml", "https://piston-data.mojang.com/v1/objects/"+sha1Hex(logXML)+"/client-1.12.xml", logXML)
 	common = append(common, logging)
 
+	const mainClass = "net.minecraft.client.main.Main"
 	newVersion := func(id, typ, released string) fakeVersion {
 		jar := zipBytes(t, map[string]string{
-			"META-INF/MANIFEST.MF":                 "Manifest-Version: 1.0\n",
-			"net/minecraft/client/main/Main.class": "fake client " + id,
+			"META-INF/MANIFEST.MF":                             "Manifest-Version: 1.0\n",
+			strings.ReplaceAll(mainClass, ".", "/") + ".class": "fake client " + id,
 		})
 		client := w.add(t, "versions/"+id+"/"+id+".jar", "https://piston-data.mojang.com/v1/objects/"+sha1Hex(jar)+"/client.jar", jar)
 		js := w.addJSON(t, "versions/"+id+"/"+id+".json", "https://piston-meta.mojang.com/v1/packages/%s/"+id+".json", map[string]any{
@@ -159,7 +162,7 @@ func newFakeWorld(t testing.TB) *fakeWorld {
 			"type":                   typ,
 			"time":                   released,
 			"releaseTime":            released,
-			"mainClass":              "net.minecraft.client.main.Main",
+			"mainClass":              mainClass,
 			"minimumLauncherVersion": 21,
 			"complianceLevel":        1,
 			"javaVersion":            map[string]any{"component": "java-runtime-delta", "majorVersion": 21},
@@ -185,7 +188,10 @@ func newFakeWorld(t testing.TB) *fakeWorld {
 				"jvm": []any{"-Djava.library.path=${natives_directory}", "-cp", "${classpath}"},
 			},
 		})
-		return fakeVersion{ID: id, Type: typ, Released: released, JSON: js, Client: client, common: common, natives: natives}
+		return fakeVersion{
+			ID: id, Type: typ, Released: released, JSON: js, MainClass: mainClass, Client: client,
+			common: common, natives: natives,
+		}
 	}
 	w.release = newVersion("e2e-release", "release", "2026-12-01T10:00:00+00:00")
 	w.snapshot = newVersion("e2e-snapshot", "snapshot", "2026-12-08T10:00:00+00:00")

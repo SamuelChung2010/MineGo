@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -313,9 +316,11 @@ func (e *e2e) install(t *testing.T) {
 
 // launch: an instance of the release starts the fake Java from the settings
 // with the offline player; the game's output arrives as events of its
-// session, which ends with a clean exit: game.exited with the Message
-// "exit status 0" and no Err (docs/TESTING.md §7). The fake Java exits with
-// status 1 when the class path lacks a library or the main class.
+// session, which ends with a clean exit: game.exited with exit code 0 and no
+// Err (docs/TESTING.md §7). The fake Java exits with status 1 when the main
+// class is not on the class path or an entry of the class path is missing;
+// checkGameRun then makes sure that the game ran the release's main class
+// with the release's client jar on the class path.
 func (e *e2e) launch(t *testing.T) {
 	in := instance.Instance{ID: "e2e", Name: "E2E", VersionID: e.w.release.ID}
 	err := e.s.SaveInstance(t.Context(), in)
@@ -339,18 +344,142 @@ func (e *e2e) launch(t *testing.T) {
 			lines = append(lines, ev.Log.Text)
 		}
 	}
-	if exit := evs[len(evs)-1]; exit.Message != "exit status 0" || exit.Err != nil {
-		t.Errorf("game %s exited with %q, error %+v; want \"exit status 0\" and no error\nits log: %q", session, exit.Message, exit.Err, lines)
+	if exit := evs[len(evs)-1]; !cleanExit(exit) {
+		t.Errorf("game %s exited with %q, error %+v; want exit code 0 and no error\nits log: %q", session, exit.Message, exit.Err, lines)
 	}
 	for _, want := range []string{"Setting user: " + e.player, "Stopping!"} {
 		if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, want) }) {
 			t.Errorf("the log of game %s %q has no %q", session, lines, want)
 		}
 	}
-	var args []string
-	readJSON(t, filepath.Join(e.root, "fakejava-args.json"), &args)
-	if i := slices.Index(args, "--username"); i < 0 || i+1 >= len(args) || args[i+1] != e.player {
-		t.Errorf("the game ran with %q, want --username %s", args, e.player)
+	var run gameRun
+	readJSON(t, filepath.Join(e.root, "fakejava-run.json"), &run)
+	for _, problem := range checkGameRun(run, e.w.release, e.root) {
+		t.Error(problem)
+	}
+	if i := slices.Index(run.Args, "--username"); i < 0 || i+1 >= len(run.Args) || run.Args[i+1] != e.player {
+		t.Errorf("the game ran with %q, want --username %s", run.Args, e.player)
+	}
+}
+
+// exitCode finds the exit code in the Message of a game.exited event: "exit
+// status N" or "exit N" (docs/TESTING.md §7). cmd/minego-cli reads it the
+// same way.
+var exitCode = regexp.MustCompile(`\bexit (?:status )?(-?\d+)\b`)
+
+// cleanExit reports whether a game.exited event says the game exited with
+// code 0 and carries no Err.
+func cleanExit(ev event.Event) bool {
+	m := exitCode.FindStringSubmatch(ev.Message)
+	if ev.Err != nil || m == nil {
+		return false
+	}
+	code, err := strconv.Atoi(m[1])
+	return err == nil && code == 0
+}
+
+// gameRun is what the fake Java records about a launch in fakejava-run.json.
+type gameRun struct {
+	Args      []string `json:"args"`
+	MainClass string   `json:"mainClass"`
+	ClassPath []string `json:"classPath"`
+}
+
+// checkGameRun returns what is wrong with a game run of version v from the
+// game root: the main class must be v's, and v's client jar must be on the
+// class path. The fake Java alone cannot tell: a launch of a library's class,
+// without the client jar, finds its main class too. A relative class path
+// entry is taken from root, the fake Java's working directory.
+func checkGameRun(run gameRun, v fakeVersion, root string) []string {
+	var problems []string
+	if run.MainClass != v.MainClass {
+		problems = append(problems, fmt.Sprintf("the game ran the main class %q, want the version's %q", run.MainClass, v.MainClass))
+	}
+	client, err := os.Stat(filepath.Join(root, filepath.FromSlash(v.Client.Path)))
+	if err != nil {
+		return append(problems, fmt.Sprintf("the version's client jar: %v", err))
+	}
+	if !slices.ContainsFunc(run.ClassPath, func(entry string) bool {
+		if !filepath.IsAbs(entry) {
+			entry = filepath.Join(root, entry)
+		}
+		fi, err := os.Stat(entry)
+		return err == nil && os.SameFile(fi, client)
+	}) {
+		problems = append(problems, fmt.Sprintf("the class path %q lacks the version's client jar %s", run.ClassPath, v.Client.Path))
+	}
+	return problems
+}
+
+// checkGameRun rejects the launches that the fake Java accepts though they
+// did not run the version's game: a library's class as the main class, and
+// a class path without the client jar (Codex's second review of PR #25).
+func TestCheckGameRun(t *testing.T) {
+	v := newFakeWorld(t).release
+	root := t.TempDir()
+	install := func(f fakeFile) string {
+		t.Helper()
+		name := filepath.Join(root, filepath.FromSlash(f.Path))
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	client := install(v.Client)
+	i := slices.IndexFunc(v.common, func(f fakeFile) bool { return strings.HasSuffix(f.Path, "/core-lib-1.0.jar") })
+	if i < 0 {
+		t.Fatal("the fake world has no core-lib")
+	}
+	lib := install(v.common[i])
+	relClient := filepath.FromSlash(v.Client.Path)
+
+	for _, tc := range []struct {
+		name string
+		run  gameRun
+		want []string // in the problems, one each
+	}{
+		{"the version's game", gameRun{MainClass: v.MainClass, ClassPath: []string{lib, client}}, nil},
+		{"relative class path", gameRun{MainClass: v.MainClass, ClassPath: []string{relClient}}, nil},
+		{"a library's class", gameRun{MainClass: "com.example.e2e.Lib", ClassPath: []string{lib, client}},
+			[]string{`main class "com.example.e2e.Lib"`}},
+		{"no client jar", gameRun{MainClass: v.MainClass, ClassPath: []string{lib}},
+			[]string{"lacks the version's client jar"}},
+		{"a library's class without the client jar", gameRun{MainClass: "com.example.e2e.Lib", ClassPath: []string{lib}},
+			[]string{`main class "com.example.e2e.Lib"`, "lacks the version's client jar"}},
+	} {
+		problems := checkGameRun(tc.run, v, root)
+		if len(problems) != len(tc.want) {
+			t.Errorf("%s: problems %q, want %d", tc.name, problems, len(tc.want))
+			continue
+		}
+		for j, want := range tc.want {
+			if !strings.Contains(problems[j], want) {
+				t.Errorf("%s: problem %q lacks %q", tc.name, problems[j], want)
+			}
+		}
+	}
+}
+
+// The launch step's exit rule: exit code 0, written "exit status 0" or
+// "exit 0", and no Err.
+func TestCleanExit(t *testing.T) {
+	for _, tc := range []struct {
+		exit event.Event
+		want bool
+	}{
+		{event.Event{Message: "exit status 0"}, true},
+		{event.Event{Message: "正常退出 (exit 0)"}, true},
+		{event.Event{Message: "exit status 1"}, false},
+		{event.Event{Message: "signal: killed"}, false},
+		{event.Event{}, false},
+		{event.Event{Message: "exit status 0", Err: &event.ErrorInfo{Code: "game.crashed"}}, false},
+	} {
+		if got := cleanExit(tc.exit); got != tc.want {
+			t.Errorf("cleanExit(Message %q, Err %v) = %v, want %v", tc.exit.Message, tc.exit.Err, got, tc.want)
+		}
 	}
 }
 
@@ -435,16 +564,22 @@ func TestIntegrationFakeJava(t *testing.T) {
 	if code != 0 || !strings.Contains(stdout, "Setting user: Steve") || !strings.Contains(stdout, "Stopping!") {
 		t.Errorf("game: status %d, stdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	var args []string
-	readJSON(t, filepath.Join(dir, "fakejava-args.json"), &args)
-	if !slices.Equal(args, game) {
-		t.Errorf("recorded arguments %q, want %q", args, game)
+	var run gameRun
+	readJSON(t, filepath.Join(dir, "fakejava-run.json"), &run)
+	if !slices.Equal(run.Args, game) || run.MainClass != mainClass || !slices.Equal(run.ClassPath, []string{other, lib}) {
+		t.Errorf("recorded %+v, want arguments %q, main class %s, class path %q", run, game, mainClass, []string{other, lib})
 	}
 	if _, stderr, code := java("-classpath", classes, mainClass); code != 0 {
 		t.Errorf("main class in a directory: status %d, stderr:\n%s", code, stderr)
 	}
+	readJSON(t, filepath.Join(dir, "fakejava-run.json"), &run)
+	if run.MainClass != mainClass || !slices.Equal(run.ClassPath, []string{classes}) {
+		t.Errorf("recorded %+v, want main class %s, class path %q", run, mainClass, []string{classes})
+	}
 
-	// Launches that java would refuse, or that left a library out.
+	// Launches that java would refuse, or whose class path names a missing
+	// file. (A launch of the wrong game that java would run is for
+	// checkGameRun to reject.)
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -498,7 +633,7 @@ func TestIntegrationFakeMojang(t *testing.T) {
 		if err := json.Unmarshal(get(v.JSON), &js); err != nil {
 			t.Fatalf("%s: %v", v.ID, err)
 		}
-		if js.ID != v.ID || js.Downloads["client"].SHA1 != v.Client.SHA1 || js.AssetIndex == nil ||
+		if js.ID != v.ID || js.MainClass != v.MainClass || js.Downloads["client"].SHA1 != v.Client.SHA1 || js.AssetIndex == nil ||
 			js.JavaVersion == nil || js.JavaVersion.MajorVersion != 21 || js.Arguments == nil || len(js.Libraries) != 4 {
 			t.Errorf("%s: version JSON %+v", v.ID, js)
 		}

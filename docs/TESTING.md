@@ -98,7 +98,7 @@ main 上的模块：事件总线与任务管理器（共用一个 Clock）、下
 | versions | 最新版本与可安装列表来自假 Mojang 的清单 | #3 |
 | java | 从 `JAVA_HOME` 找到假 Java 21.0.8 | #5 |
 | install | 文件齐全且 SHA-1 正确，版本列表显示已安装；再装一次不下载任何文件 | #7、#15（settings 通过后） |
-| launch | 用离线名启动假 Java，本次游戏会话的日志含 `Setting user`、`Stopping!`，并以 `game.exited`（`exit status 0`、没有 `Err`）结束 | #6、#9、#15（install 通过后） |
+| launch | 用离线名启动假 Java：运行的是该版本的 `mainClass`，classpath 含该版本的客户端 jar；本次游戏会话的日志含 `Setting user`、`Stopping!`，并以正常退出的 `game.exited` 结束 | #6、#9、#15（install 通过后） |
 
 - **假 Mojang**（`core/fakeworld_test.go`）：一个 `httptest` 服务器回答所有主机（piston-meta、piston-data、
   libraries、resources），Core 拿到的 HTTP 客户端把请求转给它，所以元数据里仍是官方 URL。两个版本（release、
@@ -107,12 +107,17 @@ main 上的模块：事件总线与任务管理器（共用一个 Clock）、下
 - **假 Java**（`core/testdata/fakejava`）：测试时用 `go build` 编译进临时 JDK 目录（`bin/java`，Windows 另有
   `javaw.exe`，`release` 文件给出版本和厂商）。回答 `-version`、`-XshowSettings:properties -version`、`--version`；
   作为游戏启动时像 java 一样在 classpath（没有 `-cp` 时为工作目录）的 jar 或目录里找主类的 `.class` 文件。找不到主类，
-  或 classpath 中有不存在、既不是 jar 也不是目录的条目时（java 会跳过这种条目，这里从严，以便发现漏掉的库），打印
-  `Error: Could not find or load main class <主类>` 并以 1 退出；否则把参数写入工作目录的 `fakejava-args.json`，打印
-  `Setting user: <名字>` 和 `Stopping!` 后以 0 退出。`TestIntegrationFakeJava`、`TestIntegrationFakeMojang` 检查这两个替身本身。
-- **游戏退出**：`game.exited` 的 `Message` 写游戏进程的退出状态，格式同 Go 的 `os.ProcessState.String()`
-  （`exit status 0`、`exit status 1`、`signal: killed`）。只有 `exit status 0` 且没有 `Err` 才算正常退出：端到端测试的
-  launch 步骤要求正常退出，`minego-cli launch` 遇到其他情况以 1 退出。#9 的运行器发布 `game.exited` 时按此填写。
+  或 classpath 中有不存在、既不是 jar 也不是目录的条目时（java 会跳过这种条目，这里从严，以便发现没下载到的库），打印
+  `Error: Could not find or load main class <主类>` 并以 1 退出；否则把这次启动记入工作目录的 `fakejava-run.json`
+  （全部参数 `args`、主类 `mainClass`、classpath 各条目 `classPath`），打印 `Setting user: <名字>` 和 `Stopping!` 后以 0 退出。
+  假 Java 只能确认主类找得到：用依赖库里的类当主类、classpath 里没有客户端 jar，它也会照常运行，所以 launch 步骤用
+  `checkGameRun` 核对记录（`TestCheckGameRun` 用这两种反例检查它）。`TestIntegrationFakeJava`、`TestIntegrationFakeMojang`
+  检查这两个替身本身。
+- **游戏退出**：`game.exited` 的 `Message` 写游戏进程的退出状态，其中退出码写作 `exit status <码>`（Go 的
+  `os.ProcessState.String()`，如 `exit status 1`）或 `exit <码>`（如 GUI 假 Core 的 `正常退出 (exit 0)`）；被信号结束时
+  写信号（`signal: killed`），没有退出码。只有退出码为 0 且没有 `Err` 才算正常退出，非零退出码、没有退出码、带 `Err`
+  都算失败。端到端测试的 launch 步骤和 `minego-cli launch` 用同一条规则：前者要求正常退出，后者遇到失败以 1 退出。
+  #9 的运行器发布 `game.exited` 时按此填写。
 - **minego-cli**：`go run ./cmd/minego-cli [--data 目录] [--cache 目录] [--root 游戏目录] <命令>`，命令为
   `versions`、`java`、`install <版本>`、`launch <实例> [--name 离线名]`。结果输出到 stdout，进度与日志输出到 stderr；
   退出码 0 成功、1 失败或取消（`launch` 还要求游戏正常退出）、2 用法错误；Ctrl+C 取消任务，再按一次立即退出。
