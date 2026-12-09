@@ -11,10 +11,13 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/install"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/java"
+	"github.com/SamuelChung2010/MineGo/core/launch"
 	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/netx"
+	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
@@ -50,10 +53,12 @@ const (
 // file with the modules on main at the time, the event bus and the task
 // manager (one Clock for both) and the download engine; task #26 wired the
 // version repository of task #3; task #5 wired Java discovery and the Mojang
-// runtime provider; task #8 wired the settings, instance and account stores.
-// Each later module task wires its own module here in its own PR; task #15
-// wires the rest. Until a method's module is wired, the method returns an
-// error wrapping ErrNotImplemented.
+// runtime provider; task #7 wired the vanilla installer; task #6 added the
+// launch command builder, which Launch uses once the runner (task #9) and the
+// orchestration (task #15) are there; task #8 wired the settings, instance and
+// account stores. Each later module task wires its own module here in its own
+// PR; task #15 wires the rest. Until a method's module is wired, the method
+// returns an error wrapping ErrNotImplemented.
 //
 // New creates no directories and starts no goroutines; the only files it reads
 // are Paths.Data/settings.json (if present) and the download engine's hash
@@ -83,6 +88,10 @@ type service struct {
 	settings  settings.Store
 	instances instance.Store
 	accounts  account.Store
+	platform  platform.Platform
+	// commands builds launch commands from a resolved version, the platform
+	// and the launch options. It is a pure function and touches no files.
+	commands launch.Builder
 
 	cacheDir string
 	client   *http.Client
@@ -91,10 +100,11 @@ type service struct {
 	mu sync.RWMutex
 	// versions fetches Mojang's version manifest with client and caches it
 	// under Paths.Cache (meta/), so a restart or GameRoot change within the
-	// manifest's TTL makes no request. Replaced when SaveSettings changes
-	// GameRoot.
-	versions meta.Repository
-	gameRoot string
+	// manifest's TTL makes no request. Replaced together with installer when
+	// SaveSettings changes GameRoot.
+	versions  meta.Repository
+	installer install.Installer
+	gameRoot  string
 	// pendingSettingsErr holds a settings.ErrCorrupt encountered during
 	// newService so the first Settings() call can surface it to the caller
 	// while Core continues with defaults.
@@ -173,10 +183,13 @@ func newService(deps Deps) (*service, error) {
 		settings:           settingsStore,
 		instances:          instanceStore,
 		accounts:           accountStore,
+		platform:           deps.Platform,
+		commands:           launch.NewBuilder(),
 		cacheDir:           deps.Paths.Cache,
 		client:             client,
 		clock:              clock,
 		versions:           versions,
+		installer:          install.New(versions, downloads, client, nil),
 		gameRoot:           cfg.GameRoot,
 		pendingSettingsErr: pendingErr,
 	}, nil
@@ -230,13 +243,31 @@ func (s *service) Versions(ctx context.Context) (*VersionList, error) {
 	}, nil
 }
 
+func (s *service) currentInstaller() install.Installer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.installer
+}
+
 func (s *service) Install(versionID string) task.ID {
-	err := notImplemented("Install", "the installer (package install, task #7) and its orchestration (task #15)")
-	return s.tasks.Start("安装 Minecraft "+versionID, func(task.Handle) error { return err })
+	return s.tasks.Start("安装 Minecraft "+versionID, func(h task.Handle) error {
+		cfg, err := s.Settings()
+		if errors.Is(err, ErrNotImplemented) {
+			return notImplemented("Install", "the game directory from the settings store (task #8) for the vanilla installer (task #7)")
+		}
+		if err != nil {
+			return fmt.Errorf("core: load game directory: %w", err)
+		}
+		return s.currentInstaller().Install(h.Context(), install.Request{
+			VersionID: versionID,
+			Root:      cfg.GameRoot,
+			Platform:  s.platform,
+		}, h)
+	})
 }
 
 func (s *service) Launch(instanceID string) task.ID {
-	err := notImplemented("Launch", "the launch builder and runner (package launch, tasks #6 and #9) and their orchestration (task #15)")
+	err := notImplemented("Launch", "the launch runner (package launch, task #9) and the orchestration (task #15)")
 	return s.tasks.Start("启动 "+instanceID, func(task.Handle) error { return err })
 }
 
@@ -289,6 +320,7 @@ func (s *service) SaveSettings(cfg settings.Settings) error {
 			return fmt.Errorf("core: version repository: %w", err)
 		}
 		s.versions = repo
+		s.installer = install.New(repo, s.downloads, s.client, nil)
 		s.gameRoot = newRoot
 	}
 	return nil

@@ -567,7 +567,6 @@ func TestInstallAndLaunchFailAsNotImplemented(t *testing.T) {
 		method string
 		start  func(API) task.ID
 	}{
-		{"Install", func(api API) task.ID { return api.Install("1.20.1") }},
 		{"Launch", func(api API) task.ID { return api.Launch("inst-1.20.1") }},
 	} {
 		t.Run(tc.method, func(t *testing.T) {

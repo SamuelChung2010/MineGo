@@ -2,6 +2,7 @@ package meta
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -51,5 +52,46 @@ func TestArgumentRejectsGarbage(t *testing.T) {
 	var a Argument
 	if err := json.Unmarshal([]byte(`{"value": 42}`), &a); err == nil {
 		t.Error("a numeric value was accepted")
+	}
+}
+
+func TestArgumentJSONRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"plain", `"--username"`, `"--username"`},
+		{"single without rules", `{"rules":[],"value":["--username"]}`, `"--username"`},
+		{"list without rules", `{"value":["--width","854"]}`, `{"value":["--width","854"]}`},
+		{"rules", `{"rules":[{"action":"allow"}],"value":["--demo"]}`, `{"rules":[{"action":"allow"}],"value":"--demo"}`},
+		{"compatibility rules", `{"compatibilityRules":[{"action":"disallow"}],"value":"--demo"}`, `{"compatibilityRules":[{"action":"disallow"}],"value":"--demo"}`},
+		{"both rules", `{"rules":[{"action":"allow"}],"compatibilityRules":[{"action":"disallow"}],"value":["--width","854"]}`, `{"rules":[{"action":"allow"}],"compatibilityRules":[{"action":"disallow"}],"value":["--width","854"]}`},
+		{"empty values", `{"value":[]}`, `{"value":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var original Argument
+			if err := json.Unmarshal([]byte(tc.input), &original); err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tc.want {
+				t.Errorf("MarshalJSON = %s, want %s", data, tc.want)
+			}
+			var again Argument
+			if err := json.Unmarshal(data, &again); err != nil {
+				t.Fatal(err)
+			}
+			if len(original.Rules) == 0 {
+				original.Rules = nil
+			}
+			if len(original.CompatibilityRules) == 0 {
+				original.CompatibilityRules = nil
+			}
+			if !reflect.DeepEqual(again, original) {
+				t.Errorf("round trip = %+v, want %+v", again, original)
+			}
+		})
 	}
 }

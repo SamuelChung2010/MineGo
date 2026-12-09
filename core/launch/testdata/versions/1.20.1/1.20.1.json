@@ -1,0 +1,1239 @@
+{
+ "id": "1.20.1",
+ "type": "release",
+ "mainClass": "net.minecraft.client.main.Main",
+ "assets": "5",
+ "arguments": {
+  "game": [
+   "--username",
+   "${auth_player_name}",
+   "--version",
+   "${version_name}",
+   "--gameDir",
+   "${game_directory}",
+   "--assetsDir",
+   "${assets_root}",
+   "--assetIndex",
+   "${assets_index_name}",
+   "--uuid",
+   "${auth_uuid}",
+   "--accessToken",
+   "${auth_access_token}",
+   "--clientId",
+   "${clientid}",
+   "--xuid",
+   "${auth_xuid}",
+   "--userType",
+   "${user_type}",
+   "--versionType",
+   "${version_type}",
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "is_demo_user": true
+      }
+     }
+    ],
+    "value": "--demo"
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "has_custom_resolution": true
+      }
+     }
+    ],
+    "value": [
+     "--width",
+     "${resolution_width}",
+     "--height",
+     "${resolution_height}"
+    ]
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "has_quick_plays_support": true
+      }
+     }
+    ],
+    "value": [
+     "--quickPlayPath",
+     "${quickPlayPath}"
+    ]
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "is_quick_play_singleplayer": true
+      }
+     }
+    ],
+    "value": [
+     "--quickPlaySingleplayer",
+     "${quickPlaySingleplayer}"
+    ]
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "is_quick_play_multiplayer": true
+      }
+     }
+    ],
+    "value": [
+     "--quickPlayMultiplayer",
+     "${quickPlayMultiplayer}"
+    ]
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "features": {
+       "is_quick_play_realms": true
+      }
+     }
+    ],
+    "value": [
+     "--quickPlayRealms",
+     "${quickPlayRealms}"
+    ]
+   }
+  ],
+  "jvm": [
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "os": {
+       "name": "osx"
+      }
+     }
+    ],
+    "value": [
+     "-XstartOnFirstThread"
+    ]
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "os": {
+       "name": "windows"
+      }
+     }
+    ],
+    "value": "-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump"
+   },
+   {
+    "rules": [
+     {
+      "action": "allow",
+      "os": {
+       "arch": "x86"
+      }
+     }
+    ],
+    "value": [
+     "-Xss1M",
+     "-XX:+UnlockDiagnosticVMOptions",
+     "-XX:-UseBASE64Intrinsics"
+    ]
+   },
+   "-Djava.library.path=${natives_directory}",
+   "-Djna.tmpdir=${natives_directory}",
+   "-Dorg.lwjgl.system.SharedLibraryExtractPath=${natives_directory}",
+   "-Dio.netty.native.workdir=${natives_directory}",
+   "-Dminecraft.launcher.brand=${launcher_name}",
+   "-Dminecraft.launcher.version=${launcher_version}",
+   "-cp",
+   "${classpath}"
+  ]
+ },
+ "logging": {
+  "client": {
+   "argument": "-Dlog4j.configurationFile=${path}",
+   "file": {
+    "id": "client-1.12.xml"
+   },
+   "type": "log4j2-xml"
+  }
+ },
+ "libraries": [
+  {
+   "name": "ca.weblite:java-objc-bridge:1.1",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "ca/weblite/java-objc-bridge/1.1/java-objc-bridge-1.1.jar"
+    }
+   }
+  },
+  {
+   "name": "com.github.oshi:oshi-core:6.2.2",
+   "downloads": {
+    "artifact": {
+     "path": "com/github/oshi/oshi-core/6.2.2/oshi-core-6.2.2.jar"
+    }
+   }
+  },
+  {
+   "name": "com.google.code.gson:gson:2.10",
+   "downloads": {
+    "artifact": {
+     "path": "com/google/code/gson/gson/2.10/gson-2.10.jar"
+    }
+   }
+  },
+  {
+   "name": "com.google.guava:failureaccess:1.0.1",
+   "downloads": {
+    "artifact": {
+     "path": "com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar"
+    }
+   }
+  },
+  {
+   "name": "com.google.guava:guava:31.1-jre",
+   "downloads": {
+    "artifact": {
+     "path": "com/google/guava/guava/31.1-jre/guava-31.1-jre.jar"
+    }
+   }
+  },
+  {
+   "name": "com.ibm.icu:icu4j:71.1",
+   "downloads": {
+    "artifact": {
+     "path": "com/ibm/icu/icu4j/71.1/icu4j-71.1.jar"
+    }
+   }
+  },
+  {
+   "name": "com.mojang:authlib:4.0.43",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/authlib/4.0.43/authlib-4.0.43.jar"
+    }
+   }
+  },
+  {
+   "name": "com.mojang:blocklist:1.0.10",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/blocklist/1.0.10/blocklist-1.0.10.jar"
+    }
+   }
+  },
+  {
+   "name": "com.mojang:brigadier:1.1.8",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/brigadier/1.1.8/brigadier-1.1.8.jar"
+    }
+   }
+  },
+  {
+   "name": "com.mojang:datafixerupper:6.0.8",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/datafixerupper/6.0.8/datafixerupper-6.0.8.jar"
+    }
+   }
+  },
+  {
+   "name": "com.mojang:logging:1.1.1",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/logging/1.1.1/logging-1.1.1.jar"
+    }
+   }
+  },
+  {
+   "name": "com.mojang:patchy:2.2.10",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/patchy/2.2.10/patchy-2.2.10.jar"
+    }
+   }
+  },
+  {
+   "name": "com.mojang:text2speech:1.17.9",
+   "downloads": {
+    "artifact": {
+     "path": "com/mojang/text2speech/1.17.9/text2speech-1.17.9.jar"
+    }
+   }
+  },
+  {
+   "name": "commons-codec:commons-codec:1.15",
+   "downloads": {
+    "artifact": {
+     "path": "commons-codec/commons-codec/1.15/commons-codec-1.15.jar"
+    }
+   }
+  },
+  {
+   "name": "commons-io:commons-io:2.11.0",
+   "downloads": {
+    "artifact": {
+     "path": "commons-io/commons-io/2.11.0/commons-io-2.11.0.jar"
+    }
+   }
+  },
+  {
+   "name": "commons-logging:commons-logging:1.2",
+   "downloads": {
+    "artifact": {
+     "path": "commons-logging/commons-logging/1.2/commons-logging-1.2.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-buffer:4.1.82.Final",
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-buffer/4.1.82.Final/netty-buffer-4.1.82.Final.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-codec:4.1.82.Final",
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-codec/4.1.82.Final/netty-codec-4.1.82.Final.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-common:4.1.82.Final",
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-common/4.1.82.Final/netty-common-4.1.82.Final.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-handler:4.1.82.Final",
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-handler/4.1.82.Final/netty-handler-4.1.82.Final.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-resolver:4.1.82.Final",
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-resolver/4.1.82.Final/netty-resolver-4.1.82.Final.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-transport-classes-epoll:4.1.82.Final",
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-transport-classes-epoll/4.1.82.Final/netty-transport-classes-epoll-4.1.82.Final.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-transport-native-epoll:4.1.82.Final:linux-aarch_64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-transport-native-epoll/4.1.82.Final/netty-transport-native-epoll-4.1.82.Final-linux-aarch_64.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-transport-native-epoll:4.1.82.Final:linux-x86_64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-transport-native-epoll/4.1.82.Final/netty-transport-native-epoll-4.1.82.Final-linux-x86_64.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-transport-native-unix-common:4.1.82.Final",
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-transport-native-unix-common/4.1.82.Final/netty-transport-native-unix-common-4.1.82.Final.jar"
+    }
+   }
+  },
+  {
+   "name": "io.netty:netty-transport:4.1.82.Final",
+   "downloads": {
+    "artifact": {
+     "path": "io/netty/netty-transport/4.1.82.Final/netty-transport-4.1.82.Final.jar"
+    }
+   }
+  },
+  {
+   "name": "it.unimi.dsi:fastutil:8.5.9",
+   "downloads": {
+    "artifact": {
+     "path": "it/unimi/dsi/fastutil/8.5.9/fastutil-8.5.9.jar"
+    }
+   }
+  },
+  {
+   "name": "net.java.dev.jna:jna-platform:5.12.1",
+   "downloads": {
+    "artifact": {
+     "path": "net/java/dev/jna/jna-platform/5.12.1/jna-platform-5.12.1.jar"
+    }
+   }
+  },
+  {
+   "name": "net.java.dev.jna:jna:5.12.1",
+   "downloads": {
+    "artifact": {
+     "path": "net/java/dev/jna/jna/5.12.1/jna-5.12.1.jar"
+    }
+   }
+  },
+  {
+   "name": "net.sf.jopt-simple:jopt-simple:5.0.4",
+   "downloads": {
+    "artifact": {
+     "path": "net/sf/jopt-simple/jopt-simple/5.0.4/jopt-simple-5.0.4.jar"
+    }
+   }
+  },
+  {
+   "name": "org.apache.commons:commons-compress:1.21",
+   "downloads": {
+    "artifact": {
+     "path": "org/apache/commons/commons-compress/1.21/commons-compress-1.21.jar"
+    }
+   }
+  },
+  {
+   "name": "org.apache.commons:commons-lang3:3.12.0",
+   "downloads": {
+    "artifact": {
+     "path": "org/apache/commons/commons-lang3/3.12.0/commons-lang3-3.12.0.jar"
+    }
+   }
+  },
+  {
+   "name": "org.apache.httpcomponents:httpclient:4.5.13",
+   "downloads": {
+    "artifact": {
+     "path": "org/apache/httpcomponents/httpclient/4.5.13/httpclient-4.5.13.jar"
+    }
+   }
+  },
+  {
+   "name": "org.apache.httpcomponents:httpcore:4.4.15",
+   "downloads": {
+    "artifact": {
+     "path": "org/apache/httpcomponents/httpcore/4.4.15/httpcore-4.4.15.jar"
+    }
+   }
+  },
+  {
+   "name": "org.apache.logging.log4j:log4j-api:2.19.0",
+   "downloads": {
+    "artifact": {
+     "path": "org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar"
+    }
+   }
+  },
+  {
+   "name": "org.apache.logging.log4j:log4j-core:2.19.0",
+   "downloads": {
+    "artifact": {
+     "path": "org/apache/logging/log4j/log4j-core/2.19.0/log4j-core-2.19.0.jar"
+    }
+   }
+  },
+  {
+   "name": "org.apache.logging.log4j:log4j-slf4j2-impl:2.19.0",
+   "downloads": {
+    "artifact": {
+     "path": "org/apache/logging/log4j/log4j-slf4j2-impl/2.19.0/log4j-slf4j2-impl-2.19.0.jar"
+    }
+   }
+  },
+  {
+   "name": "org.joml:joml:1.10.5",
+   "downloads": {
+    "artifact": {
+     "path": "org/joml/joml/1.10.5/joml-1.10.5.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-glfw:3.3.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-glfw:3.3.1:natives-linux",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-linux.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-glfw:3.3.1:natives-macos",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-macos.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-glfw:3.3.1:natives-macos-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-macos-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-glfw:3.3.1:natives-windows",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-windows.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-glfw:3.3.1:natives-windows-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-windows-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-glfw:3.3.1:natives-windows-x86",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-windows-x86.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-jemalloc:3.3.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-jemalloc/3.3.1/lwjgl-jemalloc-3.3.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-jemalloc:3.3.1:natives-linux",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-jemalloc/3.3.1/lwjgl-jemalloc-3.3.1-natives-linux.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-jemalloc:3.3.1:natives-macos",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-jemalloc/3.3.1/lwjgl-jemalloc-3.3.1-natives-macos.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-jemalloc:3.3.1:natives-macos-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-jemalloc/3.3.1/lwjgl-jemalloc-3.3.1-natives-macos-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-jemalloc:3.3.1:natives-windows",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-jemalloc/3.3.1/lwjgl-jemalloc-3.3.1-natives-windows.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-jemalloc:3.3.1:natives-windows-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-jemalloc/3.3.1/lwjgl-jemalloc-3.3.1-natives-windows-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-jemalloc:3.3.1:natives-windows-x86",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-jemalloc/3.3.1/lwjgl-jemalloc-3.3.1-natives-windows-x86.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-openal:3.3.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-openal/3.3.1/lwjgl-openal-3.3.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-openal:3.3.1:natives-linux",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-openal/3.3.1/lwjgl-openal-3.3.1-natives-linux.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-openal:3.3.1:natives-macos",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-openal/3.3.1/lwjgl-openal-3.3.1-natives-macos.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-openal:3.3.1:natives-macos-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-openal/3.3.1/lwjgl-openal-3.3.1-natives-macos-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-openal:3.3.1:natives-windows",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-openal/3.3.1/lwjgl-openal-3.3.1-natives-windows.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-openal:3.3.1:natives-windows-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-openal/3.3.1/lwjgl-openal-3.3.1-natives-windows-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-openal:3.3.1:natives-windows-x86",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-openal/3.3.1/lwjgl-openal-3.3.1-natives-windows-x86.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-opengl:3.3.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-opengl:3.3.1:natives-linux",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1-natives-linux.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-opengl:3.3.1:natives-macos",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1-natives-macos.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-opengl:3.3.1:natives-macos-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1-natives-macos-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-opengl:3.3.1:natives-windows",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1-natives-windows.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-opengl:3.3.1:natives-windows-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1-natives-windows-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-opengl:3.3.1:natives-windows-x86",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1-natives-windows-x86.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-stb:3.3.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-stb:3.3.1:natives-linux",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1-natives-linux.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-stb:3.3.1:natives-macos",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1-natives-macos.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-stb:3.3.1:natives-macos-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1-natives-macos-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-stb:3.3.1:natives-windows",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1-natives-windows.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-stb:3.3.1:natives-windows-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1-natives-windows-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-stb:3.3.1:natives-windows-x86",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1-natives-windows-x86.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-tinyfd:3.3.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-tinyfd/3.3.1/lwjgl-tinyfd-3.3.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-tinyfd:3.3.1:natives-linux",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-tinyfd/3.3.1/lwjgl-tinyfd-3.3.1-natives-linux.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-tinyfd:3.3.1:natives-macos",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-tinyfd/3.3.1/lwjgl-tinyfd-3.3.1-natives-macos.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-tinyfd:3.3.1:natives-macos-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-tinyfd/3.3.1/lwjgl-tinyfd-3.3.1-natives-macos-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-tinyfd:3.3.1:natives-windows",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-tinyfd/3.3.1/lwjgl-tinyfd-3.3.1-natives-windows.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-tinyfd:3.3.1:natives-windows-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-tinyfd/3.3.1/lwjgl-tinyfd-3.3.1-natives-windows-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl-tinyfd:3.3.1:natives-windows-x86",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl-tinyfd/3.3.1/lwjgl-tinyfd-3.3.1-natives-windows-x86.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-linux",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "linux"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-macos",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-macos.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-macos-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "osx"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-macos-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-windows",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-windows-arm64",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-arm64.jar"
+    }
+   }
+  },
+  {
+   "name": "org.lwjgl:lwjgl:3.3.1:natives-windows-x86",
+   "rules": [
+    {
+     "action": "allow",
+     "os": {
+      "name": "windows"
+     }
+    }
+   ],
+   "downloads": {
+    "artifact": {
+     "path": "org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows-x86.jar"
+    }
+   }
+  },
+  {
+   "name": "org.slf4j:slf4j-api:2.0.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/slf4j/slf4j-api/2.0.1/slf4j-api-2.0.1.jar"
+    }
+   }
+  }
+ ]
+}

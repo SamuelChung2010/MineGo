@@ -130,11 +130,8 @@ func TestUnwiredCommandsFail(t *testing.T) {
 		args []string
 		want []string // in stderr
 	}{
-		{[]string{"install", "1.20.1"}, []string{
-			"[t1] failed: 安装 Minecraft 1.20.1: core: Install is not implemented yet", "task #7", "(core.not-implemented)",
-		}},
 		{[]string{"launch", "e2e"}, []string{
-			"[t1] failed: 启动 e2e: core: Launch is not implemented yet", "tasks #6 and #9", "(core.not-implemented)",
+			"[t1] failed: 启动 e2e: core: Launch is not implemented yet", "the launch runner (package launch, task #9)", "(core.not-implemented)",
 		}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
