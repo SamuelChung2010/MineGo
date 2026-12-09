@@ -230,7 +230,11 @@ func cleanupOne(main, wd string, n int, apply bool) (bool, error) {
 	}{{Name: "status:cleanup"}}}, final); err != nil {
 		return false, err
 	}
-	body := fmt.Sprintf("**Cleanup** (%s) on `%s`: PR #%d %s; removed worktree `%s` and branch `%s`.", now(), machineID(main), pr.Number, strings.ToLower(pr.State), shortPath(where, homeDir()), branch)
+	removed := fmt.Sprintf("branch `%s` (no worktree on this machine)", branch)
+	if w != nil {
+		removed = fmt.Sprintf("worktree `%s` and branch `%s`", worktreeRef(branch, w.Path, worktreesRoot(main)), branch)
+	}
+	body := fmt.Sprintf("**Cleanup** (%s) on `%s`: PR #%d %s; removed %s.", now(), machineID(main), pr.Number, strings.ToLower(pr.State), removed)
 	if err := comment(main, n, body); err != nil {
 		return false, err
 	}

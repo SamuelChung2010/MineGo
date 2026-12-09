@@ -340,7 +340,7 @@ func runStart(args []string) error {
 		verb = "Resumed"
 	}
 	body := fmt.Sprintf("**%s** (%s)\n\n| | |\n|---|---|\n| Agent | `%s` |\n| Machine | `%s` |\n| Branch | `%s` |\n| Worktree | `%s` |\n| Base | `%s` |\n\nOnly this agent writes to this branch until a handoff (AGENTS.md §3).",
-		verb, now(), *agent, *machine, branch, shortPath(path, homeDir()), head)
+		verb, now(), *agent, *machine, branch, worktreeRef(branch, path, worktreesRoot(main)), head)
 	if err := comment(main, n, body); err != nil {
 		return err
 	}
@@ -458,19 +458,16 @@ func runHandoff(args []string) error {
 	return nil
 }
 
-// shortPath writes path with forward slashes and the home directory as ~, for
-// issue comments: they are public once the repository is, and must not carry
-// the local user name.
-func shortPath(path, home string) string {
-	p, h := filepath.ToSlash(path), strings.TrimSuffix(filepath.ToSlash(home), "/")
-	if h != "" && (strings.EqualFold(p, h) || strings.HasPrefix(strings.ToLower(p), strings.ToLower(h)+"/")) {
-		return "~" + p[len(h):]
+// worktreeRef names a task's worktree in issue comments, which are public with
+// the repository. A local path can carry the user name wherever the worktree
+// lives (a custom MINEGO_WORKTREES, -adopt, any home directory or none), so the
+// name never comes from the path: it is the task branch without "task/", which
+// is public anyway. devflow names its own worktrees that way under root; any
+// other worktree is marked adopted. The path itself goes only to the terminal.
+func worktreeRef(branch, path, root string) string {
+	id := strings.TrimPrefix(branch, "task/")
+	if samePath(path, filepath.Join(root, id)) {
+		return id
 	}
-	return p
-}
-
-// homeDir is the user's home directory, or "" when it is unknown.
-func homeDir() string {
-	h, _ := os.UserHomeDir()
-	return h
+	return id + " (adopted)"
 }
