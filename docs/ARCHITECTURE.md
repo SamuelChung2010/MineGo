@@ -1,7 +1,7 @@
 # MineGo 整体架构
 
 > 依据：[源码审计报告](../research/report/evaluation-report.md) §10、[复用清单](../research/report/reuse-checklist.md)、
-> [交接文档](../research/HANDOFF.md) §3.1 决定 D1–D7，以及 MyGo v1.0.0-beta.7 的源码与文档（2026-12-08 在本机模块缓存中核对）。
+> [交接文档](../research/HANDOFF.md) §3.1 决定 D1–D7，以及 MyGo 的源码与文档（2026-12-08 在本机模块缓存中按 v1.0.0-beta.7 核对，2026-12-09 按 v1.0.0-beta.8 复核）。
 > 证据标注沿用审计约定：**[代码]** 读源码确认、**[实测]** 实际运行、**[推断]** 未验证。
 > 契约的细节写在各包的 doc 注释里；本文件说明结构、边界和理由。改动本文件需协调者同意（AGENTS.md §5）。
 
@@ -12,7 +12,7 @@
 | MineGo Core 独立于 UI 框架 | D5 | `core/...` 不导入 MyGo，CI 用 `devflow archcheck` 检查 |
 | UI 不承担安装、启动等业务 | Phase 0 要求 | GUI 只调用 `core.API`、渲染事件 |
 | 后台下载不得阻塞 MyGo 主线程 | D3、D4 | 事件总线后台聚合 + 订阅端 10 Hz 批量投递 + 每批一次 `Post` |
-| MyGo 锁定 v1.0.0-beta.7、原生 UI | D1–D3、D7 | `go.mod` 精确锁定并把 CLI 作为 tool；只用该版本 API |
+| MyGo 锁定 v1.0.0-beta.8、原生 UI | D1–D3、D7 | `go.mod` 精确锁定并把 CLI 作为 tool；只用该版本 API |
 | 可 Mock、可单元/集成/实机测试 | Phase 0 要求、审计 §10.8 | 依赖全部注入；平台作为参数；纯函数与副作用分离 |
 | Windows/macOS/Linux 适配 | 产品定位 | `platform.Platform` 参数化 + `_windows.go` 等构建标签文件 |
 | 首发 2026-12-11 | Phase 0 要求 | 不为未确定的需求建抽象；接口只覆盖 Alpha 需要的边界 |
@@ -108,7 +108,7 @@ GUI 与 CLI 只用 `core.API`：订阅事件、查询任务、取消、列版本
 
 ## 6. 线程模型与 MyGo 集成
 
-已核对的 MyGo v1.0.0-beta.7 事实：
+已核对的 MyGo 事实（beta.7 核对，beta.8 复核，引用的行号不变）：
 
 - 视图只运行一次；状态在 signal；signal 归主线程。后台 goroutine 改 signal 必须通过
   `ui.Current()` 取得的 `Context.Post(fn)` 或窗口外的 `mygo.Window.Update(fn)` **[代码]** `docs/ui/views.md`「Change the state from other goroutines」。

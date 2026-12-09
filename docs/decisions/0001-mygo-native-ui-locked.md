@@ -1,8 +1,8 @@
-# 0001 UI 用 MyGo v1.0.0-beta.7 原生 UI，开发期锁定
+# 0001 UI 用 MyGo 原生 UI，锁定 v1.0.0-beta.8 到 Alpha 发布
 
 - 状态：已采纳
-- 日期：2026-12-08
-- 决定者：项目负责人（research/HANDOFF.md §3.1 D1、D2、D3、D7）
+- 日期：2026-12-08；2026-12-09 升级到 v1.0.0-beta.8 并锁定（见“修订”）
+- 决定者：项目负责人（research/HANDOFF.md §3.1 D1、D2、D3、D7；2026-12-09 审核意见）
 
 ## 背景
 
@@ -12,10 +12,11 @@ v1.0.0-beta.7 新增 ZStack、Intrinsic Sizing、响应式 Grid，修复多项�
 ## 决定
 
 - 使用 MyGo **原生 UI**（`WindowOptions.Content` + 包 `ui`），不使用 WebView 前端。
-- `go.mod` 精确锁定 `github.com/egoist/mygo v1.0.0-beta.7`，并以 `tool github.com/egoist/mygo/cmd/mygo` 锁定同版本 CLI
-  （`go tool mygo dev/build/vet`）。Go 工具链锁定 `toolchain go1.27.4`（MyGo beta.7 要求 Go ≥ 1.27.3）。
-- 只参考 beta.7 的源码、文档与示例（本机模块缓存：`go list -m -f '{{.Dir}}' github.com/egoist/mygo`），不混用 v0.x API。
-- 仅当新版本修复了阻塞问题时升级；升级是共享契约改动，PR 中写明修复的阻塞问题，并对 UI 做回归（`mygo migrate-ui`、`mygo vet`、界面测试、实机窗口）。
+- `go.mod` 精确锁定 `github.com/egoist/mygo v1.0.0-beta.8`，并以 `tool github.com/egoist/mygo/cmd/mygo` 锁定同版本 CLI
+  （`go tool mygo dev/build/vet`）。Go 工具链锁定 `toolchain go1.27.4`（MyGo beta.8 要求 Go ≥ 1.27.3）。
+- 只参考 beta.8 的源码、文档与示例（本机模块缓存：`go list -m -f '{{.Dir}}' github.com/egoist/mygo`），不混用 v0.x API。
+- **Alpha 发布前不再升级。** 之后也仅当新版本修复了阻塞问题时升级，并经项目负责人同意；升级是共享契约改动，
+  PR 中写明修复的阻塞问题，并对 UI 做回归（`mygo migrate-ui`、`mygo vet`、界面测试、实机窗口）。
 
 ## 理由
 
@@ -29,3 +30,12 @@ WebView 前端（需要 Bun/Vite 工具链与 TypeScript 绑定，包体与依�
 ## 影响
 
 beta 版 API 可能变化，锁定版本把风险限制在主动升级时。GUI 代码集中在 `internal/gui`，Core 不受影响（ADR 0002）。
+
+## 修订
+
+**2026-12-09，升级到 v1.0.0-beta.8**（项目负责人决定，任务 #14）。这是一个稳定性版本，修复了 beta.7 上会影响本项目的问题：
+Windows 输入法候选窗跟随输入位置、`ObserveInput` 能看到输入法组合的文字、`ui.Dynamic` 中的 `FocusBind` 不再 panic、
+`List` 的滚动与 `KeepOffset`、Windows 首帧（DirectComposition）性能
+（[发布说明](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.8)）。
+MyGo 的依赖集合与 beta.7 相同（其 `go.mod` 未变）；`mygo migrate-ui` 报告无需迁移；本 ADR 引用的 API 与文档仍成立。
+验证记录见 #14 及其 PR。
