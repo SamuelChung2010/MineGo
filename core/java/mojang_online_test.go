@@ -3,6 +3,7 @@ package java
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -60,14 +61,16 @@ func TestIntegrationMojangOnlineL3(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Empty environment & registry so Ensure must download Mojang runtimes into
-	// the clean ManagedDir rather than picking up host JDKs.
+	// Empty environment, registry and a scoped FS restricted to managedDir so
+	// Ensure must download Mojang runtimes into the clean ManagedDir rather
+	// than picking up host JDKs from Program Files.
 	managedDir := filepath.Join(baseDir, "data", "runtimes")
 	mgr, err := NewManager(Config{
 		Platform:   plat,
 		ManagedDir: managedDir,
 		CacheDir:   filepath.Join(baseDir, "cache", "java"),
 		Providers:  []Provider{prov},
+		FS:         scopedFS{root: managedDir},
 		Registry:   emptyRegistry{},
 		Getenv:     func(string) string { return "" },
 	})
@@ -136,6 +139,42 @@ type emptyRegistry struct{}
 func (emptyRegistry) Subkeys(RegRoot, string, RegView) ([]string, error) { return nil, os.ErrNotExist }
 func (emptyRegistry) StringValue(RegRoot, string, string, RegView) (string, error) {
 	return "", os.ErrNotExist
+}
+
+// scopedFS exposes only paths under root so L3 tests do not discover host JDKs.
+type scopedFS struct{ root string }
+
+func (s scopedFS) allow(p string) bool {
+	rel, err := filepath.Rel(s.root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (s scopedFS) Stat(name string) (fs.FileInfo, error) {
+	if !s.allow(name) {
+		return nil, os.ErrNotExist
+	}
+	return os.Stat(name)
+}
+
+func (s scopedFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if !s.allow(name) {
+		return nil, os.ErrNotExist
+	}
+	return os.ReadDir(name)
+}
+
+func (s scopedFS) ReadFile(name string) ([]byte, error) {
+	if !s.allow(name) {
+		return nil, os.ErrNotExist
+	}
+	return os.ReadFile(name)
+}
+
+func (s scopedFS) EvalSymlinks(path string) (string, error) {
+	if !s.allow(path) {
+		return "", os.ErrNotExist
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 func fetchLatestReleaseJava(t *testing.T, client *http.Client) (id string, major int, comp string) {
