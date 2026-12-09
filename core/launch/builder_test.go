@@ -405,7 +405,8 @@ func TestBuildRejects(t *testing.T) {
 		"logging outside assets": func(v *meta.ClientJSON) {
 			v.Logging = map[string]meta.Logging{"client": {Argument: "-Dx=${path}", File: meta.LoggingFile{ID: "../x.xml"}}}
 		},
-		"asset index with a path": func(v *meta.ClientJSON) { v.Assets = `..\..\x` },
+		"asset index with a path":    func(v *meta.ClientJSON) { v.Assets = `..\..\x` },
+		"asset index id with a path": func(v *meta.ClientJSON) { v.AssetIndex = &meta.AssetIndex{ID: "../x"} },
 	}
 	for name, change := range versions {
 		t.Run(name, func(t *testing.T) {
@@ -526,22 +527,32 @@ func TestBuildOptions(t *testing.T) {
 	t.Run("old asset directories", func(t *testing.T) {
 		// Where the installer puts the files of the two old asset indexes:
 		// pre-1.6 maps them to resources/, legacy copies them under
-		// assets/virtual/. An instance directory changes neither.
+		// assets/virtual/. An instance directory changes neither. The
+		// installer downloads assetIndex, so its id wins over assets, which a
+		// child version can override alone.
 		for _, c := range []struct {
-			index, gameDir, want string
+			assets, index, gameDir, want, wantIndex string
 		}{
-			{"pre-1.6", "", `C:\mc\resources`},
-			{"pre-1.6", `C:\mc\instances\old`, `C:\mc\resources`},
-			{"legacy", "", `C:\mc\assets\virtual\legacy`},
-			{"legacy", `C:\mc\instances\old`, `C:\mc\assets\virtual\legacy`},
+			{"pre-1.6", "", "", `C:\mc\resources`, "pre-1.6"},
+			{"pre-1.6", "", `C:\mc\instances\old`, `C:\mc\resources`, "pre-1.6"},
+			{"legacy", "", "", `C:\mc\assets\virtual\legacy`, "legacy"},
+			{"legacy", "", `C:\mc\instances\old`, `C:\mc\assets\virtual\legacy`, "legacy"},
+			{"", "pre-1.6", "", `C:\mc\resources`, "pre-1.6"},
+			{"legacy", "pre-1.6", "", `C:\mc\resources`, "pre-1.6"},
+			{"pre-1.6", "legacy", "", `C:\mc\assets\virtual\legacy`, "legacy"},
 		} {
-			v := &meta.ClientJSON{ID: "old", MainClass: "net.minecraft.client.Minecraft", Assets: c.index,
-				MinecraftArguments: "${auth_player_name} --gameDir ${game_directory} --assetsDir ${game_assets}"}
+			v := &meta.ClientJSON{ID: "old", MainClass: "net.minecraft.client.Minecraft", Assets: c.assets,
+				MinecraftArguments: "${auth_player_name} --gameDir ${game_directory} --assetsDir ${game_assets} --assetIndex ${assets_index_name}"}
+			if c.index != "" {
+				v.AssetIndex = &meta.AssetIndex{ID: c.index}
+			}
 			opt := goldenOptions(root, "old")
 			opt.GameDir = c.gameDir
 			args := build(t, v, windows, opt).Args
-			if got := args[slices.Index(args, "--assetsDir")+1]; got != c.want {
-				t.Errorf("index %s, game directory %q: --assetsDir %q, want %q", c.index, c.gameDir, got, c.want)
+			dir, index := args[slices.Index(args, "--assetsDir")+1], args[slices.Index(args, "--assetIndex")+1]
+			if dir != c.want || index != c.wantIndex {
+				t.Errorf("assets %q, assetIndex %q, game directory %q: --assetsDir %q --assetIndex %q, want %q %q",
+					c.assets, c.index, c.gameDir, dir, index, c.want, c.wantIndex)
 			}
 		}
 	})
@@ -564,6 +575,8 @@ func TestBuildOptions(t *testing.T) {
 				[]string{"-Dloader.path=" + classpath, natives, "-cp", classpath}},
 			{"--class-path", []string{"--class-path", `C:\loader\game.jar`}, []string{"--class-path", `C:\loader\game.jar`, natives}},
 			{"--class-path=", []string{`--class-path=C:\loader\game.jar`}, []string{`--class-path=C:\loader\game.jar`, natives}},
+			{"-Djava.class.path=", []string{`-Djava.class.path=C:\loader\game.jar`},
+				[]string{`-Djava.class.path=C:\loader\game.jar`, natives}},
 			{"-classpath", []string{"-classpath", "${classpath}"}, []string{"-classpath", classpath, natives}},
 			{"-cp", []string{"-cp", "${classpath}"}, []string{"-cp", classpath, natives}},
 			{"library path only", []string{"-Djava.library.path=${natives_directory}"},

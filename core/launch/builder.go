@@ -10,8 +10,10 @@
 // hidden defaults; the logging configuration is always passed; memory, extra
 // JVM arguments and fullscreen are added; the library path and the classpath
 // are added where the version's JVM arguments do not set them; each classpath
-// entry comes once; ${game_assets} follows the installer's layout of the
-// old asset indexes instead of always naming assets/virtual/legacy.
+// entry comes once; the asset index is assetIndex.id where the version has
+// one, as the installer downloads it, before assets; ${game_assets} follows
+// the installer's layout of the old asset indexes instead of always naming
+// assets/virtual/legacy.
 
 package launch
 
@@ -110,7 +112,9 @@ type builder struct{}
 // version jar <Root>/versions/<jar>/<jar>.jar ends the classpath; a path the
 // version file repeats comes once, at its first place. Without
 // opt.NativesDir, ${natives_directory} is <Root>/versions/<id>/natives.
-// ${game_assets} is <Root>/resources for the pre-1.6 asset index and
+// The asset index, ${assets_index_name}, is v.AssetIndex.ID, the index the
+// installer downloads; without it v.Assets, then v.ID. ${game_assets} is
+// <Root>/resources for the pre-1.6 asset index and
 // <Root>/assets/virtual/<index> for the others. All paths use p's separator,
 // whatever machine runs Build.
 //
@@ -141,9 +145,15 @@ func (builder) Build(v *meta.ClientJSON, p platform.Platform, opt Options) (*Com
 		return nil, fmt.Errorf("launch: version %s names logging configuration %q, which is not a file name: %w",
 			v.ID, logging.File.ID, ErrInvalidVersion)
 	}
-	assetIndex := v.Assets
-	if assetIndex == "" && v.AssetIndex != nil {
+	// The installer downloads assetIndex, so its id names the index; a
+	// child version can override assets alone and leave the parent's
+	// assetIndex in place.
+	var assetIndex string
+	if v.AssetIndex != nil {
 		assetIndex = v.AssetIndex.ID
+	}
+	if assetIndex == "" {
+		assetIndex = v.Assets
 	}
 	if assetIndex == "" {
 		assetIndex = v.ID
@@ -327,11 +337,13 @@ func appendArguments(dst []string, args []meta.Argument, p platform.Platform, fe
 
 // setsClasspath reports whether JVM arguments set the classpath, in any of
 // the java launcher's spellings: -cp, -classpath or --class-path followed
-// by the path, or --class-path=path. Naming ${classpath} is not enough: a
-// loader can pass it in a system property such as -Dloader.path.
+// by the path, --class-path=path, or the -Djava.class.path= property those
+// options set (the last one given wins). Naming ${classpath} is not enough:
+// a loader can pass it in a system property such as -Dloader.path.
 func setsClasspath(args []string) bool {
 	for _, a := range args {
-		if a == "-cp" || a == "-classpath" || a == "--class-path" || strings.HasPrefix(a, "--class-path=") {
+		if a == "-cp" || a == "-classpath" || a == "--class-path" ||
+			strings.HasPrefix(a, "--class-path=") || strings.HasPrefix(a, "-Djava.class.path=") {
 			return true
 		}
 	}
