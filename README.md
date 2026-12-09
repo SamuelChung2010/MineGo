@@ -1,9 +1,15 @@
 # MineGo Launcher
 
 轻量、跨平台、开源的 Minecraft Java 版启动器，体验向 PCL 看齐。Go + [MyGo](https://github.com/egoist/mygo)
-v1.0.0-beta.7 原生 UI，Core（`core/...`）独立于界面框架。
+v1.0.0-beta.8 原生 UI，Core（`core/...`）独立于界面框架。
 
 **现状：Phase 0（工程骨架）。** 还不能安装或启动游戏；首个 Alpha 的范围与计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+
+## 账户与认证的限制
+
+- Alpha 只有**离线账户**，用于本地开发与测试；还**没有**微软账户登录（计划在 Alpha 之后，见 ROADMAP §7）。
+- 离线账户不验证游戏所有权：不能进入开启正版验证的服务器和 Realms，也没有正版皮肤。
+- 请使用已购买的 Minecraft: Java Edition。MineGo 不分发游戏文件，游戏文件只从 Mojang 官方服务器下载。
 
 ## 构建与运行
 
@@ -30,4 +36,10 @@ go run ./tools/devflow doctor        # 检查开发环境
 
 ## 许可证
 
-许可证尚未确定，发布前补充。第三方代码与依赖的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+MineGo 自有代码以 [MIT 许可证](LICENSE) 发布。少量文件改编自 BSD-2-Clause 的第三方代码，文件头写明来源；
+第三方代码与依赖的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。二进制发行包须同时附带这两个文件。
+
+## 声明
+
+MineGo Launcher 不是 Minecraft 官方产品，未经 Mojang 或 Microsoft 批准，也与其无关。
+NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.

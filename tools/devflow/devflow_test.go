@@ -199,3 +199,18 @@ func TestGitAtLeast(t *testing.T) {
 		t.Error("gitAtLeast misjudges")
 	}
 }
+
+func TestShortPath(t *testing.T) {
+	for _, c := range []struct{ path, home, want string }{
+		{"C:/Users/u/Documents/MineGo-worktrees/014-x", "C:/Users/u", "~/Documents/MineGo-worktrees/014-x"},
+		{"c:/users/U/Documents/w", "C:/Users/u/", "~/Documents/w"},
+		{"/home/u/MineGo-worktrees/014-x", "/home/u", "~/MineGo-worktrees/014-x"},
+		{"/home/user2/w", "/home/u", "/home/user2/w"},
+		{"no worktree", "/home/u", "no worktree"},
+		{"/home/u/w", "", "/home/u/w"},
+	} {
+		if got := shortPath(filepath.FromSlash(c.path), filepath.FromSlash(c.home)); got != c.want {
+			t.Errorf("shortPath(%q, %q) = %q, want %q", c.path, c.home, got, c.want)
+		}
+	}
+}

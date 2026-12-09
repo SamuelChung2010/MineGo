@@ -340,7 +340,7 @@ func runStart(args []string) error {
 		verb = "Resumed"
 	}
 	body := fmt.Sprintf("**%s** (%s)\n\n| | |\n|---|---|\n| Agent | `%s` |\n| Machine | `%s` |\n| Branch | `%s` |\n| Worktree | `%s` |\n| Base | `%s` |\n\nOnly this agent writes to this branch until a handoff (AGENTS.md §3).",
-		verb, now(), *agent, *machine, branch, filepath.ToSlash(path), head)
+		verb, now(), *agent, *machine, branch, shortPath(path, homeDir()), head)
 	if err := comment(main, n, body); err != nil {
 		return err
 	}
@@ -456,4 +456,21 @@ func runHandoff(args []string) error {
 	}
 	fmt.Printf("#%d handed off; it is Paused until the coordinator assigns it again.\n", n)
 	return nil
+}
+
+// shortPath writes path with forward slashes and the home directory as ~, for
+// issue comments: they are public once the repository is, and must not carry
+// the local user name.
+func shortPath(path, home string) string {
+	p, h := filepath.ToSlash(path), strings.TrimSuffix(filepath.ToSlash(home), "/")
+	if h != "" && (strings.EqualFold(p, h) || strings.HasPrefix(strings.ToLower(p), strings.ToLower(h)+"/")) {
+		return "~" + p[len(h):]
+	}
+	return p
+}
+
+// homeDir is the user's home directory, or "" when it is unknown.
+func homeDir() string {
+	h, _ := os.UserHomeDir()
+	return h
 }
