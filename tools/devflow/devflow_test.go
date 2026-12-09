@@ -70,6 +70,22 @@ func TestDependencies(t *testing.T) {
 	}
 }
 
+func TestDependenciesIgnoreExplanations(t *testing.T) {
+	cases := map[string][]int{
+		"### 前置依赖\n无（按 `event.Publisher` 接口编写，见 #1 的讨论）\n": nil,
+		"### 前置依赖\n#2、#3、#5\n":                             {2, 3, 5},
+		"### 前置依赖\n- #12（需要 #40 的接口）\n- #14: 见 #41\n":      {12, 14},
+		"### 前置依赖\n1. #7\n2) #8 和 #9\n":                    {7, 8},
+		"### 前置依赖\n#11，#15；#16\n说明：#99 只是参考\n":             {11, 15, 16},
+		"### 前置依赖\n需要 #5 先合并\n":                            nil,
+	}
+	for body, want := range cases {
+		if got := dependencies(body); !slices.Equal(got, want) {
+			t.Errorf("dependencies(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
+
 func TestDepDone(t *testing.T) {
 	mk := func(state string, labels ...string) *Issue {
 		i := &Issue{State: state}
