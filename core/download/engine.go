@@ -1,0 +1,275 @@
+package download
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/SamuelChung2010/MineGo/core/task"
+)
+
+// Options configures one shared Engine. Limits apply across all its Fetch calls.
+type Options struct {
+	// Concurrency defaults to 8. PerHost defaults to 4.
+	Concurrency, PerHost int
+	// Retries is the number of additional rounds over the ordered sources.
+	// Zero tries each source once. Backoff defaults to 250 ms and doubles up to 30 s.
+	Retries int
+	Backoff time.Duration
+	// StallTimeout bounds silence (default 30 s). MinBytesPerSecond, when
+	// positive, also bounds sustained low speed over each StallTimeout window.
+	StallTimeout      time.Duration
+	MinBytesPerSecond int64
+	// HashCachePath is an optional JSON file in a trusted cache directory.
+	// Without it the cache lives only as long as this engine.
+	HashCachePath string
+}
+
+type engine struct {
+	client *http.Client
+	opts   Options
+	cache  *hashCache
+	mu     sync.Mutex
+	active map[string]*flight
+}
+
+// New builds a concurrent engine around the supplied non-nil HTTP client.
+// Its transport (including proxy policy), redirects, cookies and timeouts
+// are preserved. The caller's client is never modified.
+func New(client *http.Client, opts Options) Engine {
+	if opts.Concurrency <= 0 {
+		opts.Concurrency = 8
+	}
+	if opts.PerHost <= 0 {
+		opts.PerHost = 4
+	}
+	if opts.Backoff <= 0 {
+		opts.Backoff = 250 * time.Millisecond
+	}
+	if opts.StallTimeout <= 0 {
+		opts.StallTimeout = 30 * time.Second
+	}
+	copyClient := *client
+	copyClient.Transport = newTransport(client.Transport, opts)
+	return &engine{client: &copyClient, opts: opts, cache: newCache(opts.HashCachePath), active: make(map[string]*flight)}
+}
+
+type failure struct {
+	code  string
+	retry bool
+	err   error
+}
+
+func (e failure) Error() string     { return e.err.Error() }
+func (e failure) Unwrap() error     { return e.err }
+func (e failure) ErrorCode() string { return e.code }
+func (e failure) Retryable() bool   { return e.retry }
+
+type flight struct {
+	file      File
+	done      chan struct{}
+	result    Result
+	cancelled bool
+}
+
+func (e *engine) claim(f File) (*flight, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if current := e.active[f.Path]; current != nil {
+		return current, false
+	}
+	current := &flight{file: f, done: make(chan struct{}), result: Result{Path: f.Path}}
+	e.active[f.Path] = current
+	return current, true
+}
+
+func (e *engine) finish(p *flight, ctx context.Context) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p.cancelled = ctx.Err() != nil
+	delete(e.active, p.file.Path)
+	close(p.done)
+}
+
+type job struct {
+	file    File
+	err     error
+	current *flight
+	owner   bool
+	planned int64
+}
+
+// Combine compatible requirements before doing any I/O. A weaker duplicate
+// must never silently discard a required flag, digest or executable bit.
+func plan(files []File) []job {
+	var jobs []job
+	index := make(map[string]int)
+	for _, f := range files {
+		i, ok := index[f.Path]
+		if !ok {
+			index[f.Path] = len(jobs)
+			j := job{file: f}
+			j.file.URLs = slices.Clone(f.URLs)
+			if !filepath.IsAbs(f.Path) || filepath.Clean(f.Path) != f.Path || f.Size < 0 {
+				j.err = errors.New("expected a clean absolute path and nonnegative size")
+			}
+			jobs = append(jobs, j)
+			continue
+		}
+		j := &jobs[i]
+		d := &j.file
+		d.Required = d.Required || f.Required
+		d.Executable = d.Executable || f.Executable
+		if f.Size != 0 {
+			if f.Size < 0 || d.Size != 0 && d.Size != f.Size {
+				j.err = errors.New("conflicting sizes")
+			}
+			d.Size = f.Size
+		}
+		for dst, src := range map[*string]string{&d.Hash.SHA1: f.Hash.SHA1, &d.Hash.SHA256: f.Hash.SHA256, &d.Hash.SHA512: f.Hash.SHA512} {
+			if src != "" {
+				if *dst != "" && !strings.EqualFold(*dst, src) {
+					j.err = errors.New("conflicting checksums")
+				}
+				*dst = src
+			}
+		}
+		for _, u := range f.URLs {
+			if !slices.Contains(d.URLs, u) {
+				d.URLs = append(d.URLs, u)
+			}
+		}
+	}
+	return jobs
+}
+
+type progress struct {
+	task.Handle
+	bytes atomic.Int64
+}
+
+// Each transfer has a byte budget from the initial plan. Grow it when a
+// restart, rejected payload or unknown length adds actual network work.
+type meter struct {
+	p         *progress
+	remaining int64
+}
+
+func (m *meter) add(n int64) {
+	if n > m.remaining {
+		m.p.AddTotal(0, n-m.remaining)
+		m.remaining = n
+	}
+	m.remaining -= n
+	m.p.bytes.Add(n)
+	m.p.Add(0, n)
+}
+
+func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(h.Context(), cancel)
+	defer stop()
+	if h.Context().Err() != nil {
+		cancel()
+	}
+	jobs := plan(files)
+	report := Report{Results: make([]Result, len(jobs))}
+	p := &progress{Handle: h}
+	var items, total int64
+	// Reserve paths without waiting. Two overlapping batches may each own
+	// part of the other's work, so no waiter may block this planning pass.
+	for i := range jobs {
+		j := &jobs[i]
+		r := &report.Results[i]
+		r.Path = j.file.Path
+		r.Err = j.err
+		if r.Err == nil {
+			r.Err = ctx.Err()
+		}
+		if r.Err != nil {
+			continue
+		}
+		j.current, j.owner = e.claim(j.file)
+		if !j.owner {
+			continue
+		}
+		r.Skipped, r.Err = e.cache.present(ctx, j.file)
+		if r.Skipped || r.Err != nil {
+			j.current.result = *r
+			e.finish(j.current, ctx)
+			j.current = nil
+			continue
+		}
+		j.planned = plannedBytes(j.file)
+		items++
+		total += j.planned
+	}
+	h.SetTotal(items, total)
+	var wg sync.WaitGroup
+	for i := range jobs {
+		if jobs[i].current == nil {
+			continue
+		}
+		wg.Go(func() { report.Results[i] = e.run(ctx, jobs[i], p) })
+	}
+	wg.Wait()
+	e.cache.flush()
+	report.Bytes = p.bytes.Load()
+	var errs []error
+	for i := range report.Results {
+		r := &report.Results[i]
+		if r.Err != nil {
+			r.Err = fmt.Errorf("download %s: %w", r.Path, r.Err)
+			if jobs[i].file.Required {
+				errs = append(errs, r.Err)
+			}
+		}
+	}
+	return report, errors.Join(append(errs, ctx.Err())...)
+}
+
+func (e *engine) run(ctx context.Context, j job, p *progress) Result {
+	f := j.file
+	for !j.owner {
+		other := j.current
+		select {
+		case <-ctx.Done():
+			return Result{Path: f.Path, Err: ctx.Err()}
+		case <-other.done:
+		}
+		same := other.file.Size == f.Size && other.file.Hash == f.Hash && (!f.Executable || other.file.Executable)
+		if same && other.result.Err == nil {
+			return Result{Path: f.Path, Skipped: true}
+		}
+		if same && !other.cancelled && slices.Equal(other.file.URLs, f.URLs) {
+			return other.result
+		}
+		// An independent caller may outlive the owner or require extra checks.
+		j.current, j.owner = e.claim(f)
+		if j.owner {
+			ok, err := e.cache.present(ctx, f)
+			if ok || err != nil {
+				j.current.result = Result{Path: f.Path, Skipped: ok, Err: err}
+				e.finish(j.current, ctx)
+				return j.current.result
+			}
+			j.planned = plannedBytes(f)
+			p.AddTotal(1, j.planned)
+		}
+	}
+	defer e.finish(j.current, ctx)
+	r := &j.current.result
+	r.Source, r.Err = e.download(ctx, f, &meter{p: p, remaining: j.planned})
+	if r.Err == nil {
+		p.Add(1, 0)
+	}
+	return *r
+}
