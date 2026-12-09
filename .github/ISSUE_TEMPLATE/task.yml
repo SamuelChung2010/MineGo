@@ -26,7 +26,7 @@ body:
     id: deps
     attributes:
       label: 前置依赖
-      description: 依赖的任务编号（如 `#12, #14`），没有写“无”。依赖全部合并后任务才能进入 Ready。
+      description: 依赖的任务编号（如 `#12, #14`），每行以编号开头，编号后可加说明；没有写“无”。依赖全部合并后任务才能进入 Ready。
       value: 无
     validations:
       required: true
