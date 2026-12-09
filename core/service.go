@@ -10,6 +10,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/java"
+	"github.com/SamuelChung2010/MineGo/core/launch"
 	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/settings"
@@ -42,7 +43,9 @@ const (
 // Wiring order (docs/ROADMAP.md §3, docs/TESTING.md §7): task #10 created this
 // file with the modules on main at the time, the event bus and the task
 // manager (one Clock for both) and the download engine; task #26 wired the
-// version repository of task #3. Each later module task wires its own module
+// version repository of task #3; task #6 added the launch command builder,
+// which Launch uses once the runner (task #9) and the orchestration
+// (task #15) are there. Each later module task wires its own module
 // here in its own PR; task #15 wires the rest. Until a method's module is
 // wired, the method returns an error wrapping ErrNotImplemented.
 //
@@ -73,6 +76,9 @@ type service struct {
 	// settings store (task #8), and until that is wired no version is listed
 	// as installed.
 	versions meta.Repository
+	// commands builds launch commands from a resolved version, the platform
+	// and the launch options. It is a pure function and touches no files.
+	commands launch.Builder
 }
 
 func newService(deps Deps) (*service, error) {
@@ -108,6 +114,7 @@ func newService(deps Deps) (*service, error) {
 			HashCachePath: filepath.Join(deps.Paths.Cache, hashCacheFile),
 		}),
 		versions: versions,
+		commands: launch.NewBuilder(),
 	}, nil
 }
 
@@ -158,7 +165,7 @@ func (s *service) Install(versionID string) task.ID {
 }
 
 func (s *service) Launch(instanceID string) task.ID {
-	err := notImplemented("Launch", "the launch builder and runner (package launch, tasks #6 and #9) and their orchestration (task #15)")
+	err := notImplemented("Launch", "the launch runner (package launch, task #9) and the orchestration (task #15)")
 	return s.tasks.Start("启动 "+instanceID, func(task.Handle) error { return err })
 }
 

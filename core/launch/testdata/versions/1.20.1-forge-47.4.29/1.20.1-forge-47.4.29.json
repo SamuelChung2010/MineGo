@@ -1,0 +1,273 @@
+{
+ "id": "1.20.1-forge-47.4.29",
+ "inheritsFrom": "1.20.1",
+ "type": "release",
+ "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+ "arguments": {
+  "game": [
+   "--launchTarget",
+   "forgeclient",
+   "--fml.forgeVersion",
+   "47.4.29",
+   "--fml.mcVersion",
+   "1.20.1",
+   "--fml.forgeGroup",
+   "net.minecraftforge",
+   "--fml.mcpVersion",
+   "20230612.114412"
+  ],
+  "jvm": [
+   "-Djava.net.preferIPv6Addresses=system",
+   "-DignoreList=bootstraplauncher,securejarhandler,asm-commons,asm-util,asm-analysis,asm-tree,asm,JarJarFileSystems,client-extra,fmlcore,javafmllanguage,lowcodelanguage,mclanguage,forge-,${version_name}.jar",
+   "-DmergeModules=jna-5.10.0.jar,jna-platform-5.10.0.jar",
+   "-DlibraryDirectory=${library_directory}",
+   "-p",
+   "${library_directory}/cpw/mods/bootstraplauncher/1.1.2/bootstraplauncher-1.1.2.jar${classpath_separator}${library_directory}/cpw/mods/securejarhandler/2.1.10/securejarhandler-2.1.10.jar${classpath_separator}${library_directory}/org/ow2/asm/asm-commons/9.9.1/asm-commons-9.9.1.jar${classpath_separator}${library_directory}/org/ow2/asm/asm-util/9.9.1/asm-util-9.9.1.jar${classpath_separator}${library_directory}/org/ow2/asm/asm-analysis/9.9.1/asm-analysis-9.9.1.jar${classpath_separator}${library_directory}/org/ow2/asm/asm-tree/9.9.1/asm-tree-9.9.1.jar${classpath_separator}${library_directory}/org/ow2/asm/asm/9.9.1/asm-9.9.1.jar${classpath_separator}${library_directory}/net/minecraftforge/JarJarFileSystems/0.3.19/JarJarFileSystems-0.3.19.jar",
+   "--add-modules",
+   "ALL-MODULE-PATH",
+   "--add-opens",
+   "java.base/java.util.jar=cpw.mods.securejarhandler",
+   "--add-opens",
+   "java.base/java.lang.invoke=cpw.mods.securejarhandler",
+   "--add-exports",
+   "java.base/sun.security.util=cpw.mods.securejarhandler",
+   "--add-exports",
+   "jdk.naming.dns/com.sun.jndi.dns=java.naming"
+  ]
+ },
+ "logging": {},
+ "libraries": [
+  {
+   "name": "cpw.mods:securejarhandler:2.1.10",
+   "downloads": {
+    "artifact": {
+     "path": "cpw/mods/securejarhandler/2.1.10/securejarhandler-2.1.10.jar"
+    }
+   }
+  },
+  {
+   "name": "org.ow2.asm:asm:9.9.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/ow2/asm/asm/9.9.1/asm-9.9.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.ow2.asm:asm-commons:9.9.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/ow2/asm/asm-commons/9.9.1/asm-commons-9.9.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.ow2.asm:asm-tree:9.9.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/ow2/asm/asm-tree/9.9.1/asm-tree-9.9.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.ow2.asm:asm-util:9.9.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/ow2/asm/asm-util/9.9.1/asm-util-9.9.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.ow2.asm:asm-analysis:9.9.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/ow2/asm/asm-analysis/9.9.1/asm-analysis-9.9.1.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:accesstransformers:8.0.4",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/accesstransformers/8.0.4/accesstransformers-8.0.4.jar"
+    }
+   }
+  },
+  {
+   "name": "org.antlr:antlr4-runtime:4.9.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/antlr/antlr4-runtime/4.9.1/antlr4-runtime-4.9.1.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:eventbus:6.2.33",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/eventbus/6.2.33/eventbus-6.2.33.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:forgespi:7.0.1",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/forgespi/7.0.1/forgespi-7.0.1.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:coremods:5.2.4",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/coremods/5.2.4/coremods-5.2.4.jar"
+    }
+   }
+  },
+  {
+   "name": "cpw.mods:modlauncher:10.0.9",
+   "downloads": {
+    "artifact": {
+     "path": "cpw/mods/modlauncher/10.0.9/modlauncher-10.0.9.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:unsafe:0.2.0",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/unsafe/0.2.0/unsafe-0.2.0.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:mergetool:1.1.5:api",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/mergetool/1.1.5/mergetool-1.1.5-api.jar"
+    }
+   }
+  },
+  {
+   "name": "com.electronwill.night-config:core:3.6.4",
+   "downloads": {
+    "artifact": {
+     "path": "com/electronwill/night-config/core/3.6.4/core-3.6.4.jar"
+    }
+   }
+  },
+  {
+   "name": "com.electronwill.night-config:toml:3.6.4",
+   "downloads": {
+    "artifact": {
+     "path": "com/electronwill/night-config/toml/3.6.4/toml-3.6.4.jar"
+    }
+   }
+  },
+  {
+   "name": "org.apache.maven:maven-artifact:3.8.5",
+   "downloads": {
+    "artifact": {
+     "path": "org/apache/maven/maven-artifact/3.8.5/maven-artifact-3.8.5.jar"
+    }
+   }
+  },
+  {
+   "name": "net.jodah:typetools:0.6.3",
+   "downloads": {
+    "artifact": {
+     "path": "net/jodah/typetools/0.6.3/typetools-0.6.3.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecrell:terminalconsoleappender:1.2.0",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecrell/terminalconsoleappender/1.2.0/terminalconsoleappender-1.2.0.jar"
+    }
+   }
+  },
+  {
+   "name": "org.jline:jline-reader:3.12.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/jline/jline-reader/3.12.1/jline-reader-3.12.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.jline:jline-terminal:3.12.1",
+   "downloads": {
+    "artifact": {
+     "path": "org/jline/jline-terminal/3.12.1/jline-terminal-3.12.1.jar"
+    }
+   }
+  },
+  {
+   "name": "org.spongepowered:mixin:0.8.5",
+   "downloads": {
+    "artifact": {
+     "path": "org/spongepowered/mixin/0.8.5/mixin-0.8.5.jar"
+    }
+   }
+  },
+  {
+   "name": "org.openjdk.nashorn:nashorn-core:15.4",
+   "downloads": {
+    "artifact": {
+     "path": "org/openjdk/nashorn/nashorn-core/15.4/nashorn-core-15.4.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:JarJarSelector:0.3.19",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/JarJarSelector/0.3.19/JarJarSelector-0.3.19.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:JarJarMetadata:0.3.19",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/JarJarMetadata/0.3.19/JarJarMetadata-0.3.19.jar"
+    }
+   }
+  },
+  {
+   "name": "cpw.mods:bootstraplauncher:1.1.2",
+   "downloads": {
+    "artifact": {
+     "path": "cpw/mods/bootstraplauncher/1.1.2/bootstraplauncher-1.1.2.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:JarJarFileSystems:0.3.19",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/JarJarFileSystems/0.3.19/JarJarFileSystems-0.3.19.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:fmlloader:1.20.1-47.4.29",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/fmlloader/1.20.1-47.4.29/fmlloader-1.20.1-47.4.29.jar"
+    }
+   }
+  },
+  {
+   "name": "net.minecraftforge:fmlearlydisplay:1.20.1-47.4.29",
+   "downloads": {
+    "artifact": {
+     "path": "net/minecraftforge/fmlearlydisplay/1.20.1-47.4.29/fmlearlydisplay-1.20.1-47.4.29.jar"
+    }
+   }
+  }
+ ]
+}

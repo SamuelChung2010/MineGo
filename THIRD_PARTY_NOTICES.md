@@ -29,6 +29,7 @@ licence text travel with the code. So:
 | `core/meta/libraries.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/install.go` lines 436–461, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item A6) | BSD-2-Clause, text below |
 | `core/meta/osversion_windows.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/platform_windows.go` lines 1–60, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item A13) | BSD-2-Clause, text below |
 | `core/meta/osversion_linux.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/platform_unix.go` lines 1–24, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item A13) | BSD-2-Clause, text below |
+| `core/launch/builder.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/command.go` lines 24–232, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist items A3, B14) | BSD-2-Clause, text below |
 | `core/meta/upstream_python_test.go`, `core/meta/testdata/upstream_python/` | [JakobDev/minecraft-launcher-lib](https://github.com/JakobDev/minecraft-launcher-lib) `tests/data/versions/` (`test1`, `test2`, `inherit`, `natives`, `inherit-natives`) and `tests/test_command.py`, `tests/test_natives.py`, commit `2eec8cd` | BSD-2-Clause, text below |
 
 ### minecraft-lib-golang

@@ -41,7 +41,9 @@ Windows 上 `-race` 需要 cgo 与 gcc（m1 使用 MSYS2 ucrt64 的 gcc）。
   T15（`.incomplete` 标记）、T09（代理）、T16（相对路径的游戏目录）、T07（微软登录错误分类，登录任务开始时）。
   参考实现在 `research/verify/_whitebox/`。
 - 启动命令金标准：`research/verify/results/cmd-go-*.json`（7 个版本，T32 已与 Python 上游逐项一致）。命令构建任务把它们
-  规范化（路径替换为占位符）后放入 `core/launch/testdata/`，逐项比较。
+  规范化（路径替换为占位符）后放入 `core/launch/testdata/`，逐项比较（#6 已完成）。与快照唯一的不同：MineGo 总是传入
+  版本的日志配置参数（旧版的 Log4Shell 修复在其中），位置与上游开启 `enableLoggingConfig` 时相同，即主类之前；
+  `TestGoldensTraceToResearch` 检查金标准就是快照加这一个参数。
 - Python 上游（BSD-2）的 143 个测试与 `tests/data` 可翻译为规则、继承、natives、mrpack 的一致性测试；翻译时注明来源。
 
 ## 4. MyGo 原生 UI 测试
@@ -75,7 +77,8 @@ Windows 上 `-race` 需要 cgo 与 gcc（m1 使用 MSYS2 ucrt64 的 gcc）。
 main 上的模块：事件总线与任务管理器（共用一个 Clock）、下载引擎（`Retries` 为 2；哈希缓存在
 `Paths.Cache/download-hashes.json`，重启后不重复计算哈希）。#26 接入了 #3 的版本仓库：`Versions` 用同一个 HTTP
 客户端取 Mojang 的版本清单，缓存在 `Paths.Cache/meta/` 下，一小时内重启不再请求。版本仓库还没有游戏目录，#8 接入设置时
-让它使用设置中的 `GameRoot`；在那之前已安装列表为空。还没接入的方法返回包装 `core.ErrNotImplemented` 的错误
+让它使用设置中的 `GameRoot`；在那之前已安装列表为空。#6 在 `service` 中加了启动命令构建器（`launch.NewBuilder()`，
+纯函数，不读写文件），`Launch` 还要等 #9 的运行器和 #15 的编排。还没接入的方法返回包装 `core.ErrNotImplemented` 的错误
 （用 `errors.Is` 判断），消息写明在等哪个任务；`Install`、`Launch` 返回的任务以错误码 `core.not-implemented` 失败。
 
 **模块任务如何接入**（顺序见 ROADMAP §3，一次一个模块）：
