@@ -10,6 +10,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/java"
+	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -40,10 +41,10 @@ const (
 //
 // Wiring order (docs/ROADMAP.md §3, docs/TESTING.md §7): task #10 created this
 // file with the modules on main at the time, the event bus and the task
-// manager (one Clock for both) and the download engine. Each later module task
-// wires its own module here in its own PR; task #15 wires the rest. Until a
-// method's module is wired, the method returns an error wrapping
-// ErrNotImplemented.
+// manager (one Clock for both) and the download engine; task #26 wired the
+// version repository of task #3. Each later module task wires its own module
+// here in its own PR; task #15 wires the rest. Until a method's module is
+// wired, the method returns an error wrapping ErrNotImplemented.
 //
 // New creates no directories and starts no goroutines; the only file it reads
 // is the download engine's hash cache. Modules create their directories under
@@ -57,15 +58,21 @@ func New(deps Deps) (API, error) {
 }
 
 // service implements API. Every field is set by newService and never
-// changes, so methods need no lock: the bus, the task manager and the
-// download engine are safe for concurrent use. A module task adds the field
-// of its module here and builds it in newService.
+// changes, so methods need no lock: the bus, the task manager, the download
+// engine and the version repository are safe for concurrent use. A module
+// task adds the field of its module here and builds it in newService.
 type service struct {
 	bus   event.Bus
 	tasks task.Manager
 	// downloads is the one engine every file goes through (install, Java
 	// runtimes): its concurrency limits and hash cache are process-wide.
 	downloads download.Engine
+	// versions fetches Mojang's version manifest with the client below and
+	// caches it under Paths.Cache (meta/), so a restart within the manifest's
+	// TTL makes no request. It has no game root: the root comes from the
+	// settings store (task #8), and until that is wired no version is listed
+	// as installed.
+	versions meta.Repository
 }
 
 func newService(deps Deps) (*service, error) {
@@ -84,6 +91,14 @@ func newService(deps Deps) (*service, error) {
 		client = c
 	}
 	clock := event.SystemClock{}
+	versions, err := meta.NewRepository(meta.RepoConfig{
+		CacheDir: deps.Paths.Cache,
+		HTTP:     client,
+		Now:      clock.Now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("core: version repository: %w", err)
+	}
 	bus := event.NewBus(event.BusOptions{Clock: clock})
 	return &service{
 		bus:   bus,
@@ -92,6 +107,7 @@ func newService(deps Deps) (*service, error) {
 			Retries:       downloadRetries,
 			HashCachePath: filepath.Join(deps.Paths.Cache, hashCacheFile),
 		}),
+		versions: versions,
 	}, nil
 }
 
@@ -119,8 +135,21 @@ func (s *service) Tasks() []task.Info { return s.tasks.Snapshot() }
 
 func (s *service) Cancel(id task.ID) bool { return s.tasks.Cancel(id) }
 
-func (s *service) Versions(context.Context) (*VersionList, error) {
-	return nil, notImplemented("Versions", "the version repository (package meta, task #3)")
+func (s *service) Versions(ctx context.Context) (*VersionList, error) {
+	m, err := s.versions.Manifest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	installed, err := s.versions.Installed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &VersionList{
+		LatestRelease:  m.Latest.Release,
+		LatestSnapshot: m.Latest.Snapshot,
+		Available:      m.Versions,
+		Installed:      installed,
+	}, nil
 }
 
 func (s *service) Install(versionID string) task.ID {

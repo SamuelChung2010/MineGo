@@ -227,13 +227,39 @@ func (e *e2e) settings(t *testing.T) {
 	}
 }
 
-// versions: the version list comes from the fake Mojang's manifest.
+// versions: the version list comes from the fake Mojang's manifest, fetched
+// once through the injected client. The manifest is cached under Paths.Cache,
+// so a new Core, as after a restart, lists the same versions without a
+// request.
 func (e *e2e) versions(t *testing.T) {
+	before := e.w.requestsTotal()
 	list, err := e.s.Versions(t.Context())
 	e.skipUnwired(t, err)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := e.w.requestsTotal() - before; got != 1 {
+		t.Errorf("%d requests for the version list, want 1 (the manifest)", got)
+	}
+	e.checkVersions(t, list)
+
+	again, err := newService(e.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = e.w.requestsTotal()
+	if list, err = again.Versions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.w.requestsTotal() - before; got != 0 {
+		t.Errorf("after a restart: %d requests for the version list, want none (the cached manifest)", got)
+	}
+	e.checkVersions(t, list)
+}
+
+// checkVersions checks a version list taken before the install step.
+func (e *e2e) checkVersions(t *testing.T, list *VersionList) {
+	t.Helper()
 	if list.LatestRelease != e.w.release.ID || list.LatestSnapshot != e.w.snapshot.ID {
 		t.Errorf("latest release %q and snapshot %q, want %q and %q",
 			list.LatestRelease, list.LatestSnapshot, e.w.release.ID, e.w.snapshot.ID)

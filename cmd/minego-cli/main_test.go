@@ -130,7 +130,6 @@ func TestUnwiredCommandsFail(t *testing.T) {
 		args []string
 		want []string // in stderr
 	}{
-		{[]string{"versions"}, []string{"minego-cli: core: Versions is not implemented yet", "task #3"}},
 		{[]string{"java"}, []string{"minego-cli: core: JavaRuntimes is not implemented yet", "task #5"}},
 		{[]string{"install", "1.20.1"}, []string{
 			"[t1] failed: 安装 Minecraft 1.20.1: core: Install is not implemented yet", "task #7", "(core.not-implemented)",
