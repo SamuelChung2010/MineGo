@@ -2,8 +2,10 @@ package task_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -389,11 +391,50 @@ func TestHowTasksEnd(t *testing.T) {
 		}
 		panicked := rec.of(ids[4])
 		if len(panicked) != 3 || panicked[1].Kind != event.TaskLog || panicked[1].Log.Level != event.Error ||
-			!strings.Contains(panicked[1].Log.Text, "panic: bad index") {
+			!strings.Contains(panicked[1].Log.Text, "goroutine ") {
 			t.Errorf("panic events: %q", describeAll(panicked))
 		}
 		checkEvents(t, rec)
 	})
+}
+
+// NewManager: a panic value may hold anything, so neither the TaskLog line
+// with the stack nor the TaskFailed error (nor Wait's error) shows it, only
+// its type.
+func TestPanicValueIsNotPublished(t *testing.T) {
+	const secret = "s3cr3t-token"
+	for _, value := range []any{"refresh_token=" + secret, fmt.Errorf("password %s rejected", secret)} {
+		t.Run(fmt.Sprintf("%T", value), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rec := &recorder{}
+				m := task.NewManager(rec, task.Options{Clock: newClock()})
+				id := m.Start("panics", func(task.Handle) error { panic(value) })
+				err := m.Wait(context.Background(), id)
+				summary := fmt.Sprintf("task panicked (value of type %T)", value)
+				if err == nil || err.Error() != summary {
+					t.Fatalf("Wait = %v, want %q", err, summary)
+				}
+				evs := rec.of(id)
+				if len(evs) != 3 || evs[1].Kind != event.TaskLog || evs[1].Log.Level != event.Error ||
+					!strings.HasPrefix(evs[1].Log.Text, summary+"\n") || !strings.Contains(evs[1].Log.Text, "goroutine ") {
+					t.Fatalf("panic events: %q", describeAll(evs))
+				}
+				if last := evs[2]; last.Kind != event.TaskFailed || last.Err == nil ||
+					*last.Err != (event.ErrorInfo{Code: "task.panic", Message: summary}) {
+					t.Fatalf("terminal event %s %+v", last.Kind, last.Err)
+				}
+				for _, e := range evs {
+					data, err := json.Marshal(e)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.Contains(string(data), secret) {
+						t.Fatalf("event shows the panic value: %s", data)
+					}
+				}
+			})
+		})
+	}
 }
 
 // NewManager: a task cancelled before its Func runs ends Cancelled without
@@ -509,6 +550,49 @@ func TestSnapshotOrderAndRetention(t *testing.T) {
 		}
 		if got, want := ids(), []task.ID{"t1", "t1.1", "t1.1.1", "t4", "t4.1"}; !slices.Equal(got, want) {
 			t.Fatalf("snapshot %v, want %v", got, want)
+		}
+	})
+}
+
+// Options.KeepEnded: a top-level task enters the history only when all of
+// its subtasks have ended too, so a subtask still running after its
+// parent's Func returned stays in the Snapshot and Wait finds it.
+func TestRunningSubtaskOutlivesParent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := task.NewManager(nil, task.Options{KeepEnded: 1})
+		started, release := make(chan struct{}), make(chan struct{})
+		parent := m.Start("parent", func(h task.Handle) error {
+			go h.Run("child", func(c task.Handle) error {
+				close(started)
+				<-c.Context().Done() // the parent's end cancels it
+				<-release            // it is still cleaning up
+				return c.Context().Err()
+			})
+			<-started
+			return nil
+		})
+		if err := m.Wait(context.Background(), parent); err != nil {
+			t.Fatal(err)
+		}
+		other := m.Start("other", func(task.Handle) error { return nil })
+		if err := m.Wait(context.Background(), other); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		want := map[task.ID]task.State{"t1": task.Succeeded, "t1.1": task.Running, "t2": task.Succeeded}
+		if got := states(m.Snapshot()); !maps.Equal(got, want) {
+			t.Fatalf("snapshot %v, want %v", got, want)
+		}
+
+		close(release)
+		if err := m.Wait(context.Background(), "t1.1"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Wait(child) = %v, want context.Canceled", err)
+		}
+		synctest.Wait()
+		// The parent's tree ended last, so a history of one keeps it.
+		want = map[task.ID]task.State{"t1": task.Succeeded, "t1.1": task.Cancelled}
+		if got := states(m.Snapshot()); !maps.Equal(got, want) {
+			t.Fatalf("snapshot after the child ended %v, want %v", got, want)
 		}
 	})
 }
@@ -658,33 +742,49 @@ func TestConcurrentAddIsExactAndMonotone(t *testing.T) {
 }
 
 // NewManager: BytesPerSec is measured over at least one second, and is 0
-// once the task has ended.
+// once the task has ended. Only publishing measures it: a Snapshot shows
+// the last rate and changes none.
 func TestBytesPerSec(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		rec := &recorder{}
-		clk := newClock()
-		m := task.NewManager(rec, task.Options{Clock: clk})
-		id := m.Start("download", func(h task.Handle) error {
-			h.Add(0, 1000)
-			clk.Advance(2 * time.Second)
-			h.Add(0, 3000) // 4000 bytes over 2 s
-			clk.Advance(500 * time.Millisecond)
-			h.Add(0, 1000) // window not over: same rate
-			return nil
+	for _, snapshots := range []bool{false, true} {
+		t.Run(fmt.Sprintf("snapshots=%v", snapshots), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rec := &recorder{}
+				clk := newClock()
+				m := task.NewManager(rec, task.Options{Clock: clk})
+				var shown []int64
+				snapshot := func() {
+					if snapshots {
+						shown = append(shown, m.Snapshot()[0].Progress.BytesPerSec)
+					}
+				}
+				id := m.Start("download", func(h task.Handle) error {
+					h.Add(0, 1000)
+					clk.Advance(2 * time.Second)
+					snapshot()
+					h.Add(0, 3000) // 4000 bytes over 2 s
+					clk.Advance(500 * time.Millisecond)
+					snapshot()
+					h.Add(0, 1000) // window not over: same rate
+					return nil
+				})
+				if err := m.Wait(context.Background(), id); err != nil {
+					t.Fatal(err)
+				}
+				var rates []int64
+				for _, e := range rec.of(id) {
+					if e.Kind == event.TaskProgress || e.Kind == event.TaskFinished {
+						rates = append(rates, e.Progress.BytesPerSec)
+					}
+				}
+				if want := []int64{0, 2000, 2000, 0}; !slices.Equal(rates, want) {
+					t.Fatalf("BytesPerSec %v, want %v", rates, want)
+				}
+				if want := []int64{0, 2000}; snapshots && !slices.Equal(shown, want) {
+					t.Fatalf("Snapshot BytesPerSec %v, want %v", shown, want)
+				}
+			})
 		})
-		if err := m.Wait(context.Background(), id); err != nil {
-			t.Fatal(err)
-		}
-		var rates []int64
-		for _, e := range rec.of(id) {
-			if e.Kind == event.TaskProgress || e.Kind == event.TaskFinished {
-				rates = append(rates, e.Progress.BytesPerSec)
-			}
-		}
-		if want := []int64{0, 2000, 2000, 0}; !slices.Equal(rates, want) {
-			t.Fatalf("BytesPerSec %v, want %v", rates, want)
-		}
-	})
+	}
 }
 
 // Nop records nothing and runs children inline.

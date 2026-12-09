@@ -24,8 +24,9 @@ type Options struct {
 	// Nil means event.SystemClock.
 	Clock event.Clock
 	// KeepEnded is how many ended top-level tasks, with their subtasks,
-	// Snapshot and Wait still know. Zero means 32. Running tasks are always
-	// kept.
+	// Snapshot and Wait still know. Zero means 32. A top-level task counts
+	// as ended once it and all its subtasks have ended, so running tasks
+	// are always kept.
 	KeepEnded int
 }
 
@@ -63,7 +64,10 @@ const (
 // error in its error's chain that has that method (errors.As), else
 // "task.failed"; Retryable likewise comes from a Retryable() bool method.
 // A panic in a Func ends its task as Failed with code "task.panic"; the
-// stack goes to a TaskLog line first.
+// stack goes to a TaskLog line first. The panic value may hold anything, so
+// neither that line, nor the error, nor Wait's error shows it, only its
+// type: events must not carry secrets (AGENTS.md §7), and a Go stack shows
+// frames and argument words, never string contents.
 //
 // A task cancelled before its Func runs ends as Cancelled without running
 // it; its Wait error is context.Canceled. Handle.Run must be called before
@@ -171,6 +175,7 @@ func (m *manager) newNode(parent *node, name string) *node {
 	if parent == nil {
 		m.nextID++
 		n.id = ID("t" + strconv.FormatUint(m.nextID, 10))
+		n.root = n
 		m.roots = append(m.roots, n)
 	} else {
 		if parent.over {
@@ -178,8 +183,10 @@ func (m *manager) newNode(parent *node, name string) *node {
 		}
 		parent.nextChild++
 		n.id = parent.id + ID("."+strconv.Itoa(parent.nextChild))
+		n.root = parent.root
 		parent.children = append(parent.children, n)
 	}
+	n.root.live++
 	n.ctx, n.cancel = context.WithCancel(ctx)
 	m.tasks[n.id] = n
 	return n
@@ -192,12 +199,19 @@ func (m *manager) ending(n *node) {
 	n.over = true
 }
 
-// retire records that the top-level task n has ended and forgets the
-// oldest ended top-level tasks beyond the KeepEnded limit.
-func (m *manager) retire(n *node) {
+// settle records that n has ended. When that was the last running task of
+// its tree, the tree joins the history, and the oldest trees beyond the
+// KeepEnded limit are forgotten. No task can start in a tree once all its
+// tasks have ended: each refused new subtasks when it ended (see ending).
+func (m *manager) settle(n *node) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.ended = append(m.ended, n)
+	r := n.root
+	r.live--
+	if r.live > 0 {
+		return
+	}
+	m.ended = append(m.ended, r)
 	for len(m.ended) > m.keep {
 		old := m.ended[0]
 		m.ended = m.ended[1:]
@@ -229,9 +243,11 @@ type node struct {
 	pending atomic.Int64
 
 	// Guarded by manager.mu.
+	root      *node // the top-level task of n's tree (n itself for one)
 	children  []*node
 	nextChild int
 	over      bool // the task has ended; no new subtasks
+	live      int  // in a root: tasks of its tree that have not settled
 
 	// mu guards the fields below and is held while publishing, so a task's
 	// events are published in order and none after its terminal event.
@@ -313,7 +329,7 @@ func (n *node) changed() {
 		k := n.pending.Load()
 		n.mu.Lock()
 		if n.state == Running {
-			n.publishLocked(event.Event{Kind: event.TaskProgress, Stage: n.stage, Progress: n.progressLocked()})
+			n.publishLocked(event.Event{Kind: event.TaskProgress, Stage: n.stage, Progress: n.sampleLocked()})
 		}
 		n.mu.Unlock()
 		if n.pending.Add(-k) == 0 {
@@ -346,7 +362,7 @@ func (n *node) run(fn Func) error {
 func (n *node) call(fn Func) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = &panicError{value: v, stack: debug.Stack()}
+			err = &panicError{typ: fmt.Sprintf("%T", v), stack: debug.Stack()}
 		}
 	}()
 	return fn(n)
@@ -387,9 +403,7 @@ func (n *node) finish(err error) {
 	n.mu.Unlock()
 
 	n.cancel()
-	if n.parent == nil {
-		n.m.retire(n)
-	}
+	n.m.settle(n)
 	close(n.done)
 }
 
@@ -413,8 +427,8 @@ func (n *node) countersLocked() event.Progress {
 }
 
 // progressLocked returns n's progress: the final one once n has ended;
-// while n runs, the counters with BytesPerSec, updated once a rate window
-// has passed. The caller holds n.mu.
+// while n runs, the counters with the BytesPerSec last measured. The caller
+// holds n.mu.
 func (n *node) progressLocked() event.Progress {
 	switch {
 	case n.state.Done():
@@ -422,6 +436,16 @@ func (n *node) progressLocked() event.Progress {
 	case n.state != Running:
 		return n.countersLocked()
 	}
+	p := n.countersLocked()
+	p.BytesPerSec = n.rate
+	return p
+}
+
+// sampleLocked returns the progress of the running task n for a
+// TaskProgress event, measuring BytesPerSec again once a rate window has
+// passed. Only publishing measures, so a Snapshot changes no rate. The
+// caller holds n.mu.
+func (n *node) sampleLocked() event.Progress {
 	p := n.countersLocked()
 	now := n.m.clock.Now()
 	if span := now.Sub(n.rateAt); span >= rateWindow {
@@ -473,11 +497,12 @@ func copyErrorInfo(e *event.ErrorInfo) *event.ErrorInfo {
 	return &c
 }
 
-// panicError is a panic in a Func, recovered.
+// panicError is a panic in a Func, recovered. It keeps the type of the
+// panic value, not the value (see NewManager).
 type panicError struct {
-	value any
+	typ   string
 	stack []byte
 }
 
-func (e *panicError) Error() string     { return fmt.Sprintf("panic: %v", e.value) }
+func (e *panicError) Error() string     { return "task panicked (value of type " + e.typ + ")" }
 func (e *panicError) ErrorCode() string { return codePanic }

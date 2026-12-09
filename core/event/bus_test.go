@@ -484,6 +484,52 @@ func TestBusCloseDeliversPendingAndExits(t *testing.T) {
 	})
 }
 
+// gateClock is a fakeClock whose NewTimer waits until the test opens the
+// gate, so a test can hold a delivery goroutine at a known point.
+type gateClock struct {
+	*fakeClock
+	entered chan struct{} // gets a token when NewTimer is called
+	open    chan struct{} // NewTimer returns once this is closed
+}
+
+func (c *gateClock) NewTimer(d time.Duration) event.Timer {
+	c.entered <- struct{}{}
+	<-c.open
+	return c.fakeClock.NewTimer(d)
+}
+
+// Rule: no goroutine outlives Bus.Close, also when a subscription is being
+// closed at the same time: Close waits for its goroutine too.
+func TestBusCloseWaitsForClosingSubscription(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := &gateClock{fakeClock: newFakeClock(), entered: make(chan struct{}, 1), open: make(chan struct{})}
+		bus := event.NewBus(event.BusOptions{Clock: clk})
+		sub := bus.Subscribe(event.SubscribeOptions{})
+		bus.Publish(life(event.TaskStarted, "a"))
+		<-clk.entered // the delivery goroutine is about to wait for the interval
+
+		subClosed, busClosed := make(chan struct{}), make(chan struct{})
+		go func() {
+			sub.Close()
+			close(subClosed)
+		}()
+		synctest.Wait() // sub no longer gets events; its goroutine still runs
+		go func() {
+			bus.Close()
+			close(busClosed)
+		}()
+		synctest.Wait()
+		select {
+		case <-busClosed:
+			t.Fatal("Bus.Close returned while a delivery goroutine was still running")
+		default:
+		}
+		close(clk.open)
+		<-busClosed
+		<-subClosed
+	})
+}
+
 // Rule: Filter receives every event before coalescing and keeps those it
 // returns true for.
 func TestFilterRunsBeforeCoalescing(t *testing.T) {
@@ -549,6 +595,42 @@ func TestSeqTimeAndJSON(t *testing.T) {
 		again, err := json.Marshal(back)
 		if err != nil || !bytes.Equal(again, data) {
 			t.Fatalf("JSON round trip changed the batch:\n%s\n%s", data, again)
+		}
+	})
+}
+
+// Rule: events are plain values a front end may keep. Each subscription
+// keeps its own copy of what Log and Err point to: a producer may reuse
+// them once Publish returns, and a subscriber that changes its batch
+// changes nobody else's.
+func TestPayloadsAreCopied(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := newFakeClock()
+		bus := event.NewBus(event.BusOptions{Clock: clk})
+		defer bus.Close()
+		s1 := bus.Subscribe(event.SubscribeOptions{})
+		defer s1.Close()
+		s2 := bus.Subscribe(event.SubscribeOptions{})
+		defer s2.Close()
+
+		line := &event.LogLine{Level: event.Info, Source: "test", Text: "first"}
+		info := &event.ErrorInfo{Code: "x.first", Message: "first"}
+		bus.Publish(event.Event{Kind: event.TaskLog, TaskID: "a", Log: line})
+		bus.Publish(event.Event{Kind: event.TaskFailed, TaskID: "a", Err: info})
+		line.Text = "reused"
+		info.Code, info.Message = "x.reused", "reused"
+
+		step(clk, 100*time.Millisecond)
+		b1, b2 := ready(t, s1), ready(t, s2)
+		for _, b := range [][]event.Event{b1, b2} {
+			if b[0].Log.Text != "first" || b[1].Err.Code != "x.first" || b[1].Err.Message != "first" {
+				t.Fatalf("the producer's reuse changed a pending batch: %q, %+v", b[0].Log.Text, *b[1].Err)
+			}
+		}
+		b1[0].Log.Text = "changed"
+		b1[1].Err.Message = "changed"
+		if b2[0].Log.Text != "first" || b2[1].Err.Message != "first" {
+			t.Fatalf("one subscriber's change reached another: %q, %+v", b2[0].Log.Text, *b2[1].Err)
 		}
 	})
 }

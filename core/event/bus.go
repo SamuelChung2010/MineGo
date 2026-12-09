@@ -32,15 +32,18 @@ type BusOptions struct {
 // Interval has passed since Subscribe; each later batch waits until Interval
 // has passed since the previous one was received.
 //
-// Filter runs while the bus is locked, so it must not call the bus (or
-// anything that publishes). Subscribers must treat the LogLine and ErrorInfo
-// an event points to as read-only: subscriptions share them.
+// Each subscription keeps its own copy of the LogLine and ErrorInfo an
+// event points to, so a producer may reuse them once Publish returns, and a
+// subscriber owns the batches it receives. Filter runs while the bus is
+// locked and sees the producer's values: it must not change them or call
+// the bus (or anything that publishes).
 //
 // Close sends every subscription its pending events at once, closes its
-// channel and returns when each subscription's goroutine has exited: it
-// blocks until every subscriber has received its last batch or closed its
-// subscription. After Close, Publish does nothing and Subscribe returns a
-// subscription whose channel is closed.
+// channel and returns when every subscription's goroutine has exited, also
+// those of subscriptions being closed at the same time: it blocks until
+// every subscriber has received its last batch or closed its subscription.
+// After Close, Publish does nothing and Subscribe returns a subscription
+// whose channel is closed.
 func NewBus(opts BusOptions) Bus {
 	clock := opts.Clock
 	if clock == nil {
@@ -55,7 +58,8 @@ func NewBus(opts BusOptions) Bus {
 
 type bus struct {
 	clock   Clock
-	closing chan struct{} // closed by Close
+	closing chan struct{}  // closed by Close
+	running sync.WaitGroup // the subscriptions' goroutines
 
 	mu     sync.Mutex
 	seq    uint64
@@ -108,24 +112,21 @@ func (b *bus) Subscribe(opts SubscribeOptions) Subscription {
 	}
 	s.last = b.clock.Now()
 	b.subs[s] = struct{}{}
-	go s.run()
+	b.running.Go(s.run)
 	return s
 }
 
+// Close waits for running, not for the subscriptions in subs: one being
+// closed has left subs while its goroutine may still run. Subscribe adds to
+// running only before closed is set, so no Add follows this Wait.
 func (b *bus) Close() {
 	b.mu.Lock()
 	if !b.closed {
 		b.closed = true
 		close(b.closing)
 	}
-	subs := make([]*subscription, 0, len(b.subs))
-	for s := range b.subs {
-		subs = append(subs, s)
-	}
 	b.mu.Unlock()
-	for _, s := range subs {
-		<-s.exited
-	}
+	b.running.Wait()
 }
 
 type subscription struct {
@@ -167,7 +168,7 @@ func (s *subscription) add(e Event) {
 	wasEmpty := len(s.events) == 0 && len(s.progress) == 0
 	switch e.Kind {
 	case TaskProgress:
-		s.progress[e.TaskID] = e
+		s.progress[e.TaskID] = own(e)
 	case TaskLog, GameLog:
 		if s.logs[e.TaskID] >= s.maxLogs {
 			s.events[s.lastLog[e.TaskID]].Dropped += 1 + e.Dropped
@@ -175,9 +176,9 @@ func (s *subscription) add(e Event) {
 		}
 		s.logs[e.TaskID]++
 		s.lastLog[e.TaskID] = len(s.events)
-		s.events = append(s.events, e)
+		s.events = append(s.events, own(e))
 	default: // lifecycle and unknown kinds: never coalesced or dropped
-		s.events = append(s.events, e)
+		s.events = append(s.events, own(e))
 	}
 	if wasEmpty {
 		select {
@@ -185,6 +186,20 @@ func (s *subscription) add(e Event) {
 		default:
 		}
 	}
+}
+
+// own returns e with its own copies of the values Log and Err point to, so
+// that neither the producer nor another subscriber can change them.
+func own(e Event) Event {
+	if e.Log != nil {
+		l := *e.Log
+		e.Log = &l
+	}
+	if e.Err != nil {
+		x := *e.Err
+		e.Err = &x
+	}
+	return e
 }
 
 func (s *subscription) emptyLocked() bool { return len(s.events) == 0 && len(s.progress) == 0 }
