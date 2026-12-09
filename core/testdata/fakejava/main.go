@@ -1,0 +1,182 @@
+// Command fakejava stands in for a Java runtime in Core's end-to-end tests:
+// core/fakeworld_test.go builds it with the go command into a temporary
+// runtime directory as bin/java (and bin/javaw on Windows). It is never
+// shipped.
+//
+// It answers what MineGo runs the way a JDK's java does, with the version
+// and vendor of the runtime's "release" file (JAVA_VERSION="21.0.8"):
+//
+//   - "-version": the version banner on stderr, after the system properties
+//     when "-XshowSettings:properties" comes first; "--version": the banner
+//     on stdout.
+//   - "<options> <main class> <arguments>": a game launch. It fails like
+//     java ("Could not find or load main class", exit status 1) when an entry
+//     of the class path is missing. Otherwise it writes all its arguments as
+//     JSON to fakejava-args.json in the working directory, prints what a game
+//     prints when it starts and when it quits from the main menu ("Setting
+//     user: <name>", "Stopping!") and exits with status 0.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// withValue are the java options that take the next argument as their value.
+var withValue = []string{
+	"-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path",
+	"--add-modules", "--add-opens", "--add-exports", "--add-reads",
+}
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	var opts, classpath, game []string
+	mainClass := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			mainClass, game = a, args[i+1:]
+			break
+		}
+		opts = append(opts, a)
+		if slices.Contains(withValue, a) && i+1 < len(args) {
+			i++
+			if a == "-cp" || a == "-classpath" || a == "--class-path" {
+				classpath = filepath.SplitList(args[i])
+			}
+		}
+	}
+	rt := readRuntime()
+	switch {
+	case slices.Contains(opts, "-version"):
+		if slices.Contains(opts, "-XshowSettings:properties") || slices.Contains(opts, "-XshowSettings:all") {
+			rt.properties(os.Stderr)
+		}
+		rt.banner(os.Stderr, true)
+		return 0
+	case slices.Contains(opts, "--version"):
+		rt.banner(os.Stdout, false)
+		return 0
+	case mainClass == "":
+		fmt.Fprintln(os.Stderr, "Usage: java [options] <mainclass> [args...]")
+		return 1
+	}
+	for _, entry := range classpath {
+		if _, err := os.Stat(entry); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: Could not find or load main class %s\nCaused by: java.lang.ClassNotFoundException: %s\n", mainClass, mainClass)
+			return 1
+		}
+	}
+	data, err := json.MarshalIndent(args, "", "  ")
+	if err == nil {
+		err = os.WriteFile("fakejava-args.json", data, 0o644)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fakejava:", err)
+		return 1
+	}
+	user := ""
+	if i := slices.Index(game, "--username"); i >= 0 && i+1 < len(game) {
+		user = game[i+1]
+	}
+	fmt.Printf("[12:00:00] [main/INFO]: Setting user: %s\n", user)
+	fmt.Println("[12:00:01] [Render thread/INFO]: Stopping!")
+	return 0
+}
+
+// javaRuntime is what the runtime directory around the executable says.
+type javaRuntime struct {
+	home, version, vendor string
+}
+
+// readRuntime reads JAVA_VERSION and IMPLEMENTOR from the release file of the
+// runtime directory: the parent of the executable's bin.
+func readRuntime() javaRuntime {
+	rt := javaRuntime{version: "17.0.1", vendor: "Unknown"}
+	exe, err := os.Executable()
+	if err != nil {
+		return rt
+	}
+	rt.home = filepath.Dir(filepath.Dir(exe))
+	f, err := os.Open(filepath.Join(rt.home, "release"))
+	if err != nil {
+		return rt
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		key, value, ok := strings.Cut(sc.Text(), "=")
+		if !ok {
+			continue
+		}
+		if v, err := strconv.Unquote(value); err == nil {
+			value = v
+		}
+		switch key {
+		case "JAVA_VERSION":
+			rt.version = value
+		case "IMPLEMENTOR":
+			rt.vendor = value
+		}
+	}
+	return rt
+}
+
+// specification is java.specification.version: "1.8" for Java 8, else the
+// feature version ("21").
+func (rt javaRuntime) specification() string {
+	parts := strings.Split(rt.version, ".")
+	if parts[0] == "1" && len(parts) > 1 {
+		return "1." + parts[1]
+	}
+	return parts[0]
+}
+
+func (rt javaRuntime) properties(w io.Writer) {
+	arch := map[string]string{"amd64": "amd64", "arm64": "aarch64", "386": "x86"}[runtime.GOARCH]
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+		arch = "x86_64"
+	}
+	model := "64"
+	if runtime.GOARCH == "386" {
+		model = "32"
+	}
+	osName := map[string]string{"windows": "Windows 11", "darwin": "Mac OS X", "linux": "Linux"}[runtime.GOOS]
+	fmt.Fprintln(w, "Property settings:")
+	for _, p := range [][2]string{
+		{"file.encoding", "UTF-8"},
+		{"java.home", rt.home},
+		{"java.runtime.version", rt.version},
+		{"java.specification.version", rt.specification()},
+		{"java.vendor", rt.vendor},
+		{"java.version", rt.version},
+		{"java.vm.name", "OpenJDK " + model + "-Bit Server VM"},
+		{"os.arch", arch},
+		{"os.name", osName},
+		{"sun.arch.data.model", model},
+	} {
+		fmt.Fprintf(w, "    %s = %s\n", p[0], p[1])
+	}
+	fmt.Fprintln(w)
+}
+
+// banner prints what "java -version" (quoted) or "java --version" prints.
+func (rt javaRuntime) banner(w io.Writer, quoted bool) {
+	if quoted {
+		fmt.Fprintf(w, "openjdk version %q\n", rt.version)
+	} else {
+		fmt.Fprintf(w, "openjdk %s\n", rt.version)
+	}
+	fmt.Fprintf(w, "OpenJDK Runtime Environment (build %s)\nOpenJDK 64-Bit Server VM (build %s, mixed mode)\n", rt.version, rt.version)
+}

@@ -1,0 +1,346 @@
+package core
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SamuelChung2010/MineGo/core/download"
+	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/platform"
+	"github.com/SamuelChung2010/MineGo/core/settings"
+	"github.com/SamuelChung2010/MineGo/core/task"
+)
+
+// waitTimeout only turns a hang into a failure; nothing waits for it to pass.
+const waitTimeout = 30 * time.Second
+
+// testDeps are fake dependencies: temporary directories and an HTTP client
+// that refuses every request, so a unit test can never reach the network.
+func testDeps(t testing.TB) Deps {
+	dir := t.TempDir()
+	return Deps{
+		Platform: platform.Platform{OS: platform.Linux, Arch: platform.X86_64},
+		Paths:    Paths{Data: filepath.Join(dir, "data"), Cache: filepath.Join(dir, "cache")},
+		HTTP:     &http.Client{Transport: noNetwork{}},
+	}
+}
+
+type noNetwork struct{}
+
+func (noNetwork) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, errors.New("unit tests have no network: " + r.URL.String())
+}
+
+func newTestService(t testing.TB) *service {
+	t.Helper()
+	s, err := newService(testDeps(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// recorder keeps every event a subscription delivers, so a test can wait for
+// an event without sleeping.
+type recorder struct {
+	mu      sync.Mutex
+	events  []event.Event
+	changed chan struct{} // receives after each batch
+}
+
+// record subscribes to api until the test ends.
+func record(t testing.TB, api API) *recorder {
+	t.Helper()
+	sub := api.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
+	r := &recorder{changed: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for batch := range sub.C() {
+			r.mu.Lock()
+			r.events = append(r.events, batch...)
+			r.mu.Unlock()
+			select {
+			case r.changed <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		sub.Close()
+		<-done
+	})
+	return r
+}
+
+// waitFor returns the events recorded up to and including the first one that
+// ok accepts.
+func (r *recorder) waitFor(t testing.TB, what string, ok func(event.Event) bool) []event.Event {
+	t.Helper()
+	timeout := time.NewTimer(waitTimeout)
+	defer timeout.Stop()
+	for {
+		r.mu.Lock()
+		for i, ev := range r.events {
+			if ok(ev) {
+				evs := slices.Clone(r.events[:i+1])
+				r.mu.Unlock()
+				return evs
+			}
+		}
+		r.mu.Unlock()
+		select {
+		case <-r.changed:
+		case <-timeout.C:
+			t.Fatalf("no event for %s within %v", what, waitTimeout)
+		}
+	}
+}
+
+// waitEnd waits for the end of task id and returns the events of the task
+// and its subtasks, its terminal event last.
+func (r *recorder) waitEnd(t testing.TB, id task.ID) []event.Event {
+	t.Helper()
+	evs := r.waitFor(t, "the end of task "+string(id), func(ev event.Event) bool {
+		return ev.TaskID == string(id) && terminal(ev.Kind)
+	})
+	return slices.DeleteFunc(evs, func(ev event.Event) bool {
+		return ev.TaskID != string(id) && !strings.HasPrefix(ev.TaskID, string(id)+".")
+	})
+}
+
+func terminal(k event.Kind) bool {
+	return k == event.TaskFinished || k == event.TaskFailed || k == event.TaskCancelled
+}
+
+func findTask(t testing.TB, api API, id task.ID) task.Info {
+	t.Helper()
+	for _, info := range api.Tasks() {
+		if info.ID == id {
+			return info
+		}
+	}
+	t.Fatalf("Tasks() does not list %s", id)
+	return task.Info{}
+}
+
+func TestNewChecksDeps(t *testing.T) {
+	good := testDeps(t)
+	if _, err := New(good); err != nil {
+		t.Fatalf("New with complete deps: %v", err)
+	}
+	for name, change := range map[string]func(*Deps){
+		"no platform":    func(d *Deps) { d.Platform = platform.Platform{} },
+		"no arch":        func(d *Deps) { d.Platform.Arch = "" },
+		"no data dir":    func(d *Deps) { d.Paths.Data = "" },
+		"relative data":  func(d *Deps) { d.Paths.Data = "data" },
+		"relative cache": func(d *Deps) { d.Paths.Cache = filepath.Join("..", "cache") },
+	} {
+		d := good
+		change(&d)
+		if api, err := New(d); err == nil || api != nil {
+			t.Errorf("%s: New returned (%v, %v), want an error", name, api, err)
+		}
+	}
+}
+
+// Without an injected client, Core builds one that follows deps.Proxy, the
+// system proxy the app passes in (audit T09: the evaluated library ignored
+// proxies). The download engine New wires uses that client.
+func TestNewDownloadsThroughInjectedProxy(t *testing.T) {
+	var seen []string
+	var mu sync.Mutex
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.String()) // a forward proxy sees the absolute URL
+		mu.Unlock()
+		io.WriteString(w, "via proxy")
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deps := testDeps(t)
+	deps.HTTP = nil
+	deps.Proxy = func(*http.Request) (*url.URL, error) { return proxyURL, nil }
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "http://files.minego.invalid/a.txt"
+	dst := filepath.Join(t.TempDir(), "a.txt")
+	ctx := t.Context()
+	if _, err := s.downloads.Fetch(ctx, []download.File{{Path: dst, URLs: []string{source}, Size: 9, Required: true}}, task.Nop(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "via proxy" {
+		t.Fatalf("downloaded %q, %v", got, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(seen, []string{source}) {
+		t.Fatalf("the proxy saw %q, want one request for %s", seen, source)
+	}
+}
+
+// The download engine's hash cache lives in Paths.Cache, so a new Core does
+// not hash unchanged files again (audit T26). A file changed in place without
+// a new size or modification time is the cache's known blind spot; here it
+// shows that the second Core took the hash from the saved cache: hashing the
+// file would have found a mismatch and tried to download it, which the test
+// client refuses.
+func TestNewKeepsHashCacheAcrossStarts(t *testing.T) {
+	deps := testDeps(t)
+	ctx := t.Context()
+	dst := filepath.Join(t.TempDir(), "lib.jar")
+	content := []byte("library content")
+	if err := os.WriteFile(dst, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := []download.File{{
+		Path:     dst,
+		URLs:     []string{"https://libraries.minecraft.net/lib.jar"},
+		Size:     int64(len(content)),
+		Hash:     download.Hash{SHA1: sha1Hex(content)},
+		Required: true,
+	}}
+	fetch := func() download.Report {
+		t.Helper()
+		s, err := newService(deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := s.downloads.Fetch(ctx, files, task.Nop(ctx))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	if r := fetch(); !r.Results[0].Skipped {
+		t.Fatalf("first start: %+v, want the verified file skipped", r.Results[0])
+	}
+	if _, err := os.Stat(filepath.Join(deps.Paths.Cache, hashCacheFile)); err != nil {
+		t.Fatalf("no hash cache in Paths.Cache: %v", err)
+	}
+
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("LIBRARY CONTENT"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(dst, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if r := fetch(); !r.Results[0].Skipped {
+		t.Fatalf("second start: %+v, want the file skipped on the saved hash", r.Results[0])
+	}
+}
+
+func TestSubscribeTasksAndCancel(t *testing.T) {
+	s := newTestService(t)
+	var api API = s
+	rec := record(t, api)
+	// No API method runs long before tasks #7 and #15, so the test starts a
+	// task on the manager New wired, as those methods will.
+	id := s.tasks.Start("wait for cancel", func(h task.Handle) error {
+		h.SetTotal(1, 10)
+		<-h.Context().Done()
+		return h.Context().Err()
+	})
+	rec.waitFor(t, "the totals of "+string(id), func(ev event.Event) bool {
+		return ev.TaskID == string(id) && ev.Kind == event.TaskProgress && ev.Progress.ItemsTotal == 1
+	})
+	if info := findTask(t, api, id); info.State != task.Running || info.Progress.BytesTotal != 10 {
+		t.Fatalf("running task: %+v", info)
+	}
+
+	if !api.Cancel(id) {
+		t.Fatal("Cancel of a running task returned false")
+	}
+	evs := rec.waitEnd(t, id)
+	if evs[0].Kind != event.TaskStarted || evs[0].Name != "wait for cancel" {
+		t.Errorf("first event %+v, want TaskStarted with the name", evs[0])
+	}
+	if end := evs[len(evs)-1]; end.Kind != event.TaskCancelled {
+		t.Fatalf("task ended with %s, want %s", end.Kind, event.TaskCancelled)
+	}
+	if info := findTask(t, api, id); info.State != task.Cancelled {
+		t.Errorf("cancelled task: %+v", info)
+	}
+	if api.Cancel(id) {
+		t.Error("Cancel of an ended task returned true")
+	}
+	if api.Cancel("t999") {
+		t.Error("Cancel of an unknown task returned true")
+	}
+}
+
+func TestUnwiredMethodsReturnNotImplemented(t *testing.T) {
+	s := newTestService(t)
+	var api API = s
+	ctx := t.Context()
+	for method, call := range map[string]func() error{
+		"Versions":     func() error { _, err := api.Versions(ctx); return err },
+		"Instances":    func() error { _, err := api.Instances(ctx); return err },
+		"SaveInstance": func() error { return api.SaveInstance(ctx, instance.Instance{ID: "a"}) },
+		"JavaRuntimes": func() error { _, err := api.JavaRuntimes(ctx); return err },
+		"Settings":     func() error { _, err := api.Settings(); return err },
+		"SaveSettings": func() error { return api.SaveSettings(settings.Settings{}) },
+	} {
+		err := call()
+		if !errors.Is(err, ErrNotImplemented) {
+			t.Errorf("%s: error %v, want one wrapping ErrNotImplemented", method, err)
+			continue
+		}
+		if want := "core: " + method + " is not implemented yet: it needs "; !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: error %q, want it to start with %q", method, err, want)
+		}
+	}
+}
+
+// Install and Launch return a task ID at once, so "not implemented" reaches
+// front ends the way every failure does: a failed task with a stable code.
+func TestInstallAndLaunchFailAsNotImplemented(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		start  func(API) task.ID
+	}{
+		{"Install", func(api API) task.ID { return api.Install("1.20.1") }},
+		{"Launch", func(api API) task.ID { return api.Launch("inst-1.20.1") }},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			s := newTestService(t)
+			rec := record(t, s)
+			id := tc.start(s)
+			end := rec.waitEnd(t, id)
+			last := end[len(end)-1]
+			if last.Kind != event.TaskFailed || last.Err == nil {
+				t.Fatalf("task ended with %+v, want TaskFailed with an error", last)
+			}
+			if last.Err.Code != CodeNotImplemented || last.Err.Retryable || !strings.Contains(last.Err.Message, tc.method+" is not implemented") {
+				t.Errorf("ErrorInfo %+v", *last.Err)
+			}
+			if info := findTask(t, s, id); info.State != task.Failed || info.Err == nil || info.Err.Code != CodeNotImplemented {
+				t.Errorf("Tasks() shows %+v", info)
+			}
+			if err := s.tasks.Wait(t.Context(), id); !errors.Is(err, ErrNotImplemented) {
+				t.Errorf("the task's error %v does not wrap ErrNotImplemented", err)
+			}
+		})
+	}
+}

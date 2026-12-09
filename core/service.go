@@ -1,0 +1,173 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+
+	"github.com/SamuelChung2010/MineGo/core/download"
+	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/java"
+	"github.com/SamuelChung2010/MineGo/core/netx"
+	"github.com/SamuelChung2010/MineGo/core/settings"
+	"github.com/SamuelChung2010/MineGo/core/task"
+)
+
+// ErrNotImplemented is wrapped by the errors of API methods whose module is
+// not wired into New yet, so front ends can tell "not there yet" from a real
+// failure with errors.Is. Install and Launch start a task that fails with it;
+// the task's ErrorInfo.Code is then CodeNotImplemented.
+var ErrNotImplemented = errors.New("not implemented")
+
+// CodeNotImplemented is the event.ErrorInfo code of a task that failed with
+// ErrNotImplemented.
+const CodeNotImplemented = "core.not-implemented"
+
+const (
+	// downloadRetries is how many extra rounds the download engine makes over
+	// a file's sources: with only the official source, one network hiccup
+	// must not fail a required file (review of task #2, PR #23).
+	downloadRetries = 2
+	// hashCacheFile, under Paths.Cache, keeps the download engine's
+	// size+mtime → hash cache across starts, so unchanged files are not
+	// hashed again on every launch (audit T26).
+	hashCacheFile = "download-hashes.json"
+)
+
+// New builds Core from deps.
+//
+// Wiring order (docs/ROADMAP.md §3, docs/TESTING.md §7): task #10 created this
+// file with the modules on main at the time, the event bus and the task
+// manager (one Clock for both) and the download engine. Each later module task
+// wires its own module here in its own PR; task #15 wires the rest. Until a
+// method's module is wired, the method returns an error wrapping
+// ErrNotImplemented.
+//
+// New creates no directories and starts no goroutines; the only file it reads
+// is the download engine's hash cache. Modules create their directories under
+// deps.Paths when they first write.
+func New(deps Deps) (API, error) {
+	s, err := newService(deps)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// service implements API. Every field is set by newService and never
+// changes, so methods need no lock: the bus, the task manager and the
+// download engine are safe for concurrent use. A module task adds the field
+// of its module here and builds it in newService.
+type service struct {
+	bus   event.Bus
+	tasks task.Manager
+	// downloads is the one engine every file goes through (install, Java
+	// runtimes): its concurrency limits and hash cache are process-wide.
+	downloads download.Engine
+}
+
+func newService(deps Deps) (*service, error) {
+	if err := deps.check(); err != nil {
+		return nil, err
+	}
+	// Modules that fetch (meta, java, the download engine) all use client.
+	client := deps.HTTP
+	if client == nil {
+		// The settings store (task #8) will pass the saved netx.Config here;
+		// until then the defaults apply: the system proxy through deps.Proxy.
+		c, err := netx.NewClient(netx.Config{}, deps.Proxy)
+		if err != nil {
+			return nil, fmt.Errorf("core: HTTP client: %w", err)
+		}
+		client = c
+	}
+	clock := event.SystemClock{}
+	bus := event.NewBus(event.BusOptions{Clock: clock})
+	return &service{
+		bus:   bus,
+		tasks: task.NewManager(bus, task.Options{Clock: clock}),
+		downloads: download.New(client, download.Options{
+			Retries:       downloadRetries,
+			HashCachePath: filepath.Join(deps.Paths.Cache, hashCacheFile),
+		}),
+	}, nil
+}
+
+// check reports what New cannot work without.
+func (d Deps) check() error {
+	if d.Platform.OS == "" || d.Platform.Arch == "" {
+		return errors.New("core: Deps.Platform is not set")
+	}
+	for _, p := range []struct{ name, dir string }{
+		{"Data", d.Paths.Data},
+		{"Cache", d.Paths.Cache},
+	} {
+		if !filepath.IsAbs(p.dir) {
+			return fmt.Errorf("core: Deps.Paths.%s must be an absolute directory, got %q", p.name, p.dir)
+		}
+	}
+	return nil
+}
+
+func (s *service) Subscribe(opts event.SubscribeOptions) event.Subscription {
+	return s.bus.Subscribe(opts)
+}
+
+func (s *service) Tasks() []task.Info { return s.tasks.Snapshot() }
+
+func (s *service) Cancel(id task.ID) bool { return s.tasks.Cancel(id) }
+
+func (s *service) Versions(context.Context) (*VersionList, error) {
+	return nil, notImplemented("Versions", "the version repository (package meta, task #3)")
+}
+
+func (s *service) Install(versionID string) task.ID {
+	err := notImplemented("Install", "the installer (package install, task #7) and its orchestration (task #15)")
+	return s.tasks.Start("安装 Minecraft "+versionID, func(task.Handle) error { return err })
+}
+
+func (s *service) Launch(instanceID string) task.ID {
+	err := notImplemented("Launch", "the launch builder and runner (package launch, tasks #6 and #9) and their orchestration (task #15)")
+	return s.tasks.Start("启动 "+instanceID, func(task.Handle) error { return err })
+}
+
+func (s *service) Instances(context.Context) ([]instance.Instance, error) {
+	return nil, notImplemented("Instances", "the instance store (package instance, task #8)")
+}
+
+func (s *service) SaveInstance(context.Context, instance.Instance) error {
+	return notImplemented("SaveInstance", "the instance store (package instance, task #8)")
+}
+
+func (s *service) JavaRuntimes(context.Context) ([]java.Runtime, error) {
+	return nil, notImplemented("JavaRuntimes", "Java discovery (package java, task #5)")
+}
+
+func (s *service) Settings() (settings.Settings, error) {
+	return settings.Settings{}, notImplemented("Settings", "the settings store (package settings, task #8)")
+}
+
+func (s *service) SaveSettings(settings.Settings) error {
+	return notImplemented("SaveSettings", "the settings store (package settings, task #8)")
+}
+
+// notImplementedError is the error of an API method whose module is not
+// wired yet. It names the method and what it waits for.
+type notImplementedError struct {
+	method, needs string
+}
+
+func notImplemented(method, needs string) error {
+	return &notImplementedError{method: method, needs: needs}
+}
+
+func (e *notImplementedError) Error() string {
+	return fmt.Sprintf("core: %s is not implemented yet: it needs %s", e.method, e.needs)
+}
+
+func (e *notImplementedError) Unwrap() error { return ErrNotImplemented }
+
+// ErrorCode gives a failed task its ErrorInfo code (see task.NewManager).
+func (e *notImplementedError) ErrorCode() string { return CodeNotImplemented }

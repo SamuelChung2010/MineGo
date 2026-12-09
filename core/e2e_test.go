@@ -1,0 +1,476 @@
+package core
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/SamuelChung2010/MineGo/core/download"
+	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/platform"
+	"github.com/SamuelChung2010/MineGo/core/task"
+)
+
+// TestIntegrationEndToEnd takes a Core built by New through a player's first
+// session, against the fake Mojang and a fake Java runtime, with no network
+// (L2): download, settings, versions, Java, install, launch.
+//
+// A step runs once the modules it needs are wired into New. Until then it
+// skips and says which task it waits for; a step that needs an earlier one
+// skips when that one did not pass. A module task that wires its module
+// makes its step pass (docs/TESTING.md §7).
+func TestIntegrationEndToEnd(t *testing.T) {
+	e := newE2E(t)
+	e.step(t, "download", nil, e.download)
+	e.step(t, "settings", nil, e.settings)
+	e.step(t, "versions", nil, e.versions)
+	e.step(t, "java", nil, e.javaRuntimes)
+	// The install writes to the game root the settings step chose.
+	e.step(t, "install", []string{"settings"}, e.install)
+	e.step(t, "launch", []string{"install"}, e.launch)
+}
+
+// e2e is one run of TestIntegrationEndToEnd.
+type e2e struct {
+	w    *fakeWorld
+	java fakeRuntime
+	plat platform.Platform
+	deps Deps
+	s    *service
+	rec  *recorder
+	// root is the game root that the settings step chooses.
+	root string
+	// player is the offline name that the settings step chooses.
+	player string
+
+	current string
+	// why holds, for each step run, "" when it passed, else why it did not.
+	why map[string]string
+}
+
+func newE2E(t *testing.T) *e2e {
+	dir := t.TempDir()
+	e := &e2e{
+		w:      newFakeWorld(t),
+		java:   newFakeRuntime(t, "21.0.8"),
+		plat:   platform.Current(),
+		root:   filepath.Join(dir, ".minecraft"),
+		player: "E2EPlayer",
+		why:    make(map[string]string),
+	}
+	e.deps = Deps{
+		Platform: e.plat,
+		Paths:    Paths{Data: filepath.Join(dir, "data"), Cache: filepath.Join(dir, "cache")},
+		HTTP:     e.w.client,
+	}
+	// Java discovery reads JAVA_HOME (package java).
+	t.Setenv("JAVA_HOME", e.java.Home)
+	s, err := newService(e.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s = s
+	e.rec = record(t, s)
+	return e
+}
+
+// step runs fn as the subtest name, unless a step it needs did not pass.
+func (e *e2e) step(t *testing.T, name string, needs []string, fn func(*testing.T)) {
+	e.current = name
+	e.why[name] = "failed"
+	t.Run(name, func(t *testing.T) {
+		for _, n := range needs {
+			if why := e.why[n]; why != "" {
+				e.why[name] = why
+				t.Skipf("needs the %s step, which %s", n, why)
+			}
+		}
+		fn(t)
+		if !t.Failed() {
+			e.why[name] = ""
+		}
+	})
+}
+
+// skipUnwired skips the current step when err says that a module it needs
+// is not wired into New yet.
+func (e *e2e) skipUnwired(t *testing.T, err error) {
+	t.Helper()
+	if ni := (*notImplementedError)(nil); errors.As(err, &ni) {
+		e.why[e.current] = "waits for " + ni.needs
+		t.Skip(e.why[e.current])
+	}
+}
+
+// runTask waits for task id to end, skips the step when the task failed
+// because its module is not wired yet, and returns the events of the task
+// and its subtasks, its terminal event last.
+func (e *e2e) runTask(t *testing.T, id task.ID) []event.Event {
+	t.Helper()
+	evs := e.rec.waitEnd(t, id)
+	e.skipUnwired(t, e.s.tasks.Wait(t.Context(), id))
+	return evs
+}
+
+// download: until the installer is wired (tasks #7 and #15), the download
+// engine that New wired fetches the files of a version in a task, as the
+// installer will. One server error is retried (download Retries), progress
+// adds up, and a new Core, as after a restart, finds every file in place
+// without a request.
+func (e *e2e) download(t *testing.T) {
+	root := t.TempDir()
+	files := e.w.release.files(e.plat)
+	var total int64
+	for _, f := range files {
+		total += f.Size
+	}
+	e.w.failNext(t, e.w.release.Client.URL, 1)
+	before := e.w.requestsTotal()
+
+	reports := make(chan download.Report, 1)
+	id := e.s.tasks.Start("下载 "+e.w.release.ID, func(h task.Handle) error {
+		r, err := e.s.downloads.Fetch(h.Context(), downloads(root, files), h)
+		reports <- r
+		return err
+	})
+	evs := e.runTask(t, id)
+	end := evs[len(evs)-1]
+	if end.Kind != event.TaskFinished {
+		t.Fatalf("the download ended with %s: %+v", end.Kind, end.Err)
+	}
+	for _, r := range (<-reports).Results {
+		if r.Skipped || r.Err != nil {
+			t.Errorf("%s: skipped %v, error %v; want it downloaded", r.Path, r.Skipped, r.Err)
+		}
+	}
+	checkFiles(t, root, files)
+	if got := e.w.requestsFor(t, e.w.release.Client); got != 2 {
+		t.Errorf("client jar: %d requests, want 2 (a server error, then the retry)", got)
+	}
+	if got := e.w.requestsTotal() - before; got != len(files)+1 {
+		t.Errorf("%d requests for %d files, want one each and the retry", got, len(files))
+	}
+	n := int64(len(files))
+	if p := end.Progress; p.Items != n || p.ItemsTotal != n || p.Bytes != total || p.BytesTotal != total {
+		t.Errorf("final progress %+v, want %d of %d files and %d of %d bytes", p, n, n, total, total)
+	}
+	var last event.Progress
+	for _, ev := range evs {
+		if ev.Kind == event.TaskProgress {
+			if ev.Progress.Items < last.Items || ev.Progress.Bytes < last.Bytes {
+				t.Errorf("progress went back from %+v to %+v", last, ev.Progress)
+			}
+			last = ev.Progress
+		}
+	}
+
+	again, err := newService(e.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = e.w.requestsTotal()
+	ctx := t.Context()
+	report, err := again.downloads.Fetch(ctx, downloads(root, files), task.Nop(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range report.Results {
+		if !r.Skipped {
+			t.Errorf("after a restart %s was not skipped: %+v", r.Path, r)
+		}
+	}
+	if got := e.w.requestsTotal() - before; got != 0 {
+		t.Errorf("after a restart: %d requests, want none", got)
+	}
+}
+
+// settings: the choices the later steps need are saved under Paths.Data, so
+// a new Core reads them back.
+func (e *e2e) settings(t *testing.T) {
+	s, err := e.s.Settings()
+	e.skipUnwired(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.GameRoot = e.root
+	s.OfflineName = e.player
+	s.JavaPath = e.java.Java
+	err = e.s.SaveSettings(s)
+	e.skipUnwired(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := newService(e.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := again.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GameRoot != e.root || got.OfflineName != e.player || got.JavaPath != e.java.Java {
+		t.Errorf("a new Core reads root %q, name %q, Java %q; want %q, %q, %q",
+			got.GameRoot, got.OfflineName, got.JavaPath, e.root, e.player, e.java.Java)
+	}
+}
+
+// versions: the version list comes from the fake Mojang's manifest.
+func (e *e2e) versions(t *testing.T) {
+	list, err := e.s.Versions(t.Context())
+	e.skipUnwired(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.LatestRelease != e.w.release.ID || list.LatestSnapshot != e.w.snapshot.ID {
+		t.Errorf("latest release %q and snapshot %q, want %q and %q",
+			list.LatestRelease, list.LatestSnapshot, e.w.release.ID, e.w.snapshot.ID)
+	}
+	var ids []string
+	for _, v := range list.Available {
+		ids = append(ids, v.ID)
+	}
+	if want := []string{e.w.snapshot.ID, e.w.release.ID}; !slices.Equal(ids, want) {
+		t.Errorf("available %q, want %q (the manifest, newest first)", ids, want)
+	}
+	for _, v := range list.Installed {
+		if v.ID == e.w.release.ID {
+			t.Errorf("%s is listed as installed before the install step", v.ID)
+		}
+	}
+}
+
+// java: discovery finds the fake runtime in JAVA_HOME.
+func (e *e2e) javaRuntimes(t *testing.T) {
+	runtimes, err := e.s.JavaRuntimes(t.Context())
+	e.skipUnwired(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(e.java.Java)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rt := range runtimes {
+		if info, err := os.Stat(rt.Java); err != nil || !os.SameFile(info, want) {
+			continue
+		}
+		if rt.Major != 21 || rt.Version != "21.0.8" || rt.Arch != e.plat.Arch {
+			t.Errorf("the runtime in JAVA_HOME is listed as %+v, want Java 21.0.8 for %s", rt, e.plat.Arch)
+		}
+		return
+	}
+	t.Errorf("JavaRuntimes does not list the runtime in JAVA_HOME (%s): %+v", e.java.Home, runtimes)
+}
+
+// install: Install puts the release and every file it needs on this
+// platform under the game root, reporting progress; installing it again
+// downloads nothing.
+func (e *e2e) install(t *testing.T) {
+	v := e.w.release
+	files := v.files(e.plat)
+	evs := e.runTask(t, e.s.Install(v.ID))
+	if end := evs[len(evs)-1]; end.Kind != event.TaskFinished {
+		t.Fatalf("the install ended with %s: %+v", end.Kind, end.Err)
+	}
+	checkFiles(t, e.root, files)
+	var js meta.ClientJSON
+	readJSON(t, filepath.Join(e.root, filepath.FromSlash(v.JSON.Path)), &js)
+	if js.ID != v.ID {
+		t.Errorf("the installed version JSON has ID %q, want %q", js.ID, v.ID)
+	}
+	if !slices.ContainsFunc(evs, func(ev event.Event) bool {
+		return ev.Kind == event.TaskProgress && ev.Progress.BytesTotal > 0
+	}) {
+		t.Error("the install reported no byte total")
+	}
+	list, err := e.s.Versions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(list.Installed, func(iv meta.InstalledVersion) bool { return iv.ID == v.ID && iv.Complete }) {
+		t.Errorf("Versions lists %+v as installed, want %s complete", list.Installed, v.ID)
+	}
+
+	before := e.w.requestsFor(t, files...)
+	evs = e.runTask(t, e.s.Install(v.ID))
+	if end := evs[len(evs)-1]; end.Kind != event.TaskFinished {
+		t.Fatalf("installing again ended with %s: %+v", end.Kind, end.Err)
+	}
+	if got := e.w.requestsFor(t, files...) - before; got != 0 {
+		t.Errorf("installing again made %d file requests, want none", got)
+	}
+}
+
+// launch: an instance of the release starts the fake Java from the settings
+// with the offline player, and its output arrives as game events up to the
+// exit.
+func (e *e2e) launch(t *testing.T) {
+	in := instance.Instance{ID: "e2e", Name: "E2E", VersionID: e.w.release.ID}
+	err := e.s.SaveInstance(t.Context(), in)
+	e.skipUnwired(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := e.runTask(t, e.s.Launch(in.ID))
+	if end := evs[len(evs)-1]; end.Kind != event.TaskFinished {
+		t.Fatalf("the launch ended with %s: %+v", end.Kind, end.Err)
+	}
+	var lines []string
+	for _, ev := range e.rec.waitFor(t, "the game's exit", func(ev event.Event) bool { return ev.Kind == event.GameExited }) {
+		if ev.Kind == event.GameLog && ev.Log != nil {
+			lines = append(lines, ev.Log.Text)
+		}
+	}
+	for _, want := range []string{"Setting user: " + e.player, "Stopping!"} {
+		if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, want) }) {
+			t.Errorf("the game's log %q has no %q", lines, want)
+		}
+	}
+	var args []string
+	readJSON(t, filepath.Join(e.root, "fakejava-args.json"), &args)
+	if i := slices.Index(args, "--username"); i < 0 || i+1 >= len(args) || args[i+1] != e.player {
+		t.Errorf("the game ran with %q, want --username %s", args, e.player)
+	}
+}
+
+func readJSON(t testing.TB, name string, v any) {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+}
+
+// The fake Java answers like a JDK's java, so that Java discovery and the
+// game launch can be tested with it (tasks #5 and #9).
+func TestIntegrationFakeJava(t *testing.T) {
+	rt := newFakeRuntime(t, "1.8.0_412")
+	dir := t.TempDir()
+	java := func(args ...string) (stdout, stderr string, code int) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		cmd := exec.CommandContext(t.Context(), rt.Java, args...)
+		cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &errOut
+		err := cmd.Run()
+		if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+			return out.String(), errOut.String(), ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return out.String(), errOut.String(), 0
+	}
+
+	_, stderr, code := java("-XshowSettings:properties", "-version")
+	for _, want := range []string{
+		`openjdk version "1.8.0_412"`, "java.version = 1.8.0_412", "java.specification.version = 1.8",
+		"java.vendor = MineGo e2e", "java.home = ",
+	} {
+		if code != 0 || !strings.Contains(stderr, want) {
+			t.Errorf("-version: status %d, stderr lacks %q:\n%s", code, want, stderr)
+		}
+	}
+	// The same directory, though maybe spelled differently (short names on
+	// Windows, symbolic links on macOS).
+	_, home, _ := strings.Cut(stderr, "java.home = ")
+	home, _, _ = strings.Cut(home, "\n")
+	want, err := os.Stat(rt.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Stat(strings.TrimSpace(home)); err != nil || !os.SameFile(got, want) {
+		t.Errorf("java.home %q, want %s", home, rt.Home)
+	}
+
+	lib := filepath.Join(dir, "lib.jar")
+	if err := os.WriteFile(lib, []byte("jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	game := []string{"-Xmx2G", "-cp", lib, "net.minecraft.client.main.Main", "--username", "Steve", "--version", "e2e"}
+	stdout, stderr, code := java(game...)
+	if code != 0 || !strings.Contains(stdout, "Setting user: Steve") || !strings.Contains(stdout, "Stopping!") {
+		t.Errorf("game: status %d, stdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	var args []string
+	readJSON(t, filepath.Join(dir, "fakejava-args.json"), &args)
+	if !slices.Equal(args, game) {
+		t.Errorf("recorded arguments %q, want %q", args, game)
+	}
+
+	missing := filepath.Join(dir, "missing.jar")
+	_, stderr, code = java("-cp", lib+string(os.PathListSeparator)+missing, "net.minecraft.client.main.Main")
+	if code != 1 || !strings.Contains(stderr, "Could not find or load main class net.minecraft.client.main.Main") {
+		t.Errorf("missing class path entry: status %d, stderr:\n%s", code, stderr)
+	}
+}
+
+// The fake Mojang serves what its metadata advertises, in the shape package
+// meta reads.
+func TestIntegrationFakeMojang(t *testing.T) {
+	w := newFakeWorld(t)
+	get := func(f fakeFile) []byte {
+		t.Helper()
+		resp, err := w.client.Get(f.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: %s, %v", f.URL, resp.Status, err)
+		}
+		if sum := sha1Hex(data); (f.SHA1 != "" && sum != f.SHA1) || (f.Size != 0 && int64(len(data)) != f.Size) {
+			t.Errorf("%s: %d bytes with SHA-1 %s, want %d bytes with %s", f.URL, len(data), sum, f.Size, f.SHA1)
+		}
+		return data
+	}
+
+	for _, host := range []string{"piston-meta.mojang.com", "launchermeta.mojang.com"} {
+		var m meta.VersionManifest
+		if err := json.Unmarshal(get(fakeFile{URL: "https://" + host + manifestPath}), &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.Latest.Release != w.release.ID || m.Latest.Snapshot != w.snapshot.ID || len(m.Versions) != 2 {
+			t.Errorf("%s manifest: %+v", host, m)
+		}
+	}
+	for _, v := range []fakeVersion{w.release, w.snapshot} {
+		var js meta.ClientJSON
+		if err := json.Unmarshal(get(v.JSON), &js); err != nil {
+			t.Fatalf("%s: %v", v.ID, err)
+		}
+		if js.ID != v.ID || js.Downloads["client"].SHA1 != v.Client.SHA1 || js.AssetIndex == nil ||
+			js.JavaVersion == nil || js.JavaVersion.MajorVersion != 21 || js.Arguments == nil || len(js.Libraries) != 4 {
+			t.Errorf("%s: version JSON %+v", v.ID, js)
+		}
+		for _, osName := range []platform.OS{platform.Windows, platform.Linux, platform.MacOS} {
+			files := v.files(platform.Platform{OS: osName, Arch: platform.X86_64})
+			if len(files) != 7 {
+				t.Errorf("%s on %s: %d files, want 7", v.ID, osName, len(files))
+			}
+			for _, f := range files {
+				get(f)
+			}
+		}
+	}
+	resp, err := w.client.Get("https://piston-data.mojang.com/missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a missing file: %s, want 404", resp.Status)
+	}
+}
