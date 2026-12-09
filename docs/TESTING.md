@@ -68,3 +68,58 @@ Windows 上 `-race` 需要 cgo 与 gcc（m1 使用 MSYS2 ucrt64 的 gcc）。
   赋值形式的 secret/password）、大于 1 MiB 的文件、jar/exe/dll/zip/mrpack/pfx 等禁止类型、`.env`。测试中的假凭据在同一行写
   `devflow:allow-secret`。
 - 新增依赖：在 PR 中列出模块、版本、许可证，更新 THIRD_PARTY_NOTICES.md；Core 只能用标准库与 `golang.org/x/*`（archcheck）。
+
+## 7. Core 门面与端到端测试
+
+`core.New(deps)`（`core/service.go`）是所有前端（GUI、`cmd/minego-cli`、测试）构造 Core 的唯一入口。#10 接入了当时
+main 上的模块：事件总线与任务管理器（共用一个 Clock）、下载引擎（`Retries` 为 2；哈希缓存在
+`Paths.Cache/download-hashes.json`，重启后不重复计算哈希）。还没接入的方法返回包装 `core.ErrNotImplemented` 的错误
+（用 `errors.Is` 判断），消息写明在等哪个任务；`Install`、`Launch` 返回的任务以错误码 `core.not-implemented` 失败。
+
+**模块任务如何接入**（顺序见 ROADMAP §3，一次一个模块）：
+
+1. `core/service.go` 自上次 CI 后有变化（别的模块先合并了）时，先 `git merge origin/main`。
+2. 在 `service` 中加本模块的字段，在 `newService` 中构造；依赖从 `Deps` 和已有字段取（HTTP 客户端、`downloads`、
+   `tasks`、平台、路径），不新建第二个下载引擎或任务管理器。只改本模块的方法，删掉它们的 `notImplemented(...)`。
+3. `core/service_test.go` 的 `TestUnwiredMethodsReturnNotImplemented`、`TestInstallAndLaunchFailAsNotImplemented`
+   中去掉已接入的方法。
+4. 端到端测试中对应的步骤会自动运行（不再跳过），让它通过。需要假 Mojang 提供更多内容时改
+   `core/fakeworld_test.go`，需要假 Java 有新行为时改 `core/testdata/fakejava`。
+5. `cmd/minego-cli` 的 `TestUnwiredCommandsFail` 逐条列出还没接入的命令及其等待的任务，接入后这些命令不再那样失败，
+   测试会报错：从列表中删掉本模块的命令（`--root`、`--name` 属于 #8）。命令输出要变时在本任务中改 CLI 及其测试。
+
+**端到端测试** `TestIntegrationEndToEnd`（`core/e2e_test.go`，L2，不联网）按顺序运行下列步骤。方法未接入时步骤用
+`t.Skip` 写明在等哪个任务；依赖的步骤没通过时也跳过。
+
+| 步骤 | 检查什么 | 何时运行 |
+|---|---|---|
+| download | 下载引擎在任务中从假 Mojang 取一个版本的全部文件：一次 503 被重试，进度合计正确，重启 Core 后不再请求 | 现在（#1、#2） |
+| settings | 保存游戏目录、离线名、Java 路径，新建的 Core 能读回 | #8 |
+| versions | 最新版本与可安装列表来自假 Mojang 的清单 | #3 |
+| java | 从 `JAVA_HOME` 找到假 Java 21.0.8 | #5 |
+| install | 文件齐全且 SHA-1 正确，版本列表显示已安装；再装一次不下载任何文件 | #7、#15（settings 通过后） |
+| launch | 用离线名启动假 Java：运行的是该版本的 `mainClass`，classpath 含该版本的客户端 jar；本次游戏会话的日志含 `Setting user`、`Stopping!`，并以正常退出的 `game.exited` 结束 | #6、#9、#15（install 通过后） |
+
+- **假 Mojang**（`core/fakeworld_test.go`）：一个 `httptest` 服务器回答所有主机（piston-meta、piston-data、
+  libraries、resources），Core 拿到的 HTTP 客户端把请求转给它，所以元数据里仍是官方 URL。两个版本（release、
+  snapshot）的版本 JSON、库、每个系统一个 natives 库、资源索引与对象、日志配置、客户端 jar 都在测试时生成于临时目录。
+  `failNext` 注入 503，`requestsFor` 统计请求次数。
+- **假 Java**（`core/testdata/fakejava`）：测试时用 `go build` 编译进临时 JDK 目录（`bin/java`，Windows 另有
+  `javaw.exe`，`release` 文件给出版本和厂商）。回答 `-version`、`-XshowSettings:properties -version`、`--version`；
+  作为游戏启动时像 java 一样在 classpath（没有 `-cp` 时为工作目录）的 jar 或目录里找主类的 `.class` 文件。找不到主类，
+  或 classpath 中有不存在、既不是 jar 也不是目录的条目时（java 会跳过这种条目，这里从严，以便发现没下载到的库），打印
+  `Error: Could not find or load main class <主类>` 并以 1 退出；否则把这次启动记入工作目录的 `fakejava-run.json`
+  （全部参数 `args`、主类 `mainClass`、classpath 各条目 `classPath`），打印 `Setting user: <名字>` 和 `Stopping!` 后以 0 退出。
+  假 Java 只能确认主类找得到：用依赖库里的类当主类、classpath 里没有客户端 jar，它也会照常运行，所以 launch 步骤用
+  `checkGameRun` 核对记录（`TestCheckGameRun` 用这两种反例检查它）。`TestIntegrationFakeJava`、`TestIntegrationFakeMojang`
+  检查这两个替身本身。
+- **游戏退出**：`game.exited` 的 `Message` 写游戏进程的退出状态，其中退出码写作 `exit status <码>`（Go 的
+  `os.ProcessState.String()`，如 `exit status 1`）或 `exit <码>`（如 GUI 假 Core 的 `正常退出 (exit 0)`）；被信号结束时
+  写信号（`signal: killed`），没有退出码。只有退出码为 0 且没有 `Err` 才算正常退出，非零退出码、没有退出码、带 `Err`
+  都算失败。端到端测试的 launch 步骤和 `minego-cli launch` 用同一条规则：前者要求正常退出，后者遇到失败以 1 退出。
+  #9 的运行器发布 `game.exited` 时按此填写。
+- **minego-cli**：`go run ./cmd/minego-cli [--data 目录] [--cache 目录] [--root 游戏目录] <命令>`，命令为
+  `versions`、`java`、`install <版本>`、`launch <实例> [--name 离线名]`。结果输出到 stdout，进度与日志输出到 stderr；
+  退出码 0 成功、1 失败或取消（`launch` 还要求游戏正常退出）、2 用法错误；Ctrl+C 取消任务，再按一次立即退出。
+  Core 只从设置中取游戏目录和离线名，所以
+  `--root`、`--name` 会写入设置。默认数据目录为 `os.UserConfigDir()/MineGo`，缓存目录为 `os.UserCacheDir()/MineGo`。
