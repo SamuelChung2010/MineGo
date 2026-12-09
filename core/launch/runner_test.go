@@ -87,9 +87,22 @@ func runHelperProcess() int {
 		// 6) Pure GBK "一扬声器" (D2 BB overlaps valid 2-byte UTF-8).
 		yiSpeaker := append([]byte{0xd2, 0xbb, 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}, '\n')
 		_, _ = os.Stdout.Write(yiSpeaker)
-		// 7) Unrecognized invalid UTF-8 bytes.
+		// 7) 2-byte UTF-8 Latin-1 adjacent to GBK: "café" + GBK "扬声器".
+		cafeSpeaker := append([]byte("café"), 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7, '\n')
+		_, _ = os.Stdout.Write(cafeSpeaker)
+		// 8) GBK "扬声器" + 2-byte UTF-8 Latin-1 "élan".
+		speakerElan := append([]byte{0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}, []byte("élan\n")...)
+		_, _ = os.Stdout.Write(speakerElan)
+		// 9) Pure GBK "毛扬声器" (C3 AB overlaps 2-byte UTF-8 'ë' without Latin context).
+		maoSpeaker := append([]byte{0xc3, 0xab, 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}, '\n')
+		_, _ = os.Stdout.Write(maoSpeaker)
+		// 10) Unrecognized invalid UTF-8 bytes.
 		_, _ = os.Stdout.Write([]byte("raw: \xff\xfe end\n"))
 		return exitCode
+
+	case "small-utf8":
+		fmt.Fprintln(os.Stdout, "a🙂b")
+		return 0
 
 	case "long-secrets":
 		const (
@@ -111,8 +124,8 @@ func runHelperProcess() int {
 		// 3) Bare secret from cmd.Args embedded with NO spaces across split boundary.
 		fmt.Fprintf(os.Stdout, "%s%s%s\n",
 			strings.Repeat("E", 122), bareToken, strings.Repeat("F", 700))
-		// 4) JSON "access_token": "<val>" crossing split boundary.
-		fmt.Fprintf(os.Stdout, `%s {"access_token": "split-json-secret-33333"} %s`+"\n",
+		// 4) JSON "access_token": "<val>" with spaces, commas and escaped quotes crossing split boundary.
+		fmt.Fprintf(os.Stdout, `%s {"access_token": "split json secret, with \"escaped\" quote 33333"} %s`+"\n",
 			strings.Repeat("G", 116), strings.Repeat("H", 700))
 		// 5) Standalone JWT crossing split boundary.
 		fmt.Fprintf(os.Stdout, "%s %s %s\n",
@@ -120,6 +133,10 @@ func runHelperProcess() int {
 		// 6) Oversized non-whitespace token value larger than MaxLineBytes+holdback.
 		fmt.Fprintf(os.Stdout, "%s --accessToken=%s tail-ok\n",
 			strings.Repeat("K", 120), strings.Repeat("Z", 1200))
+		// 7) Oversized quoted password containing spaces, commas and escaped quotes (> MaxLineBytes+holdback).
+		bigQuoted := strings.Repeat(`secret part, \"quoted\" chunk `, 45)
+		fmt.Fprintf(os.Stdout, `%s --password "%s" after-quoted-ok`+"\n",
+			strings.Repeat("L", 120), bigQuoted)
 		return 0
 
 	case "exit-with-grandchild":
@@ -414,12 +431,14 @@ func TestIntegrationRunnerMixedEncoding(t *testing.T) {
 	pub := newRecordingPublisher()
 
 	// Realistic CP936-like fallback decoder:
-	//  - Decodes GBK "扬声器" (D1 EF C9 F9 C6 F7) and "一" (D2 BB).
-	//  - Deliberately ACCEPTS UTF-8 "正常" (E6 AD A3 E5 B8 B8) as GBK mojibake
-	//    "姝ｅ父" (just like real Windows CP936 does!) so this test proves
-	//    decodeLine preserves valid UTF-8 runs BEFORE invoking fallback.
+	//  - Decodes GBK "扬声器" (D1 EF C9 F9 C6 F7), "一" (D2 BB), "毛" (C3 AB), "茅" (C3 A9).
+	//  - Deliberately ACCEPTS UTF-8 "正常" as GBK "姝ｅ父" and UTF-8 "é" (C3 A9)
+	//    as GBK "茅" (just like real Windows CP936!) to prove decodeLine preserves
+	//    valid UTF-8 segments before invoking fallback.
 	gbkSpeaker := []byte{0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}
 	gbkYi := []byte{0xd2, 0xbb}
+	gbkMao := []byte{0xc3, 0xab}  // also UTF-8 'ë'
+	gbkMiao := []byte{0xc3, 0xa9} // also UTF-8 'é'
 	utf8Normal := []byte("正常")
 	realisticCP936 := func(b []byte) (string, bool) {
 		var out bytes.Buffer
@@ -431,6 +450,12 @@ func TestIntegrationRunnerMixedEncoding(t *testing.T) {
 			case bytes.HasPrefix(b[i:], gbkYi):
 				out.WriteString("一")
 				i += len(gbkYi)
+			case bytes.HasPrefix(b[i:], gbkMao):
+				out.WriteString("毛")
+				i += len(gbkMao)
+			case bytes.HasPrefix(b[i:], gbkMiao):
+				out.WriteString("茅")
+				i += len(gbkMiao)
 			case bytes.HasPrefix(b[i:], utf8Normal):
 				// Real CP936 misinterprets UTF-8 "正常" as "姝ｅ父".
 				out.WriteString("姝ｅ父")
@@ -477,10 +502,70 @@ func TestIntegrationRunnerMixedEncoding(t *testing.T) {
 		"正常扬声器",
 		"扬声器正常",
 		"一扬声器",
+		"café扬声器",
+		"扬声器élan",
+		"毛扬声器",
 		"raw: \ufffd\ufffd end",
 	}
 	if !slices.Equal(lines, wantLines) {
 		t.Errorf("decoded lines:\n got: %q\nwant: %q", lines, wantLines)
+	}
+}
+
+func TestDecodeLineLinearTimeOnLargeMixedInput(t *testing.T) {
+	// 24 KiB line mixing invalid bytes and long UTF-8 suffixes; previously
+	// O(n^2) suffix rescanning took ~34 ms on 24 KiB. With O(n) scanning it
+	// finishes in sub-millisecond time.
+	chunk := append([]byte{0xff, 0xfe}, []byte(strings.Repeat("正常", 30))...)
+	raw := bytes.Repeat(chunk, 130) // ~24 KiB
+
+	start := time.Now()
+	got := decodeLine(raw, nil)
+	elapsed := time.Since(start)
+
+	if !utf8.ValidString(got) {
+		t.Fatal("decodeLine returned invalid UTF-8")
+	}
+	if !strings.Contains(got, "\ufffd\ufffd") || !strings.Contains(got, "正常") {
+		t.Fatalf("unexpected decoded output length %d", len(got))
+	}
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("decodeLine on %d-byte mixed line took %v (expected O(n))", len(raw), elapsed)
+	}
+}
+
+func TestIntegrationSmallMaxLineBytesValidUTF8(t *testing.T) {
+	exe := testExe(t)
+	for _, limit := range []int{4, 2} {
+		t.Run(fmt.Sprintf("MaxLineBytes=%d", limit), func(t *testing.T) {
+			pub := newRecordingPublisher()
+			r := NewRunner(pub, RunnerOptions{MaxLineBytes: limit})
+			proc, _, err := r.Start(t.Context(), &Command{
+				Path: exe,
+				Env: []string{
+					helperEnvKey + "=1",
+					helperModeKey + "=small-utf8",
+				},
+			}, "SmallUTF8")
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if err := proc.Wait(); err != nil {
+				t.Fatalf("Wait: %v", err)
+			}
+			var joined strings.Builder
+			for _, ev := range pub.snapshot() {
+				if ev.Kind == event.GameLog && ev.Log != nil {
+					if !utf8.ValidString(ev.Log.Text) {
+						t.Errorf("MaxLineBytes=%d emitted invalid UTF-8 chunk: %q", limit, ev.Log.Text)
+					}
+					joined.WriteString(ev.Log.Text)
+				}
+			}
+			if joined.String() != "a🙂b" {
+				t.Errorf("MaxLineBytes=%d joined = %q, want %q", limit, joined.String(), "a🙂b")
+			}
+		})
 	}
 }
 
@@ -521,10 +606,13 @@ func TestIntegrationLongLineRedactionAcrossSplits(t *testing.T) {
 		"split-flag-secret-11111",
 		"split-eq-secret-22222",
 		bareSecret,
-		"split-json-secret-33333",
+		"split json secret",
+		"33333",
 		fakeJWT,
 		"sig_payload_99887766",
 		strings.Repeat("Z", 16),
+		"secret part",
+		`\"quoted\" chunk`,
 	}
 	for _, leak := range forbidden {
 		if strings.Contains(got, leak) {
@@ -533,6 +621,9 @@ func TestIntegrationLongLineRedactionAcrossSplits(t *testing.T) {
 	}
 	if !strings.Contains(got, "tail-ok") {
 		t.Error("expected text after oversized redacted token (tail-ok) to still be delivered")
+	}
+	if !strings.Contains(got, "after-quoted-ok") {
+		t.Error("expected text after oversized quoted password (after-quoted-ok) to still be delivered")
 	}
 }
 

@@ -59,8 +59,9 @@ func TestWindowsStructSizes(t *testing.T) {
 func TestWindowsDecodeCodePageGBKAndMixedUTF8(t *testing.T) {
 	// Exact GBK bytes observed in audit T27: "扬声器" -> D1 EF C9 F9 C6 F7.
 	gbkSpeaker := []byte{0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}
-	gbkYiSpeaker := append([]byte{0xd2, 0xbb}, gbkSpeaker...) // "一扬声器"
-	gbkTrailASCII := []byte{0x81, 0x41}                       // "丒" (trail byte 'A' = 0x41)
+	gbkYiSpeaker := append([]byte{0xd2, 0xbb}, gbkSpeaker...)  // "一扬声器"
+	gbkMaoSpeaker := append([]byte{0xc3, 0xab}, gbkSpeaker...) // "毛扬声器" (C3 AB overlaps 2-byte UTF-8 'ë')
+	gbkTrailASCII := []byte{0x81, 0x41}                        // "丄" (U+4E04, trail byte 'A' = 0x41)
 
 	cp936 := func(b []byte) (string, bool) {
 		return decodeCodePage(936, b, true)
@@ -97,9 +98,24 @@ func TestWindowsDecodeCodePageGBKAndMixedUTF8(t *testing.T) {
 			want: "一扬声器",
 		},
 		{
-			name: "GBK char with ASCII trail byte 0x41",
+			name: "GBK 毛扬声器 (C3 AB overlaps 2-byte UTF-8 without Latin context)",
+			raw:  gbkMaoSpeaker,
+			want: "毛扬声器",
+		},
+		{
+			name: "UTF-8 café adjacent to GBK 扬声器",
+			raw:  append([]byte("café"), gbkSpeaker...),
+			want: "café扬声器",
+		},
+		{
+			name: "GBK 扬声器 adjacent to UTF-8 élan",
+			raw:  append(append([]byte(nil), gbkSpeaker...), []byte("élan")...),
+			want: "扬声器élan",
+		},
+		{
+			name: "GBK char with ASCII trail byte 0x41 (丄)",
 			raw:  append(append([]byte(nil), gbkTrailASCII...), []byte(" test")...),
-			want: "丒 test",
+			want: "丄 test",
 		},
 	}
 

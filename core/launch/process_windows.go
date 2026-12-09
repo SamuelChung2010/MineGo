@@ -181,8 +181,12 @@ func resumeProcessThreads(pid uint32) error {
 			}
 			prev, _, resErr := procResumeThread.Call(hThread)
 			_ = syscall.CloseHandle(syscall.Handle(hThread))
-			if prev == ^uintptr(0) {
+			prevCount := uint32(prev)
+			if prevCount == ^uint32(0) {
 				return fmt.Errorf("resume thread %d: %w", te.ThreadID, resErr)
+			}
+			if prevCount > 1 {
+				return fmt.Errorf("thread %d remained suspended after resume (previous suspend count %d)", te.ThreadID, prevCount)
 			}
 			resumed++
 		}

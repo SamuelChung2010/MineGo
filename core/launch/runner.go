@@ -394,7 +394,8 @@ func (r *runner) streamOutput(
 	inferLevel bool,
 	redactor lineRedactor,
 ) {
-	br := bufio.NewReaderSize(pipe, r.maxLineBytes)
+	rawChunkLimit := max(r.maxLineBytes, utf8.UTFMax)
+	br := bufio.NewReaderSize(pipe, rawChunkLimit)
 	holdback := max(redactor.maxSecretLen+64, minRedactHoldback)
 	if holdback > maxRedactHoldback {
 		holdback = maxRedactHoldback
@@ -403,7 +404,7 @@ func (r *runner) streamOutput(
 	var rawLine []byte
 	var rawCarry []byte
 	var textPending string
-	var inRedactedToken bool
+	var redactState tokenRedactState
 
 	publishText := func(text string) {
 		lvl := defaultLevel
@@ -433,26 +434,19 @@ func (r *runner) streamOutput(
 				publishText(text)
 				return
 			}
-			cut := utf8SafeStringSplit(text[:r.maxLineBytes])
-			if cut == 0 {
-				cut = r.maxLineBytes
-			}
+			cut := utf8SafeStringSplit(text, r.maxLineBytes)
 			publishText(text[:cut])
 			text = text[cut:]
 		}
 	}
 
 	appendDecoded := func(chunk string) {
-		if inRedactedToken {
-			idx := strings.IndexFunc(chunk, func(c rune) bool {
-				return c < utf8.RuneSelf && isTokenDelimiter(byte(c))
-			})
-			if idx < 0 {
-				// Still inside an oversized redacted token value; discard safely.
+		if redactState.active {
+			rest, done := redactState.consume(chunk)
+			if !done {
 				return
 			}
-			inRedactedToken = false
-			chunk = chunk[idx:]
+			chunk = rest
 		}
 		textPending += chunk
 	}
@@ -466,12 +460,16 @@ func (r *runner) streamOutput(
 				textPending = textPending[cut:]
 				continue
 			}
-			// No safe delimiter in range: check if a sensitive flag/key leads
-			// into an oversized non-whitespace token value.
-			if hdr, ok := findOversizedSensitiveValue(textPending); ok {
-				publishChunked(redactor.redact(hdr) + Redacted)
+			// No safe delimiter outside quotes in range: check if a sensitive
+			// flag/key leads into an oversized (quoted or unquoted) secret value.
+			if hdr, st, ok := findOversizedSensitiveValue(textPending); ok {
+				out := redactor.redact(hdr) + Redacted
+				if st.quote != 0 {
+					out += string(st.quote)
+				}
+				publishChunked(out)
 				textPending = ""
-				inRedactedToken = true
+				redactState = st
 				return
 			}
 			// Giant non-whitespace run without a sensitive flag prefix: redact
@@ -483,18 +481,15 @@ func (r *runner) streamOutput(
 				return
 			}
 			limit := min(r.maxLineBytes, len(redacted)-holdback)
-			cut := utf8SafeStringSplit(redacted[:limit])
-			if cut == 0 {
-				cut = limit
-			}
+			cut := utf8SafeStringSplit(redacted, limit)
 			publishText(redacted[:cut])
 			textPending = redacted[cut:]
 		}
 	}
 
 	flushLineEnd := func() {
-		if inRedactedToken {
-			inRedactedToken = false
+		if redactState.active {
+			redactState = tokenRedactState{}
 			if textPending == "" {
 				return
 			}
@@ -516,7 +511,7 @@ func (r *runner) streamOutput(
 		if err == nil {
 			// Complete line ending with '\n'.
 			trimmed := bytes.TrimSuffix(rawLine[:len(rawLine)-1], []byte{'\r'})
-			if textPending == "" && !inRedactedToken {
+			if textPending == "" && !redactState.active {
 				// Fast path for normal lines (< maxLineBytes): decode, redact, publish.
 				publishChunked(redactor.redact(decodeLine(trimmed, r.decodeFallback)))
 			} else {
@@ -528,14 +523,16 @@ func (r *runner) streamOutput(
 		}
 
 		if errors.Is(err, bufio.ErrBufferFull) {
-			if len(rawLine) >= r.maxLineBytes {
+			if len(rawLine) >= rawChunkLimit {
 				splitAt := utf8SafeSplit(rawLine)
-				appendDecoded(decodeLine(rawLine[:splitAt], r.decodeFallback))
-				if splitAt < len(rawLine) {
-					rawCarry = append(rawCarry[:0], rawLine[splitAt:]...)
+				if splitAt > 0 {
+					appendDecoded(decodeLine(rawLine[:splitAt], r.decodeFallback))
+					if splitAt < len(rawLine) {
+						rawCarry = append(rawCarry[:0], rawLine[splitAt:]...)
+					}
+					rawLine = rawLine[:0]
+					flushLongPending()
 				}
-				rawLine = rawLine[:0]
-				flushLongPending()
 			}
 			continue
 		}
@@ -560,13 +557,10 @@ func (r *runner) streamOutput(
 }
 
 // utf8SafeSplit returns an index <= len(b) that avoids splitting a valid
-// multi-byte UTF-8 sequence at the end of a long byte chunk.
+// multi-byte UTF-8 sequence at the end of a raw byte chunk.
 func utf8SafeSplit(b []byte) int {
 	n := len(b)
-	if n <= 4 {
-		return n
-	}
-	for back := 1; back <= 3 && back < n; back++ {
+	for back := 1; back <= 3 && back <= n; back++ {
 		if utf8.RuneStart(b[n-back]) {
 			if !utf8.FullRune(b[n-back:]) {
 				return n - back
@@ -577,27 +571,43 @@ func utf8SafeSplit(b []byte) int {
 	return n
 }
 
-func utf8SafeStringSplit(s string) int {
-	n := len(s)
-	if n <= 4 {
-		return n
+// utf8SafeStringSplit returns a rune-aligned prefix length for s (which must
+// be non-empty) of at most maxBytes bytes. If the first rune itself is wider
+// than maxBytes (for example a 4-byte emoji with MaxLineBytes < 4), it returns
+// that single rune's length so every published game.log event is valid UTF-8.
+func utf8SafeStringSplit(s string, maxBytes int) int {
+	if len(s) <= maxBytes {
+		return len(s)
 	}
-	for back := 1; back <= 3 && back < n; back++ {
-		if utf8.RuneStart(s[n-back]) {
-			if !utf8.FullRuneInString(s[n-back:]) {
-				return n - back
-			}
-			return n
-		}
+	if maxBytes <= 0 {
+		_, size := utf8.DecodeRuneInString(s)
+		return size
 	}
-	return n
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if cut == 0 {
+		_, size := utf8.DecodeRuneInString(s)
+		return size
+	}
+	return cut
 }
 
-// decodeLine converts a raw output line to a valid UTF-8 string. Valid UTF-8
-// lines pass through unchanged. On mixed lines (audit T27), valid UTF-8 runs
-// are preserved before decoding non-UTF-8 spans with fallback, so a system
-// code page like CP936 cannot misinterpret valid UTF-8 text (such as "正常")
-// as code-page characters.
+// decodeLine converts a raw output line to a valid UTF-8 string in O(n) time.
+//
+// Disambiguation rules on mixed UTF-8 + code-page lines (audit T27):
+//   - Pure valid UTF-8 lines pass through unchanged.
+//   - Any contiguous non-ASCII run bounded by ASCII or line edges that is valid
+//     UTF-8 is preserved as UTF-8.
+//   - When valid UTF-8 bytes are directly adjacent to invalid/code-page bytes:
+//     3- and 4-byte UTF-8 runes (CJK, symbols, emoji) are always preserved as
+//     UTF-8; 2-byte UTF-8 Latin-1 Supplement letters (U+00C0..U+00FF, such as
+//     é, ü) are preserved when attached to an ASCII letter or an already-kept
+//     UTF-8 prefix/suffix (e.g. "café" + GBK "扬声器", GBK "扬声器" + "élan").
+//     Bare ambiguous 2-byte sequences at the start of a code-page run without
+//     Latin context (e.g. GBK "一扬声器" = D2 BB ... or GBK "毛扬声器" = C3 AB ...)
+//     are decoded with fallback so pure code-page text is not corrupted.
 func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 	if len(raw) == 0 {
 		return ""
@@ -620,16 +630,12 @@ func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 			continue
 		}
 
-		// Scan a valid multi-byte UTF-8 run starting at i.
+		// Scan the maximal valid UTF-8 prefix starting at i.
 		j := i
-		all3Plus := true
 		for j < len(raw) && raw[j] >= utf8.RuneSelf {
 			r, size := utf8.DecodeRune(raw[j:])
 			if r == utf8.RuneError && size == 1 {
 				break
-			}
-			if size < 3 {
-				all3Plus = false
 			}
 			j += size
 		}
@@ -640,67 +646,124 @@ func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 			i = j
 			continue
 		}
-		// Case 2: Valid 3/4-byte UTF-8 prefix immediately adjacent to code-page bytes.
-		if j > i && all3Plus {
-			b.Write(raw[i:j])
-			i = j
-			continue
+
+		// Case 2: Valid UTF-8 prefix immediately adjacent to code-page bytes.
+		if j > i {
+			p := keepableUTF8Prefix(raw, i, j)
+			if p > i {
+				b.Write(raw[i:p])
+				i = p
+				continue
+			}
 		}
 
-		// Case 3: Non-UTF-8 code-page span. Include a DBCS trail byte in 0x40..0x7E
-		// when the span has an odd byte count, and stop before a trailing clean
-		// 3/4-byte UTF-8 run on an even boundary.
+		// Case 3: Non-UTF-8 code-page span. Scan forward once to the end of
+		// the non-ASCII/DBCS run, then scan backward once to peel off any
+		// clean trailing UTF-8 suffix (strictly O(n) total).
 		start := i
-		end := start
-		for end < len(raw) {
-			if raw[end] < utf8.RuneSelf {
-				if (end-start)%2 == 1 && raw[end] >= 0x40 && raw[end] <= 0x7E {
-					end++
+		runEnd := start
+		for runEnd < len(raw) {
+			if raw[runEnd] < utf8.RuneSelf {
+				if (runEnd-start)%2 == 1 && raw[runEnd] >= 0x40 && raw[runEnd] <= 0x7E {
+					runEnd++
 					continue
 				}
 				break
 			}
-			if end > start && (end-start)%2 == 0 && startsClean3PlusUTF8(raw[end:]) {
-				break
-			}
-			end++
+			runEnd++
 		}
 
-		span := raw[start:end]
-		if fallback != nil {
-			if s, ok := fallback(span); ok && utf8.ValidString(s) {
-				b.WriteString(s)
-				i = end
-				continue
-			}
-		}
-		for k := 0; k < len(span); {
-			r, size := utf8.DecodeRune(span[k:])
-			if r == utf8.RuneError && size == 1 {
-				b.WriteRune(utf8.RuneError)
-				k++
+		suffixStart := keepableUTF8Suffix(raw, start, runEnd)
+		span := raw[start:suffixStart]
+		if len(span) > 0 {
+			if fallback != nil {
+				if s, ok := fallback(span); ok && utf8.ValidString(s) {
+					b.WriteString(s)
+				} else {
+					writeValidOrReplacement(&b, span)
+				}
 			} else {
-				b.WriteRune(r)
-				k += size
+				writeValidOrReplacement(&b, span)
 			}
 		}
-		i = end
+		if suffixStart < runEnd {
+			b.Write(raw[suffixStart:runEnd])
+		}
+		i = runEnd
 	}
 	return b.String()
 }
 
-// startsClean3PlusUTF8 reports whether b starts with one or more valid
-// 3- or 4-byte UTF-8 runes continuing cleanly to an ASCII byte or EOF.
-func startsClean3PlusUTF8(b []byte) bool {
-	k := 0
-	for k < len(b) && b[k] >= utf8.RuneSelf {
-		r, size := utf8.DecodeRune(b[k:])
-		if (r == utf8.RuneError && size == 1) || size < 3 {
-			return false
+// keepableUTF8Prefix returns the end offset p in [start, end] of valid UTF-8
+// runes that should be preserved before adjacent code-page bytes.
+func keepableUTF8Prefix(raw []byte, start, end int) int {
+	hasLatinContext := start > 0 && isASCIILetter(raw[start-1])
+	p := start
+	for p < end {
+		r, size := utf8.DecodeRune(raw[p:end])
+		if size >= 3 {
+			p += size
+			hasLatinContext = true
+			continue
 		}
+		if size == 2 && isLatin1Letter(r) && hasLatinContext {
+			p += size
+			continue
+		}
+		break
+	}
+	return p
+}
+
+// keepableUTF8Suffix scans backward once from runEnd toward start to preserve
+// a clean trailing UTF-8 suffix (3/4-byte runes, or 2-byte Latin-1 letters
+// followed by an ASCII letter or trailing UTF-8) on an even DBCS boundary.
+func keepableUTF8Suffix(raw []byte, start, runEnd int) int {
+	hasLatinContext := runEnd < len(raw) && isASCIILetter(raw[runEnd])
+	k := runEnd
+	for k > start {
+		r, size := utf8.DecodeLastRune(raw[start:k])
+		if r == utf8.RuneError && size == 1 {
+			break
+		}
+		if size >= 3 {
+			k -= size
+			hasLatinContext = true
+			continue
+		}
+		if size == 2 && isLatin1Letter(r) && hasLatinContext {
+			k -= size
+			continue
+		}
+		break
+	}
+	// Keep the leading code-page span even-length when splitting DBCS bytes.
+	for k < runEnd && (k-start)%2 != 0 {
+		_, size := utf8.DecodeRune(raw[k:runEnd])
 		k += size
 	}
-	return k > 0 && (k == len(b) || b[k] < utf8.RuneSelf)
+	return k
+}
+
+func writeValidOrReplacement(b *strings.Builder, span []byte) {
+	for k := 0; k < len(span); {
+		r, size := utf8.DecodeRune(span[k:])
+		if r == utf8.RuneError && size == 1 {
+			b.WriteRune(utf8.RuneError)
+			k++
+		} else {
+			b.WriteRune(r)
+			k += size
+		}
+	}
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isLatin1Letter(r rune) bool {
+	return r >= 0x00C0 && r <= 0x00FF && r != 0x00D7 && r != 0x00F7
 }
 
 func inferLogLevel(text string, fallback event.Level) event.Level {

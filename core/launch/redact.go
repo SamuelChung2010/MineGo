@@ -51,9 +51,13 @@ var (
 	// reMSRefresh matches Microsoft OAuth refresh tokens.
 	reMSRefresh = regexp.MustCompile(`\bM\.C\d{3}_[A-Za-z0-9!*$_.-]{20,}`)
 
-	// reOversizedHeader matches a sensitive flag/key whose value continues to
-	// the end of a long non-whitespace buffer without a closing delimiter.
-	reOversizedHeader = regexp.MustCompile(`(?i)^(.*?(?:(?:--?|-D[^\s=]*)?(?:access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|password)(?:["']?\s*[=:]\s*["']?|\s+["']?)|\bBearer\s+))([^\s&,;}\])"']+)$`)
+	// reOversizedQuotedHeader matches a sensitive flag/key followed by an
+	// opening quote whose value may span spaces, commas and backslash escapes.
+	reOversizedQuotedHeader = regexp.MustCompile(`(?i)((?:--?|-D[^\s=]*)?(?:access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|password)(?:["']?\s*[=:]\s*|\s+))(["'])`)
+
+	// reOversizedHeader matches a sensitive flag/key whose unquoted value
+	// continues to the end of a long non-whitespace buffer without a delimiter.
+	reOversizedHeader = regexp.MustCompile(`(?i)^(.*?(?:(?:--?|-D[^\s=]*)?(?:access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|password)(?:["']?\s*[=:]\s*|\s+)|\bBearer\s+))([^\s&,;}\])"']+)$`)
 )
 
 // Redact replaces access tokens, refresh tokens, passwords and any non-empty
@@ -144,9 +148,56 @@ func (r lineRedactor) redact(line string) string {
 	return redactPatterns(line)
 }
 
-// splitSafeRedactionCut finds a delimiter boundary in [minCut, maxCut] that
-// does not split inside or immediately after a sensitive flag/key, so the
-// prefix can be redacted and emitted without losing context for the next chunk.
+// tokenRedactState tracks an oversized sensitive token value whose header was
+// already emitted as "***", so remaining bytes are suppressed across chunks
+// until the value closes (respecting quotes and backslash escapes).
+type tokenRedactState struct {
+	active  bool
+	quote   byte // 0 for unquoted token; '"' or '\'' for quoted value
+	escaped bool
+}
+
+// consume discards bytes belonging to the active oversized secret value in
+// chunk. When the token closes, it clears active and returns the remaining
+// suffix of chunk and true.
+func (st *tokenRedactState) consume(chunk string) (string, bool) {
+	if !st.active {
+		return chunk, true
+	}
+	if st.quote != 0 {
+		for i := 0; i < len(chunk); i++ {
+			c := chunk[i]
+			if st.escaped {
+				st.escaped = false
+				continue
+			}
+			if c == '\\' {
+				st.escaped = true
+				continue
+			}
+			if c == st.quote {
+				st.active = false
+				st.quote = 0
+				st.escaped = false
+				// The closing quote was emitted when entering active state so
+				// output quotes stay balanced even on EOF.
+				return chunk[i+1:], true
+			}
+		}
+		return "", false
+	}
+	for i := 0; i < len(chunk); i++ {
+		if isTokenDelimiter(chunk[i]) {
+			st.active = false
+			return chunk[i:], true
+		}
+	}
+	return "", false
+}
+
+// splitSafeRedactionCut finds the last delimiter boundary in [minCut, maxCut]
+// outside quoted strings (tracking backslash escapes) that does not split
+// immediately after a sensitive flag or key.
 func splitSafeRedactionCut(s string, minCut, maxCut int) (int, bool) {
 	if maxCut > len(s) {
 		maxCut = len(s)
@@ -154,15 +205,54 @@ func splitSafeRedactionCut(s string, minCut, maxCut int) (int, bool) {
 	if minCut < 1 {
 		minCut = 1
 	}
-	for i := maxCut - 1; i >= minCut; i-- {
-		switch s[i] {
-		case ' ', '\t', ',', ';', '&':
-			if !endsWithSensitivePrefix(s[:i]) {
-				return i + 1, true
+	var quote byte
+	escaped := false
+	lastSafe := -1
+	for i := 0; i < maxCut; i++ {
+		c := s[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' {
+			quote = '"'
+			continue
+		}
+		if c == '\'' && (i == 0 || isQuoteOpenPrev(s[i-1])) {
+			quote = '\''
+			continue
+		}
+		if i >= minCut {
+			switch c {
+			case ' ', '\t', ',', ';', '&':
+				if !endsWithSensitivePrefix(s[:i]) {
+					lastSafe = i + 1
+				}
 			}
 		}
 	}
+	if lastSafe > 0 {
+		return lastSafe, true
+	}
 	return 0, false
+}
+
+func isQuoteOpenPrev(b byte) bool {
+	switch b {
+	case ' ', '\t', '=', ':', ',', ';', '&', '(', '[', '{':
+		return true
+	}
+	return false
 }
 
 // endsWithSensitivePrefix reports whether s ends with a flag, JSON key, or
@@ -179,18 +269,41 @@ func endsWithSensitivePrefix(s string) bool {
 }
 
 // findOversizedSensitiveValue detects when a long buffer without a safe
-// delimiter ends inside a sensitive token value (e.g. --accessToken=<huge>),
-// returning the redacted header prefix so the caller can drop the remaining
-// token bytes until the next delimiter.
-func findOversizedSensitiveValue(s string) (string, bool) {
+// delimiter ends inside a sensitive token value (quoted with spaces/escapes,
+// or unquoted such as --accessToken=<huge>), returning the prefix up to the
+// value start and the streaming suppression state.
+func findOversizedSensitiveValue(s string) (string, tokenRedactState, bool) {
 	if !hasSensitiveCue(s) {
-		return "", false
+		return "", tokenRedactState{}, false
+	}
+	for _, m := range reOversizedQuotedHeader.FindAllStringSubmatchIndex(s, -1) {
+		q := s[m[4]]
+		closed := false
+		escaped := false
+		for k := m[5]; k < len(s); k++ {
+			c := s[k]
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == q {
+				closed = true
+				break
+			}
+		}
+		if !closed {
+			return s[:m[5]], tokenRedactState{active: true, quote: q, escaped: escaped}, true
+		}
 	}
 	sub := reOversizedHeader.FindStringSubmatch(s)
 	if sub == nil {
-		return "", false
+		return "", tokenRedactState{}, false
 	}
-	return sub[1], true
+	return sub[1], tokenRedactState{active: true}, true
 }
 
 func isTokenDelimiter(b byte) bool {
