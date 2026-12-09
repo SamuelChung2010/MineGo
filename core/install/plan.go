@@ -1,0 +1,205 @@
+package install
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/SamuelChung2010/MineGo/core/download"
+	"github.com/SamuelChung2010/MineGo/core/internal/fsutil"
+	"github.com/SamuelChung2010/MineGo/core/meta"
+)
+
+const (
+	librariesURL = "https://libraries.minecraft.net/"
+	resourcesURL = "https://resources.download.minecraft.net/"
+)
+
+type installPlan struct {
+	Plan
+	paths      map[string]int
+	natives    []nativeArchive
+	assetIndex *assetPlan
+}
+
+type nativeArchive struct {
+	path    string
+	exclude []string
+}
+
+func (v *vanilla) makePlan(ctx context.Context, req Request, dir string) (*installPlan, error) {
+	if _, err := gamePath(dir, req.VersionID+".json"); err != nil {
+		return nil, err
+	}
+	version, err := v.repo.Resolve(ctx, req.VersionID)
+	if err != nil {
+		return nil, fmt.Errorf("install: resolve version %q: %w", req.VersionID, err)
+	}
+	if version == nil || version.ID != req.VersionID {
+		return nil, fmt.Errorf("install: metadata did not resolve to version %q", req.VersionID)
+	}
+	p := &installPlan{Plan: Plan{Version: version}, paths: make(map[string]int)}
+	client := version.Downloads["client"]
+	if err := p.add(dir, req.VersionID+".jar", client, v.mirror.Candidates); err != nil {
+		return nil, fmt.Errorf("install: plan client jar: %w", err)
+	}
+
+	libraries, err := gamePath(req.Root, "libraries")
+	if err != nil {
+		return nil, err
+	}
+	for _, lib := range meta.SelectLibraries(version, req.Platform) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if lib.Artifact != nil || lib.Library.Downloads == nil || len(lib.Library.Natives) == 0 {
+			if err := p.addLibrary(libraries, lib.Library.URL, lib.Path, lib.Artifact, v.mirror.Candidates); err != nil {
+				return nil, fmt.Errorf("install: plan library %q: %w", lib.Library.Name, err)
+			}
+		}
+		if lib.NativeClassifier == "" {
+			continue
+		}
+		if err := p.addLibrary(libraries, lib.Library.URL, lib.NativePath, lib.NativeArtifact, v.mirror.Candidates); err != nil {
+			return nil, fmt.Errorf("install: plan native %q: %w", lib.Library.Name, err)
+		}
+		path, err := gamePath(libraries, lib.NativePath)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(p.NativeJars, path) {
+			var exclude []string
+			if lib.Library.Extract != nil {
+				exclude = lib.Library.Extract.Exclude
+			}
+			p.natives = append(p.natives, nativeArchive{path: path, exclude: exclude})
+			p.NativeJars = append(p.NativeJars, path)
+		}
+	}
+	if log, ok := version.Logging["client"]; ok {
+		if !pathSegment(log.File.ID) {
+			return nil, fmt.Errorf("install: invalid log configuration ID %q", log.File.ID)
+		}
+		d := meta.Download{URL: log.File.URL, Size: log.File.Size, SHA1: log.File.SHA1}
+		if err := p.add(req.Root, "assets/log_configs/"+log.File.ID, d, v.mirror.Candidates); err != nil {
+			return nil, fmt.Errorf("install: plan log configuration: %w", err)
+		}
+	}
+	if version.AssetIndex != nil {
+		if err := v.planAssets(ctx, req.Root, p, version.AssetIndex); err != nil {
+			return nil, fmt.Errorf("install: plan assets: %w", err)
+		}
+	}
+	return p, ctx.Err()
+}
+
+func (p *installPlan) addLibrary(base, mavenURL, rel string, artifact *meta.LibraryArtifact, candidates func(string) []string) error {
+	var d meta.Download
+	if artifact != nil {
+		d = meta.Download{URL: artifact.URL, Size: artifact.Size, SHA1: artifact.SHA1}
+	}
+	if d.URL == "" {
+		if mavenURL == "" {
+			mavenURL = librariesURL
+		}
+		d.URL = strings.TrimRight(mavenURL, "/") + "/" + rel
+	}
+	return p.add(base, rel, d, candidates)
+}
+
+func (p *installPlan) add(base, rel string, d meta.Download, candidates func(string) []string) error {
+	path, err := gamePath(base, rel)
+	if err != nil {
+		return err
+	}
+	d.SHA1 = strings.ToLower(d.SHA1)
+	if d.URL == "" || d.Size < 0 || d.SHA1 != "" && !validSHA1(d.SHA1) {
+		return fmt.Errorf("invalid download metadata for %q", rel)
+	}
+	urls := candidates(d.URL)
+	if len(urls) == 0 {
+		urls = []string{d.URL}
+	}
+	if i, ok := p.paths[path]; ok {
+		f := &p.Files[i]
+		if f.Size != 0 && d.Size != 0 && f.Size != d.Size ||
+			f.Hash.SHA1 != "" && d.SHA1 != "" && f.Hash.SHA1 != d.SHA1 {
+			return fmt.Errorf("conflicting downloads for %q", path)
+		}
+		if f.Size == 0 {
+			if err := p.addBytes(d.Size); err != nil {
+				return err
+			}
+			f.Size = d.Size
+		}
+		if f.Hash.SHA1 == "" {
+			f.Hash.SHA1 = d.SHA1
+		}
+		for _, u := range urls {
+			if !slices.Contains(f.URLs, u) {
+				f.URLs = append(f.URLs, u)
+			}
+		}
+		return nil
+	}
+	if err := p.addBytes(d.Size); err != nil {
+		return err
+	}
+	p.paths[path] = len(p.Files)
+	p.Files = append(p.Files, download.File{Path: path, URLs: slices.Clone(urls), Size: d.Size, Hash: download.Hash{SHA1: d.SHA1}, Required: true})
+	return nil
+}
+
+func (p *installPlan) addBytes(size int64) error {
+	if size > math.MaxInt64-p.Bytes {
+		return fmt.Errorf("install: total download size overflows")
+	}
+	p.Bytes += size
+	return nil
+}
+
+func pathSegment(name string) bool {
+	return name != "." && fs.ValidPath(name) && !strings.ContainsAny(name, "/\\:\x00")
+}
+
+func validSHA1(hash string) bool {
+	if len(hash) != 40 {
+		return false
+	}
+	var decoded [20]byte
+	_, err := hex.Decode(decoded[:], []byte(hash))
+	return err == nil
+}
+
+// gamePath validates slash paths from metadata, including on hosts where
+// a Windows separator or alternate stream would otherwise be a plain name.
+// It rejects symlinks below the base before callers read or write the path.
+func gamePath(base, rel string) (string, error) {
+	if rel == "." || !fs.ValidPath(rel) || strings.ContainsAny(rel, "\\:\x00") {
+		return "", fmt.Errorf("install: invalid game path %q: %w", rel, fsutil.ErrOutside)
+	}
+	local, err := filepath.Localize(rel)
+	if err != nil {
+		return "", fmt.Errorf("install: invalid game path %q: %w", rel, err)
+	}
+	target, err := fsutil.Within(base, local)
+	if err != nil {
+		return "", fmt.Errorf("install: game path %q: %w", rel, err)
+	}
+	for path := target; path != filepath.Clean(base); path = filepath.Dir(path) {
+		info, err := os.Lstat(path)
+		if err != nil && !os.IsNotExist(err) {
+			return "", fmt.Errorf("install: inspect game path %q: %w", path, err)
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("install: symlink in game path %q: %w", path, fsutil.ErrOutside)
+		}
+	}
+	return target, nil
+}
