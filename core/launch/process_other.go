@@ -16,7 +16,7 @@ func prepareProcessTree() (*processTree, error) {
 	return &processTree{}, nil
 }
 
-func (pt *processTree) attach(int) {}
+func (pt *processTree) attachAndResume(int) error { return nil }
 
 func (pt *processTree) kill(cmd *exec.Cmd) error {
 	if cmd == nil || cmd.Process == nil {
@@ -29,6 +29,12 @@ func (pt *processTree) kill(cmd *exec.Cmd) error {
 }
 
 func (pt *processTree) close() {}
+
+func closePipeReader(f *os.File) {
+	if f != nil {
+		_ = f.Close()
+	}
+}
 
 func defaultDecodeFallback([]byte) (string, bool) {
 	return "", false

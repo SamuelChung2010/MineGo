@@ -29,26 +29,85 @@ func processAlive(pid int) bool {
 	return code == stillActive
 }
 
-func TestWindowsJobStructSize(t *testing.T) {
-	// On 64-bit Windows (amd64/arm64), JOBOBJECT_EXTENDED_LIMIT_INFORMATION is 144 bytes.
+func killPIDForCleanup(pid int) {
+	if pid <= 0 {
+		return
+	}
+	h, err := syscall.OpenProcess(processTerminate, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer syscall.CloseHandle(h)
+	_ = syscall.TerminateProcess(h, 1)
+}
+
+func countOpenFDs(*testing.T) (int, bool) {
+	return 0, false
+}
+
+func TestWindowsStructSizes(t *testing.T) {
 	if unsafe.Sizeof(uintptr(0)) == 8 {
 		if got := unsafe.Sizeof(jobObjectExtendedLimitInformation{}); got != 144 {
 			t.Fatalf("sizeof(jobObjectExtendedLimitInformation) = %d, want 144", got)
 		}
 	}
+	if got := unsafe.Sizeof(threadEntry32{}); got != 28 {
+		t.Fatalf("sizeof(threadEntry32) = %d, want 28", got)
+	}
 }
 
-func TestWindowsDecodeCodePageGBK(t *testing.T) {
+func TestWindowsDecodeCodePageGBKAndMixedUTF8(t *testing.T) {
 	// Exact GBK bytes observed in audit T27: "扬声器" -> D1 EF C9 F9 C6 F7.
-	gbkLine := append([]byte("OpenAL Soft on "), 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7)
-	gbkLine = append(gbkLine, []byte(" (Realtek(R) Audio)")...)
+	gbkSpeaker := []byte{0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}
+	gbkYiSpeaker := append([]byte{0xd2, 0xbb}, gbkSpeaker...) // "一扬声器"
+	gbkTrailASCII := []byte{0x81, 0x41}                       // "丒" (trail byte 'A' = 0x41)
 
-	got, ok := decodeCodePage(936, gbkLine, true)
-	if !ok {
-		t.Fatal("decodeCodePage(936) returned ok=false")
+	cp936 := func(b []byte) (string, bool) {
+		return decodeCodePage(936, b, true)
 	}
-	want := "OpenAL Soft on 扬声器 (Realtek(R) Audio)"
-	if got != want {
-		t.Errorf("decodeCodePage(936):\n got: %q\nwant: %q", got, want)
+
+	cases := []struct {
+		name string
+		raw  []byte
+		want string
+	}{
+		{
+			name: "pure T27 GBK line",
+			raw:  append(append([]byte("OpenAL Soft on "), gbkSpeaker...), []byte(" (Realtek(R) Audio)")...),
+			want: "OpenAL Soft on 扬声器 (Realtek(R) Audio)",
+		},
+		{
+			name: "UTF-8 正常 plus space plus GBK 扬声器 (CP936 accepts whole line)",
+			raw:  append([]byte("正常 "), gbkSpeaker...),
+			want: "正常 扬声器",
+		},
+		{
+			name: "UTF-8 正常 adjacent to GBK 扬声器",
+			raw:  append([]byte("正常"), gbkSpeaker...),
+			want: "正常扬声器",
+		},
+		{
+			name: "GBK 扬声器 adjacent to UTF-8 正常",
+			raw:  append(append([]byte(nil), gbkSpeaker...), []byte("正常")...),
+			want: "扬声器正常",
+		},
+		{
+			name: "GBK 一扬声器 (D2 BB overlaps 2-byte UTF-8)",
+			raw:  gbkYiSpeaker,
+			want: "一扬声器",
+		},
+		{
+			name: "GBK char with ASCII trail byte 0x41",
+			raw:  append(append([]byte(nil), gbkTrailASCII...), []byte(" test")...),
+			want: "丒 test",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := decodeLine(tc.raw, cp936); got != tc.want {
+				t.Errorf("decodeLine:\n got: %q\nwant: %q", got, tc.want)
+			}
+		})
 	}
 }

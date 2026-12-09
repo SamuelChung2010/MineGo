@@ -50,6 +50,10 @@ var (
 
 	// reMSRefresh matches Microsoft OAuth refresh tokens.
 	reMSRefresh = regexp.MustCompile(`\bM\.C\d{3}_[A-Za-z0-9!*$_.-]{20,}`)
+
+	// reOversizedHeader matches a sensitive flag/key whose value continues to
+	// the end of a long non-whitespace buffer without a closing delimiter.
+	reOversizedHeader = regexp.MustCompile(`(?i)^(.*?(?:(?:--?|-D[^\s=]*)?(?:access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|password)(?:["']?\s*[=:]\s*["']?|\s+["']?)|\bBearer\s+))([^\s&,;}\])"']+)$`)
 )
 
 // Redact replaces access tokens, refresh tokens, passwords and any non-empty
@@ -113,11 +117,21 @@ func RedactCommand(cmd *Command) string {
 // lineRedactor applies precompiled per-process secret replacement and pattern
 // redaction without per-line replacer allocations.
 type lineRedactor struct {
-	replacer *strings.Replacer
+	replacer     *strings.Replacer
+	maxSecretLen int
 }
 
 func newLineRedactor(secrets []string) lineRedactor {
-	return lineRedactor{replacer: buildSecretReplacer(secrets)}
+	maxLen := 0
+	for _, s := range secrets {
+		if s != "" && s != Redacted && len(s) > maxLen {
+			maxLen = len(s)
+		}
+	}
+	return lineRedactor{
+		replacer:     buildSecretReplacer(secrets),
+		maxSecretLen: maxLen,
+	}
 }
 
 func (r lineRedactor) redact(line string) string {
@@ -128,6 +142,63 @@ func (r lineRedactor) redact(line string) string {
 		line = r.replacer.Replace(line)
 	}
 	return redactPatterns(line)
+}
+
+// splitSafeRedactionCut finds a delimiter boundary in [minCut, maxCut] that
+// does not split inside or immediately after a sensitive flag/key, so the
+// prefix can be redacted and emitted without losing context for the next chunk.
+func splitSafeRedactionCut(s string, minCut, maxCut int) (int, bool) {
+	if maxCut > len(s) {
+		maxCut = len(s)
+	}
+	if minCut < 1 {
+		minCut = 1
+	}
+	for i := maxCut - 1; i >= minCut; i-- {
+		switch s[i] {
+		case ' ', '\t', ',', ';', '&':
+			if !endsWithSensitivePrefix(s[:i]) {
+				return i + 1, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// endsWithSensitivePrefix reports whether s ends with a flag, JSON key, or
+// keyword (such as --accessToken, "access_token":, or Bearer) whose secret
+// value immediately follows.
+func endsWithSensitivePrefix(s string) bool {
+	trimmed := strings.TrimRight(s, " \t=:\"'")
+	if trimmed == "" {
+		return false
+	}
+	start := strings.LastIndexAny(trimmed, " \t,;{}[]()\"'")
+	word := trimmed[start+1:]
+	return hasSensitiveCue(word)
+}
+
+// findOversizedSensitiveValue detects when a long buffer without a safe
+// delimiter ends inside a sensitive token value (e.g. --accessToken=<huge>),
+// returning the redacted header prefix so the caller can drop the remaining
+// token bytes until the next delimiter.
+func findOversizedSensitiveValue(s string) (string, bool) {
+	if !hasSensitiveCue(s) {
+		return "", false
+	}
+	sub := reOversizedHeader.FindStringSubmatch(s)
+	if sub == nil {
+		return "", false
+	}
+	return sub[1], true
+}
+
+func isTokenDelimiter(b byte) bool {
+	switch b {
+	case ' ', '\t', ',', ';', '&', '}', ']', ')', '"', '\'', '\r', '\n':
+		return true
+	}
+	return false
 }
 
 // extractSecrets pulls real token values from cmd.Args so the runner can redact

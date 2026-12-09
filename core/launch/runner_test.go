@@ -72,13 +72,77 @@ func runHelperProcess() int {
 		t27 := append([]byte("[21:45:16] [Render thread/INFO]: OpenAL Soft on "), 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7)
 		t27 = append(t27, []byte(" (Realtek(R) Audio)\n")...)
 		_, _ = os.Stdout.Write(t27)
-		// 3) Same line mixing UTF-8 Chinese and GBK bytes.
-		mixed := append([]byte("[日志] 设备: "), 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7)
-		mixed = append(mixed, '\n')
-		_, _ = os.Stdout.Write(mixed)
-		// 4) Unrecognized invalid UTF-8 bytes.
+		// 3) Mixed line: UTF-8 "正常" + space + GBK "扬声器" (CP936 accepts the whole line
+		//    and would garble "正常" into "姝ｅ父" if decoded as a whole!).
+		mixedSpace := append([]byte("正常 "), 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7)
+		mixedSpace = append(mixedSpace, '\n')
+		_, _ = os.Stdout.Write(mixedSpace)
+		// 4) Mixed line with no space: UTF-8 "正常" + GBK "扬声器".
+		mixedAdj := append([]byte("正常"), 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7)
+		mixedAdj = append(mixedAdj, '\n')
+		_, _ = os.Stdout.Write(mixedAdj)
+		// 5) Reversed adjacent: GBK "扬声器" + UTF-8 "正常".
+		mixedRev := append([]byte{0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}, []byte("正常\n")...)
+		_, _ = os.Stdout.Write(mixedRev)
+		// 6) Pure GBK "一扬声器" (D2 BB overlaps valid 2-byte UTF-8).
+		yiSpeaker := append([]byte{0xd2, 0xbb, 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}, '\n')
+		_, _ = os.Stdout.Write(yiSpeaker)
+		// 7) Unrecognized invalid UTF-8 bytes.
 		_, _ = os.Stdout.Write([]byte("raw: \xff\xfe end\n"))
 		return exitCode
+
+	case "long-secrets":
+		const (
+			fakeJWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJsb25nX2xpbmUifQ.sig_payload_99887766" // devflow:allow-secret
+		)
+		var bareToken string
+		for i := 0; i < len(os.Args)-1; i++ {
+			if os.Args[i] == "--accessToken" {
+				bareToken = os.Args[i+1]
+				break
+			}
+		}
+		// 1) --accessToken <val> crossing a 128-byte split boundary.
+		fmt.Fprintf(os.Stdout, "%s --accessToken split-flag-secret-11111 %s\n",
+			strings.Repeat("A", 120), strings.Repeat("B", 700))
+		// 2) --accessToken=<val> crossing split boundary.
+		fmt.Fprintf(os.Stdout, "%s --accessToken=split-eq-secret-22222 %s\n",
+			strings.Repeat("C", 118), strings.Repeat("D", 700))
+		// 3) Bare secret from cmd.Args embedded with NO spaces across split boundary.
+		fmt.Fprintf(os.Stdout, "%s%s%s\n",
+			strings.Repeat("E", 122), bareToken, strings.Repeat("F", 700))
+		// 4) JSON "access_token": "<val>" crossing split boundary.
+		fmt.Fprintf(os.Stdout, `%s {"access_token": "split-json-secret-33333"} %s`+"\n",
+			strings.Repeat("G", 116), strings.Repeat("H", 700))
+		// 5) Standalone JWT crossing split boundary.
+		fmt.Fprintf(os.Stdout, "%s %s %s\n",
+			strings.Repeat("I", 120), fakeJWT, strings.Repeat("J", 700))
+		// 6) Oversized non-whitespace token value larger than MaxLineBytes+holdback.
+		fmt.Fprintf(os.Stdout, "%s --accessToken=%s tail-ok\n",
+			strings.Repeat("K", 120), strings.Repeat("Z", 1200))
+		return 0
+
+	case "exit-with-grandchild":
+		exe, err := os.Executable()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "executable: %v\n", err)
+			return 2
+		}
+		child := exec.Command(exe)
+		child.Env = append(os.Environ(),
+			helperEnvKey+"=1",
+			helperModeKey+"=grandchild",
+		)
+		// Grandchild inherits stdout/stderr and keeps them open after parent exits.
+		child.Stdout = os.Stdout
+		child.Stderr = os.Stderr
+		if err := child.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "spawn grandchild: %v\n", err)
+			return 2
+		}
+		fmt.Fprintf(os.Stdout, "MAIN_EXITING %d\n", child.Process.Pid)
+		// Exit immediately without waiting for grandchild.
+		return 0
 
 	case "flood":
 		n, _ := strconv.Atoi(os.Getenv(helperLineKey))
@@ -349,34 +413,39 @@ func TestIntegrationRunnerMixedEncoding(t *testing.T) {
 	exe := testExe(t)
 	pub := newRecordingPublisher()
 
-	// Test fallback decoder recognizing T27's GBK bytes for "扬声器" (D1 EF C9 F9 C6 F7).
-	// Runs on all platforms (macOS, Linux, Windows) regardless of host locale.
+	// Realistic CP936-like fallback decoder:
+	//  - Decodes GBK "扬声器" (D1 EF C9 F9 C6 F7) and "一" (D2 BB).
+	//  - Deliberately ACCEPTS UTF-8 "正常" (E6 AD A3 E5 B8 B8) as GBK mojibake
+	//    "姝ｅ父" (just like real Windows CP936 does!) so this test proves
+	//    decodeLine preserves valid UTF-8 runs BEFORE invoking fallback.
 	gbkSpeaker := []byte{0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}
-	testGBKFallback := func(b []byte) (string, bool) {
-		if bytes.Equal(b, gbkSpeaker) {
-			return "扬声器", true
-		}
-		// Reject lines containing UTF-8 Chinese so mixed-segment decoding is exercised,
-		// while accepting pure ASCII + gbkSpeaker lines (simulating strict CP936).
-		if bytes.Contains(b, gbkSpeaker) {
-			replaced := bytes.ReplaceAll(b, gbkSpeaker, []byte("扬声器"))
-			// Check that everything outside gbkSpeaker was pure ASCII.
-			without := bytes.ReplaceAll(b, gbkSpeaker, nil)
-			allASCII := true
-			for _, c := range without {
-				if c >= utf8.RuneSelf {
-					allASCII = false
-					break
-				}
+	gbkYi := []byte{0xd2, 0xbb}
+	utf8Normal := []byte("正常")
+	realisticCP936 := func(b []byte) (string, bool) {
+		var out bytes.Buffer
+		for i := 0; i < len(b); {
+			switch {
+			case bytes.HasPrefix(b[i:], gbkSpeaker):
+				out.WriteString("扬声器")
+				i += len(gbkSpeaker)
+			case bytes.HasPrefix(b[i:], gbkYi):
+				out.WriteString("一")
+				i += len(gbkYi)
+			case bytes.HasPrefix(b[i:], utf8Normal):
+				// Real CP936 misinterprets UTF-8 "正常" as "姝ｅ父".
+				out.WriteString("姝ｅ父")
+				i += len(utf8Normal)
+			case b[i] < utf8.RuneSelf:
+				out.WriteByte(b[i])
+				i++
+			default:
+				return "", false
 			}
-			if allASCII {
-				return string(replaced), true
-			}
 		}
-		return "", false
+		return out.String(), true
 	}
 
-	r := NewRunner(pub, RunnerOptions{DecodeFallback: testGBKFallback})
+	r := NewRunner(pub, RunnerOptions{DecodeFallback: realisticCP936})
 	proc, _, err := r.Start(t.Context(), &Command{
 		Path: exe,
 		Env: []string{
@@ -404,11 +473,190 @@ func TestIntegrationRunnerMixedEncoding(t *testing.T) {
 	wantLines := []string{
 		"[21:45:15] [Render thread/INFO]: 启动成功 UTF-8",
 		"[21:45:16] [Render thread/INFO]: OpenAL Soft on 扬声器 (Realtek(R) Audio)",
-		"[日志] 设备: 扬声器",
+		"正常 扬声器",
+		"正常扬声器",
+		"扬声器正常",
+		"一扬声器",
 		"raw: \ufffd\ufffd end",
 	}
 	if !slices.Equal(lines, wantLines) {
 		t.Errorf("decoded lines:\n got: %q\nwant: %q", lines, wantLines)
+	}
+}
+
+func TestIntegrationLongLineRedactionAcrossSplits(t *testing.T) {
+	exe := testExe(t)
+	pub := newRecordingPublisher()
+	r := NewRunner(pub, RunnerOptions{MaxLineBytes: 128})
+
+	const (
+		bareSecret = "bare-split-secret-token-77777"
+		fakeJWT    = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJsb25nX2xpbmUifQ.sig_payload_99887766" // devflow:allow-secret
+	)
+	proc, _, err := r.Start(t.Context(), &Command{
+		Path: exe,
+		Args: []string{"--accessToken", bareSecret},
+		Env: []string{
+			helperEnvKey + "=1",
+			helperModeKey + "=long-secrets",
+		},
+	}, "LongSecrets")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := proc.Wait(); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+
+	var all strings.Builder
+	for _, ev := range pub.snapshot() {
+		if ev.Kind == event.GameLog && ev.Log != nil {
+			all.WriteString(ev.Log.Text)
+			all.WriteByte('\n')
+		}
+	}
+	got := all.String()
+
+	forbidden := []string{
+		"split-flag-secret-11111",
+		"split-eq-secret-22222",
+		bareSecret,
+		"split-json-secret-33333",
+		fakeJWT,
+		"sig_payload_99887766",
+		strings.Repeat("Z", 16),
+	}
+	for _, leak := range forbidden {
+		if strings.Contains(got, leak) {
+			t.Errorf("long-line split leaked secret fragment %q", leak)
+		}
+	}
+	if !strings.Contains(got, "tail-ok") {
+		t.Error("expected text after oversized redacted token (tail-ok) to still be delivered")
+	}
+}
+
+func TestIntegrationMainExitWhileGrandchildHoldsPipes(t *testing.T) {
+	runtime.GC()
+	baseline := runtime.NumGoroutine()
+
+	exe := testExe(t)
+	pub := newRecordingPublisher()
+	r := NewRunner(pub, RunnerOptions{ExitDrainTimeout: 100 * time.Millisecond})
+
+	proc, session, err := r.Start(t.Context(), &Command{
+		Path: exe,
+		Env: []string{
+			helperEnvKey + "=1",
+			helperModeKey + "=exit-with-grandchild",
+		},
+	}, "DetachedGrandchild")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	readyEv := pub.waitFor(t, "MAIN_EXITING log", func(ev event.Event) bool {
+		return ev.Kind == event.GameLog && ev.TaskID == session && ev.Log != nil && strings.HasPrefix(ev.Log.Text, "MAIN_EXITING ")
+	})
+	fields := strings.Fields(readyEv.Log.Text)
+	if len(fields) != 2 {
+		t.Fatalf("unexpected MAIN_EXITING line: %q", readyEv.Log.Text)
+	}
+	grandchildPID, err := strconv.Atoi(fields[1])
+	if err != nil || grandchildPID <= 0 {
+		t.Fatalf("invalid grandchild PID in %q: %v", readyEv.Log.Text, err)
+	}
+	t.Cleanup(func() {
+		killPIDForCleanup(grandchildPID)
+	})
+
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- proc.Wait() }()
+	select {
+	case waitErr := <-waitDone:
+		if waitErr != nil {
+			t.Fatalf("Wait() = %v, want nil (main exited 0)", waitErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait() blocked when grandchild held inherited pipes open")
+	}
+
+	evs := pub.snapshot()
+	if len(evs) < 3 {
+		t.Fatalf("got %d events, want at least 3: %+v", len(evs), evs)
+	}
+	if evs[0].Kind != event.GameStarted {
+		t.Errorf("first event = %+v, want GameStarted", evs[0])
+	}
+	last := evs[len(evs)-1]
+	if last.Kind != event.GameExited || last.TaskID != session || last.Message != "exit status 0" || last.Err != nil {
+		t.Fatalf("last event = %+v, want clean GameExited (exit status 0, Err=nil)", last)
+	}
+	for _, ev := range evs[1 : len(evs)-1] {
+		if ev.Kind != event.GameLog {
+			t.Errorf("unexpected non-GameLog event before GameExited: %+v", ev)
+		}
+	}
+
+	// Ensure no reader/monitor goroutines leaked after bounded pipe close.
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
+		if runtime.NumGoroutine() <= baseline+1 {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatalf("goroutine leak after bounded drain: baseline=%d current=%d", baseline, runtime.NumGoroutine())
+		}
+	}
+}
+
+type cancelOnNthErrCtx struct {
+	context.Context
+	failAt int
+	calls  int
+}
+
+func (c *cancelOnNthErrCtx) Err() error {
+	c.calls++
+	if c.calls >= c.failAt {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestRunnerPreStartCancelNoFDLeak(t *testing.T) {
+	before, ok := countOpenFDs(t)
+	if !ok {
+		t.Skip("FD counting not available on this platform")
+	}
+	r := NewRunner(nil, RunnerOptions{})
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+
+	for range 20 {
+		// 1) Cancelled before pipe creation.
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, _, _ = r.Start(ctx, &Command{Path: missing}, "cancelled-early")
+		// 2) Cancelled on the second ctx.Err() check AFTER both pipes are created.
+		lateCtx := &cancelOnNthErrCtx{Context: t.Context(), failAt: 2}
+		if _, _, err := r.Start(lateCtx, &Command{Path: missing}, "cancelled-late"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("late cancel Start = %v, want context.Canceled", err)
+		}
+		// 3) Start failure after pipes are created.
+		_, _, _ = r.Start(t.Context(), &Command{Path: missing}, "missing")
+	}
+
+	after, ok := countOpenFDs(t)
+	if !ok {
+		t.Skip("FD counting not available on this platform")
+	}
+	if after > before+4 {
+		t.Fatalf("file descriptor leak across pre-Start failures/cancellations: before=%d after=%d", before, after)
 	}
 }
 

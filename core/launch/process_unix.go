@@ -25,10 +25,11 @@ func prepareProcessTree() (*processTree, error) {
 	return &processTree{}, nil
 }
 
-func (pt *processTree) attach(pid int) {
+func (pt *processTree) attachAndResume(pid int) error {
 	if pt != nil {
 		pt.pgid = pid
 	}
+	return nil
 }
 
 func (pt *processTree) kill(cmd *exec.Cmd) error {
@@ -48,6 +49,14 @@ func (pt *processTree) kill(cmd *exec.Cmd) error {
 }
 
 func (pt *processTree) close() {}
+
+// closePipeReader closes the read end of an os.Pipe. On Unix, os.Pipe uses
+// Go's runtime netpoller, so Close wakes any blocked Read with os.ErrClosed.
+func closePipeReader(f *os.File) {
+	if f != nil {
+		_ = f.Close()
+	}
+}
 
 func defaultDecodeFallback([]byte) (string, bool) {
 	return "", false

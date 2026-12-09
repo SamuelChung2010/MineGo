@@ -13,12 +13,18 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/SamuelChung2010/MineGo/core/event"
 )
 
-const defaultMaxLineBytes = 64 * 1024
+const (
+	defaultMaxLineBytes     = 64 * 1024
+	defaultExitDrainTimeout = 250 * time.Millisecond
+	minRedactHoldback       = 512
+	maxRedactHoldback       = 32 * 1024
+)
 
 // runError is a typed failure returned by Runner.Start. It carries a stable
 // ErrorCode for task failures and never embeds command arguments or tokens.
@@ -64,6 +70,11 @@ type RunnerOptions struct {
 	// consecutive game.log events so a very long line never aborts reading.
 	// Zero or negative uses 64 KiB.
 	MaxLineBytes int
+	// ExitDrainTimeout bounds how long the runner waits for stdout/stderr
+	// pipes to close after the main game process exits (for example when a
+	// detached grandchild still holds inherited pipe handles open). Zero or
+	// negative uses 250 ms.
+	ExitDrainTimeout time.Duration
 }
 
 // NewRunner returns a Runner that starts game processes, streams redacted
@@ -87,24 +98,30 @@ func NewRunner(pub event.Publisher, opts RunnerOptions) Runner {
 	if maxLine <= 0 {
 		maxLine = defaultMaxLineBytes
 	}
+	drainTimeout := opts.ExitDrainTimeout
+	if drainTimeout <= 0 {
+		drainTimeout = defaultExitDrainTimeout
+	}
 	fallback := opts.DecodeFallback
 	if fallback == nil {
 		fallback = defaultDecodeFallback
 	}
 	return &runner{
-		pub:            pub,
-		clock:          clock,
-		decodeFallback: fallback,
-		maxLineBytes:   maxLine,
+		pub:              pub,
+		clock:            clock,
+		decodeFallback:   fallback,
+		maxLineBytes:     maxLine,
+		exitDrainTimeout: drainTimeout,
 	}
 }
 
 type runner struct {
-	pub            event.Publisher
-	clock          event.Clock
-	decodeFallback func([]byte) (string, bool)
-	maxLineBytes   int
-	nextID         atomic.Uint64
+	pub              event.Publisher
+	clock            event.Clock
+	decodeFallback   func([]byte) (string, bool)
+	maxLineBytes     int
+	exitDrainTimeout time.Duration
+	nextID           atomic.Uint64
 }
 
 // Start implements Runner.
@@ -122,6 +139,57 @@ func (r *runner) Start(ctx context.Context, cmd *Command, name string) (Process,
 		return nil, "", ErrInvalidCommand
 	}
 
+	// Create explicit os.Pipe pairs instead of exec.Cmd.StdoutPipe/StderrPipe so:
+	//  1. Every pre-Start error or cancellation closes all pipe ends immediately.
+	//  2. execCmd.Wait() can run independently of pipe draining when a descendant
+	//     still holds inherited stdout/stderr handles after the main process exits.
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		return nil, "", &runError{
+			code: "launch.start_failed",
+			msg:  "launch: stdout pipe",
+			err:  err,
+		}
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		_ = outR.Close()
+		_ = outW.Close()
+		return nil, "", &runError{
+			code: "launch.start_failed",
+			msg:  "launch: stderr pipe",
+			err:  err,
+		}
+	}
+
+	var tree *processTree
+	cleanupPreStart := func() {
+		_ = outR.Close()
+		_ = outW.Close()
+		_ = errR.Close()
+		_ = errW.Close()
+		if tree != nil {
+			tree.close()
+		}
+	}
+
+	tree, err = prepareProcessTree()
+	if err != nil {
+		cleanupPreStart()
+		return nil, "", &runError{
+			code: "launch.job_failed",
+			msg:  "launch: cannot guarantee process tree termination",
+			err:  err,
+		}
+	}
+
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			cleanupPreStart()
+			return nil, "", err
+		}
+	}
+
 	// Do not use exec.CommandContext: the game must outlive the launch task's ctx.
 	execCmd := exec.Command(cmd.Path, cmd.Args...)
 	if cmd.Dir != "" {
@@ -130,35 +198,12 @@ func (r *runner) Start(ctx context.Context, cmd *Command, name string) (Process,
 	if len(cmd.Env) > 0 {
 		execCmd.Env = append(os.Environ(), cmd.Env...)
 	}
+	execCmd.Stdout = outW
+	execCmd.Stderr = errW
 	configureProcessCmd(execCmd)
 
-	stdout, err := execCmd.StdoutPipe()
-	if err != nil {
-		return nil, "", &runError{
-			code: "launch.start_failed",
-			msg:  "launch: stdout pipe",
-			err:  err,
-		}
-	}
-	stderr, err := execCmd.StderrPipe()
-	if err != nil {
-		return nil, "", &runError{
-			code: "launch.start_failed",
-			msg:  "launch: stderr pipe",
-			err:  err,
-		}
-	}
-
-	tree, _ := prepareProcessTree()
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			tree.close()
-			return nil, "", err
-		}
-	}
-
 	if err := execCmd.Start(); err != nil {
-		tree.close()
+		cleanupPreStart()
 		return nil, "", &runError{
 			code: "launch.start_failed",
 			msg:  fmt.Sprintf("launch: start %q", cmd.Path),
@@ -166,8 +211,24 @@ func (r *runner) Start(ctx context.Context, cmd *Command, name string) (Process,
 		}
 	}
 
+	// Parent no longer needs the write ends; closing them ensures EOF when the
+	// child (and any descendants) exit.
+	_ = outW.Close()
+	_ = errW.Close()
+
 	pid := execCmd.Process.Pid
-	tree.attach(pid)
+	if err := tree.attachAndResume(pid); err != nil {
+		_ = execCmd.Process.Kill()
+		_ = execCmd.Wait()
+		tree.close()
+		_ = outR.Close()
+		_ = errR.Close()
+		return nil, "", &runError{
+			code: "launch.job_failed",
+			msg:  "launch: cannot guarantee process tree termination",
+			err:  err,
+		}
+	}
 
 	sessionID := "g" + strconv.FormatUint(r.nextID.Add(1), 10)
 	redactor := newLineRedactor(extractSecrets(cmd))
@@ -192,24 +253,50 @@ func (r *runner) Start(ctx context.Context, cmd *Command, name string) (Process,
 	pipesWG.Add(2)
 	go func() {
 		defer pipesWG.Done()
-		r.streamOutput(stdout, sessionID, name, event.Info, true, redactor)
+		r.streamOutput(outR, sessionID, name, event.Info, true, redactor)
 	}()
 	go func() {
 		defer pipesWG.Done()
-		r.streamOutput(stderr, sessionID, name, event.Error, false, redactor)
+		r.streamOutput(errR, sessionID, name, event.Error, false, redactor)
+	}()
+
+	pipesDone := make(chan struct{})
+	go func() {
+		pipesWG.Wait()
+		close(pipesDone)
 	}()
 
 	go func() {
-		// Drain both pipes before calling cmd.Wait (required by os/exec) and
-		// before publishing game.exited so no game.log arrives after exit.
-		pipesWG.Wait()
+		// Wait for the main game process independently of pipe EOF so Wait()
+		// cannot hang indefinitely if a detached grandchild keeps stdout/stderr open.
 		waitErr := execCmd.Wait()
 
 		p.mu.Lock()
 		p.exited = true
-		p.tree.close()
 		wasKilled := p.killed
 		p.mu.Unlock()
+
+		// Give pipe readers a bounded window to drain any final buffered output
+		// from the exited game, then force-close readers if a descendant still
+		// holds the pipes open. Always wait for pipesDone before publishing
+		// game.exited so no game.log can arrive after game.exited.
+		drainTimer := time.NewTimer(r.exitDrainTimeout)
+		select {
+		case <-pipesDone:
+			drainTimer.Stop()
+			p.mu.Lock()
+			p.tree.close()
+			p.mu.Unlock()
+			closePipeReader(outR)
+			closePipeReader(errR)
+		case <-drainTimer.C:
+			p.mu.Lock()
+			p.tree.close()
+			p.mu.Unlock()
+			closePipeReader(outR)
+			closePipeReader(errR)
+			<-pipesDone
+		}
 
 		msg, errInfo := exitEventInfo(execCmd.ProcessState, waitErr, wasKilled)
 		r.pub.Publish(event.Event{
@@ -308,13 +395,17 @@ func (r *runner) streamOutput(
 	redactor lineRedactor,
 ) {
 	br := bufio.NewReaderSize(pipe, r.maxLineBytes)
-	var line []byte
-	var carry []byte
+	holdback := max(redactor.maxSecretLen+64, minRedactHoldback)
+	if holdback > maxRedactHoldback {
+		holdback = maxRedactHoldback
+	}
 
-	emit := func(raw []byte) {
-		raw = bytes.TrimSuffix(raw, []byte{'\r'})
-		text := decodeLine(raw, r.decodeFallback)
-		text = redactor.redact(text)
+	var rawLine []byte
+	var rawCarry []byte
+	var textPending string
+	var inRedactedToken bool
+
+	publishText := func(text string) {
 		lvl := defaultLevel
 		if inferLevel {
 			lvl = inferLogLevel(text, defaultLevel)
@@ -332,58 +423,149 @@ func (r *runner) streamOutput(
 		})
 	}
 
+	publishChunked := func(text string) {
+		if len(text) <= r.maxLineBytes {
+			publishText(text)
+			return
+		}
+		for len(text) > 0 {
+			if len(text) <= r.maxLineBytes {
+				publishText(text)
+				return
+			}
+			cut := utf8SafeStringSplit(text[:r.maxLineBytes])
+			if cut == 0 {
+				cut = r.maxLineBytes
+			}
+			publishText(text[:cut])
+			text = text[cut:]
+		}
+	}
+
+	appendDecoded := func(chunk string) {
+		if inRedactedToken {
+			idx := strings.IndexFunc(chunk, func(c rune) bool {
+				return c < utf8.RuneSelf && isTokenDelimiter(byte(c))
+			})
+			if idx < 0 {
+				// Still inside an oversized redacted token value; discard safely.
+				return
+			}
+			inRedactedToken = false
+			chunk = chunk[idx:]
+		}
+		textPending += chunk
+	}
+
+	flushLongPending := func() {
+		for len(textPending) >= r.maxLineBytes+holdback {
+			maxCut := len(textPending) - holdback
+			minCut := min(r.maxLineBytes/2, maxCut)
+			if cut, ok := splitSafeRedactionCut(textPending, minCut, maxCut); ok {
+				publishChunked(redactor.redact(textPending[:cut]))
+				textPending = textPending[cut:]
+				continue
+			}
+			// No safe delimiter in range: check if a sensitive flag/key leads
+			// into an oversized non-whitespace token value.
+			if hdr, ok := findOversizedSensitiveValue(textPending); ok {
+				publishChunked(redactor.redact(hdr) + Redacted)
+				textPending = ""
+				inRedactedToken = true
+				return
+			}
+			// Giant non-whitespace run without a sensitive flag prefix: redact
+			// the entire buffer (which contains any secret up to holdback bytes
+			// crossing the split point) and emit only the safe prefix.
+			redacted := redactor.redact(textPending)
+			if len(redacted) <= holdback {
+				textPending = redacted
+				return
+			}
+			limit := min(r.maxLineBytes, len(redacted)-holdback)
+			cut := utf8SafeStringSplit(redacted[:limit])
+			if cut == 0 {
+				cut = limit
+			}
+			publishText(redacted[:cut])
+			textPending = redacted[cut:]
+		}
+	}
+
+	flushLineEnd := func() {
+		if inRedactedToken {
+			inRedactedToken = false
+			if textPending == "" {
+				return
+			}
+		}
+		publishChunked(redactor.redact(textPending))
+		textPending = ""
+	}
+
 	for {
 		frag, err := br.ReadSlice('\n')
 		if len(frag) > 0 {
-			if len(carry) > 0 {
-				line = append(line, carry...)
-				carry = carry[:0]
+			if len(rawCarry) > 0 {
+				rawLine = append(rawLine, rawCarry...)
+				rawCarry = rawCarry[:0]
 			}
-			line = append(line, frag...)
+			rawLine = append(rawLine, frag...)
 		}
 
 		if err == nil {
 			// Complete line ending with '\n'.
-			emit(line[:len(line)-1])
-			line = line[:0]
+			trimmed := bytes.TrimSuffix(rawLine[:len(rawLine)-1], []byte{'\r'})
+			if textPending == "" && !inRedactedToken {
+				// Fast path for normal lines (< maxLineBytes): decode, redact, publish.
+				publishChunked(redactor.redact(decodeLine(trimmed, r.decodeFallback)))
+			} else {
+				appendDecoded(decodeLine(trimmed, r.decodeFallback))
+				flushLineEnd()
+			}
+			rawLine = rawLine[:0]
 			continue
 		}
 
 		if errors.Is(err, bufio.ErrBufferFull) {
-			if len(line) >= r.maxLineBytes {
-				splitAt := utf8SafeSplit(line)
-				emit(line[:splitAt])
-				if splitAt < len(line) {
-					carry = append(carry[:0], line[splitAt:]...)
+			if len(rawLine) >= r.maxLineBytes {
+				splitAt := utf8SafeSplit(rawLine)
+				appendDecoded(decodeLine(rawLine[:splitAt], r.decodeFallback))
+				if splitAt < len(rawLine) {
+					rawCarry = append(rawCarry[:0], rawLine[splitAt:]...)
 				}
-				line = line[:0]
+				rawLine = rawLine[:0]
+				flushLongPending()
 			}
 			continue
 		}
 
-		// EOF or pipe read error: flush any trailing partial line without '\n'.
-		if len(carry) > 0 {
-			line = append(line, carry...)
-			carry = carry[:0]
+		// EOF or pipe closed/error: flush any trailing partial line without '\n'.
+		if len(rawCarry) > 0 {
+			rawLine = append(rawLine, rawCarry...)
+			rawCarry = rawCarry[:0]
 		}
-		if len(line) > 0 {
-			if line[len(line)-1] == '\n' {
-				line = line[:len(line)-1]
+		if len(rawLine) > 0 {
+			if rawLine[len(rawLine)-1] == '\n' {
+				rawLine = rawLine[:len(rawLine)-1]
 			}
-			emit(line)
+			rawLine = bytes.TrimSuffix(rawLine, []byte{'\r'})
+			appendDecoded(decodeLine(rawLine, r.decodeFallback))
+		}
+		if len(textPending) > 0 {
+			flushLineEnd()
 		}
 		return
 	}
 }
 
 // utf8SafeSplit returns an index <= len(b) that avoids splitting a valid
-// multi-byte UTF-8 sequence at the end of a long line chunk.
+// multi-byte UTF-8 sequence at the end of a long byte chunk.
 func utf8SafeSplit(b []byte) int {
 	n := len(b)
 	if n <= 4 {
 		return n
 	}
-	// Check up to the last 3 bytes for an incomplete UTF-8 rune start.
 	for back := 1; back <= 3 && back < n; back++ {
 		if utf8.RuneStart(b[n-back]) {
 			if !utf8.FullRune(b[n-back:]) {
@@ -395,10 +577,27 @@ func utf8SafeSplit(b []byte) int {
 	return n
 }
 
+func utf8SafeStringSplit(s string) int {
+	n := len(s)
+	if n <= 4 {
+		return n
+	}
+	for back := 1; back <= 3 && back < n; back++ {
+		if utf8.RuneStart(s[n-back]) {
+			if !utf8.FullRuneInString(s[n-back:]) {
+				return n - back
+			}
+			return n
+		}
+	}
+	return n
+}
+
 // decodeLine converts a raw output line to a valid UTF-8 string. Valid UTF-8
-// passes through untouched; invalid UTF-8 is decoded as a whole with fallback
-// first (preserving code pages like GBK on Windows, audit T27), and otherwise
-// decoded segment by segment with invalid bytes replaced by U+FFFD.
+// lines pass through unchanged. On mixed lines (audit T27), valid UTF-8 runs
+// are preserved before decoding non-UTF-8 spans with fallback, so a system
+// code page like CP936 cannot misinterpret valid UTF-8 text (such as "正常")
+// as code-page characters.
 func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 	if len(raw) == 0 {
 		return ""
@@ -406,15 +605,7 @@ func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 	if utf8.Valid(raw) {
 		return string(raw)
 	}
-	if fallback != nil {
-		if s, ok := fallback(raw); ok && utf8.ValidString(s) {
-			return s
-		}
-	}
-	return decodeMixedSegments(raw, fallback)
-}
 
-func decodeMixedSegments(raw []byte, fallback func([]byte) (string, bool)) string {
 	var b strings.Builder
 	b.Grow(len(raw))
 
@@ -428,35 +619,88 @@ func decodeMixedSegments(raw []byte, fallback func([]byte) (string, bool)) strin
 			b.Write(raw[start:i])
 			continue
 		}
-		r, size := utf8.DecodeRune(raw[i:])
-		if r != utf8.RuneError || size > 1 {
-			b.WriteRune(r)
-			i += size
-			continue
-		}
-		// Collect a contiguous span of non-UTF-8 bytes until the next ASCII or
-		// valid multi-byte UTF-8 rune.
-		start := i
-		i++
-		for i < len(raw) && raw[i] >= utf8.RuneSelf {
-			r2, s2 := utf8.DecodeRune(raw[i:])
-			if r2 != utf8.RuneError || s2 > 1 {
+
+		// Scan a valid multi-byte UTF-8 run starting at i.
+		j := i
+		all3Plus := true
+		for j < len(raw) && raw[j] >= utf8.RuneSelf {
+			r, size := utf8.DecodeRune(raw[j:])
+			if r == utf8.RuneError && size == 1 {
 				break
 			}
-			i++
+			if size < 3 {
+				all3Plus = false
+			}
+			j += size
 		}
-		span := raw[start:i]
+
+		// Case 1: The entire contiguous non-ASCII run is valid UTF-8.
+		if j > i && (j == len(raw) || raw[j] < utf8.RuneSelf) {
+			b.Write(raw[i:j])
+			i = j
+			continue
+		}
+		// Case 2: Valid 3/4-byte UTF-8 prefix immediately adjacent to code-page bytes.
+		if j > i && all3Plus {
+			b.Write(raw[i:j])
+			i = j
+			continue
+		}
+
+		// Case 3: Non-UTF-8 code-page span. Include a DBCS trail byte in 0x40..0x7E
+		// when the span has an odd byte count, and stop before a trailing clean
+		// 3/4-byte UTF-8 run on an even boundary.
+		start := i
+		end := start
+		for end < len(raw) {
+			if raw[end] < utf8.RuneSelf {
+				if (end-start)%2 == 1 && raw[end] >= 0x40 && raw[end] <= 0x7E {
+					end++
+					continue
+				}
+				break
+			}
+			if end > start && (end-start)%2 == 0 && startsClean3PlusUTF8(raw[end:]) {
+				break
+			}
+			end++
+		}
+
+		span := raw[start:end]
 		if fallback != nil {
 			if s, ok := fallback(span); ok && utf8.ValidString(s) {
 				b.WriteString(s)
+				i = end
 				continue
 			}
 		}
-		for range len(span) {
-			b.WriteRune(utf8.RuneError)
+		for k := 0; k < len(span); {
+			r, size := utf8.DecodeRune(span[k:])
+			if r == utf8.RuneError && size == 1 {
+				b.WriteRune(utf8.RuneError)
+				k++
+			} else {
+				b.WriteRune(r)
+				k += size
+			}
 		}
+		i = end
 	}
 	return b.String()
+}
+
+// startsClean3PlusUTF8 reports whether b starts with one or more valid
+// 3- or 4-byte UTF-8 runes continuing cleanly to an ASCII byte or EOF.
+func startsClean3PlusUTF8(b []byte) bool {
+	k := 0
+	for k < len(b) && b[k] >= utf8.RuneSelf {
+		r, size := utf8.DecodeRune(b[k:])
+		if (r == utf8.RuneError && size == 1) || size < 3 {
+			return false
+		}
+		k += size
+	}
+	return k > 0 && (k == len(b) || b[k] < utf8.RuneSelf)
 }
 
 func inferLogLevel(text string, fallback event.Level) event.Level {

@@ -4,6 +4,7 @@ package launch
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"syscall"
@@ -13,13 +14,18 @@ import (
 const (
 	// createNoWindow suppresses the console window when launching javaw.exe /
 	// java.exe on Windows (audit T25).
-	createNoWindow = 0x08000000
+	createNoWindow  = 0x08000000
+	createSuspended = 0x00000004
 
 	processTerminate = 0x0001
 	processSetQuota  = 0x0100
 
 	jobObjectExtendedLimitInformationClass = 9
 	jobObjectLimitKillOnJobClose           = 0x00002000
+
+	th32csSnapThread    = 0x00000004
+	threadSuspendResume = 0x0002
+	invalidHandleValue  = ^uintptr(0)
 
 	cpACP              = 0
 	cpOEMCP            = 1
@@ -33,6 +39,11 @@ var (
 	procSetInformationJobObject  = kernel32.NewProc("SetInformationJobObject")
 	procAssignProcessToJobObject = kernel32.NewProc("AssignProcessToJobObject")
 	procTerminateJobObject       = kernel32.NewProc("TerminateJobObject")
+	procCreateToolhelp32Snapshot = kernel32.NewProc("CreateToolhelp32Snapshot")
+	procThread32First            = kernel32.NewProc("Thread32First")
+	procThread32Next             = kernel32.NewProc("Thread32Next")
+	procOpenThread               = kernel32.NewProc("OpenThread")
+	procResumeThread             = kernel32.NewProc("ResumeThread")
 	procMultiByteToWideChar      = kernel32.NewProc("MultiByteToWideChar")
 	procGetACP                   = kernel32.NewProc("GetACP")
 	procGetOEMCP                 = kernel32.NewProc("GetOEMCP")
@@ -72,13 +83,26 @@ type jobObjectExtendedLimitInformation struct {
 	PeakJobMemoryUsed     uintptr
 }
 
-// configureProcessCmd hides the console window on Windows (audit T25).
+// threadEntry32 matches Win32 THREADENTRY32 (28 bytes).
+type threadEntry32 struct {
+	Size           uint32
+	Usage          uint32
+	ThreadID       uint32
+	OwnerProcessID uint32
+	BasePri        int32
+	DeltaPri       int32
+	Flags          uint32
+}
+
+// configureProcessCmd hides the console window (audit T25) and starts the
+// primary thread suspended so the process can be assigned to a Job Object
+// before it executes any instruction or spawns child processes.
 // CREATE_BREAKAWAY_FROM_JOB is deliberately omitted so nested Job Objects work
 // inside CI runners and Windows 8+ environments.
 func configureProcessCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
-		CreationFlags: createNoWindow,
+		CreationFlags: createNoWindow | createSuspended,
 	}
 }
 
@@ -87,43 +111,91 @@ type processTree struct {
 }
 
 func prepareProcessTree() (*processTree, error) {
-	r1, _, _ := procCreateJobObjectW.Call(0, 0)
+	r1, _, callErr := procCreateJobObjectW.Call(0, 0)
 	if r1 == 0 {
-		return &processTree{}, nil
+		return nil, fmt.Errorf("create Windows job object: %w", callErr)
 	}
 	job := syscall.Handle(r1)
 	var info jobObjectExtendedLimitInformation
 	info.BasicLimitInformation.LimitFlags = jobObjectLimitKillOnJobClose
-	r2, _, _ := procSetInformationJobObject.Call(
+	r2, _, callErr := procSetInformationJobObject.Call(
 		uintptr(job),
 		uintptr(jobObjectExtendedLimitInformationClass),
 		uintptr(unsafe.Pointer(&info)),
 		unsafe.Sizeof(info),
 	)
 	if r2 == 0 {
-		// Even without KILL_ON_JOB_CLOSE, TerminateJobObject still terminates
-		// the process tree; keep the job handle.
+		_ = syscall.CloseHandle(job)
+		return nil, fmt.Errorf("configure Windows job object: %w", callErr)
 	}
 	return &processTree{job: job}, nil
 }
 
-func (pt *processTree) attach(pid int) {
-	if pt == nil || pt.job == 0 || pid <= 0 {
-		return
+// attachAndResume assigns the suspended process to the Job Object and then
+// resumes its primary thread. If either step fails, an error is returned so
+// Runner.Start terminates the suspended process and reports that process-tree
+// termination cannot be guaranteed.
+func (pt *processTree) attachAndResume(pid int) error {
+	if pt == nil || pt.job == 0 {
+		return errors.New("Windows job object is not initialized")
+	}
+	if pid <= 0 {
+		return fmt.Errorf("invalid process ID %d", pid)
 	}
 	hProc, err := syscall.OpenProcess(processSetQuota|processTerminate, false, uint32(pid))
 	if err != nil {
-		// Process may have exited before we could attach; fall back cleanly.
-		pt.close()
-		return
+		return fmt.Errorf("open process %d for job assignment: %w", pid, err)
 	}
 	defer syscall.CloseHandle(hProc)
-	r1, _, _ := procAssignProcessToJobObject.Call(uintptr(pt.job), uintptr(hProc))
+
+	r1, _, callErr := procAssignProcessToJobObject.Call(uintptr(pt.job), uintptr(hProc))
 	if r1 == 0 {
-		// Assignment failed (e.g., process already exited or restricted job);
-		// close the job handle so kill falls back to cmd.Process.Kill.
-		pt.close()
+		return fmt.Errorf("assign process %d to Windows job object: %w", pid, callErr)
 	}
+	if err := resumeProcessThreads(uint32(pid)); err != nil {
+		return fmt.Errorf("resume process %d after job assignment: %w", pid, err)
+	}
+	return nil
+}
+
+func resumeProcessThreads(pid uint32) error {
+	snap, _, callErr := procCreateToolhelp32Snapshot.Call(uintptr(th32csSnapThread), 0)
+	if snap == invalidHandleValue || snap == 0 {
+		return fmt.Errorf("create thread snapshot: %w", callErr)
+	}
+	defer syscall.CloseHandle(syscall.Handle(snap))
+
+	var te threadEntry32
+	te.Size = uint32(unsafe.Sizeof(te))
+	r1, _, callErr := procThread32First.Call(snap, uintptr(unsafe.Pointer(&te)))
+	if r1 == 0 {
+		return fmt.Errorf("enumerate first thread: %w", callErr)
+	}
+
+	resumed := 0
+	for {
+		if te.OwnerProcessID == pid {
+			hThread, _, openErr := procOpenThread.Call(uintptr(threadSuspendResume), 0, uintptr(te.ThreadID))
+			if hThread == 0 {
+				return fmt.Errorf("open thread %d: %w", te.ThreadID, openErr)
+			}
+			prev, _, resErr := procResumeThread.Call(hThread)
+			_ = syscall.CloseHandle(syscall.Handle(hThread))
+			if prev == ^uintptr(0) {
+				return fmt.Errorf("resume thread %d: %w", te.ThreadID, resErr)
+			}
+			resumed++
+		}
+		te.Size = uint32(unsafe.Sizeof(te))
+		next, _, _ := procThread32Next.Call(snap, uintptr(unsafe.Pointer(&te)))
+		if next == 0 {
+			break
+		}
+	}
+	if resumed == 0 {
+		return fmt.Errorf("no threads found for suspended process %d", pid)
+	}
+	return nil
 }
 
 func (pt *processTree) kill(cmd *exec.Cmd) error {
@@ -146,6 +218,12 @@ func (pt *processTree) close() {
 	if pt != nil && pt.job != 0 {
 		_ = syscall.CloseHandle(pt.job)
 		pt.job = 0
+	}
+}
+
+func closePipeReader(f *os.File) {
+	if f != nil {
+		_ = f.Close()
 	}
 }
 
