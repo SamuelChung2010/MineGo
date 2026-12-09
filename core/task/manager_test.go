@@ -391,32 +391,61 @@ func TestHowTasksEnd(t *testing.T) {
 		}
 		panicked := rec.of(ids[4])
 		if len(panicked) != 3 || panicked[1].Kind != event.TaskLog || panicked[1].Log.Level != event.Error ||
-			!strings.Contains(panicked[1].Log.Text, "goroutine ") {
+			!strings.Contains(panicked[1].Log.Text, "manager_test.go:") {
 			t.Errorf("panic events: %q", describeAll(panicked))
 		}
 		checkEvents(t, rec)
 	})
 }
 
+// secretArg is a number a task passes to a function that panics. A Go
+// traceback prints the argument words it finds on the stack (here
+// explode(0x7e57ab1e)), so the published stack must not come from one.
+const secretArg = 0x7e57ab1e
+
+//go:noinline
+func pause() {}
+
+//go:noinline
+func explode(n int) int {
+	pause() // n is live across the call, so it is spilled to the stack
+	if n != 0 {
+		panic("boom")
+	}
+	return n
+}
+
 // NewManager: a panic value may hold anything, so neither the TaskLog line
 // with the stack nor the TaskFailed error (nor Wait's error) shows it, only
-// its type.
+// its type; the stack lists functions, files and lines, not arguments.
 func TestPanicValueIsNotPublished(t *testing.T) {
 	const secret = "s3cr3t-token"
-	for _, value := range []any{"refresh_token=" + secret, fmt.Errorf("password %s rejected", secret)} {
-		t.Run(fmt.Sprintf("%T", value), func(t *testing.T) {
+	cases := []struct {
+		name  string
+		value any // what fn panics with
+		fn    task.Func
+		frame string // a function the stack must list
+	}{
+		{"string", "", func(task.Handle) error { panic("refresh_token=" + secret) }, "TestPanicValueIsNotPublished"},
+		{"error", errors.New(""), func(task.Handle) error { panic(errors.New("password " + secret + " rejected")) },
+			"TestPanicValueIsNotPublished"},
+		{"argument", "", func(task.Handle) error { return fmt.Errorf("%d", explode(secretArg)) }, "task_test.explode"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rec := &recorder{}
 				m := task.NewManager(rec, task.Options{Clock: newClock()})
-				id := m.Start("panics", func(task.Handle) error { panic(value) })
+				id := m.Start("panics", c.fn)
 				err := m.Wait(context.Background(), id)
-				summary := fmt.Sprintf("task panicked (value of type %T)", value)
+				summary := fmt.Sprintf("task panicked (value of type %T)", c.value)
 				if err == nil || err.Error() != summary {
 					t.Fatalf("Wait = %v, want %q", err, summary)
 				}
 				evs := rec.of(id)
 				if len(evs) != 3 || evs[1].Kind != event.TaskLog || evs[1].Log.Level != event.Error ||
-					!strings.HasPrefix(evs[1].Log.Text, summary+"\n") || !strings.Contains(evs[1].Log.Text, "goroutine ") {
+					!strings.HasPrefix(evs[1].Log.Text, summary+"\n") || !strings.Contains(evs[1].Log.Text, c.frame) ||
+					!strings.Contains(evs[1].Log.Text, "manager_test.go:") {
 					t.Fatalf("panic events: %q", describeAll(evs))
 				}
 				if last := evs[2]; last.Kind != event.TaskFailed || last.Err == nil ||
@@ -428,8 +457,8 @@ func TestPanicValueIsNotPublished(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if strings.Contains(string(data), secret) {
-						t.Fatalf("event shows the panic value: %s", data)
+					if s := strings.ToLower(string(data)); strings.Contains(s, secret) || strings.Contains(s, "7e57ab1e") {
+						t.Fatalf("event shows the panic value or an argument: %s", data)
 					}
 				}
 			})

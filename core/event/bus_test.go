@@ -599,16 +599,20 @@ func TestSeqTimeAndJSON(t *testing.T) {
 	})
 }
 
-// Rule: events are plain values a front end may keep. Each subscription
-// keeps its own copy of what Log and Err point to: a producer may reuse
-// them once Publish returns, and a subscriber that changes its batch
-// changes nobody else's.
+// Rule: events are plain values a front end may keep. The bus copies what
+// Log and Err point to: a producer may reuse them once Publish returns, an
+// event a Filter kept does not change afterwards, and a subscriber that
+// changes its batch changes nobody else's.
 func TestPayloadsAreCopied(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clk := newFakeClock()
 		bus := event.NewBus(event.BusOptions{Clock: clk})
 		defer bus.Close()
-		s1 := bus.Subscribe(event.SubscribeOptions{})
+		var kept []event.Event
+		s1 := bus.Subscribe(event.SubscribeOptions{Filter: func(e event.Event) bool {
+			kept = append(kept, e)
+			return true
+		}})
 		defer s1.Close()
 		s2 := bus.Subscribe(event.SubscribeOptions{})
 		defer s2.Close()
@@ -622,15 +626,17 @@ func TestPayloadsAreCopied(t *testing.T) {
 
 		step(clk, 100*time.Millisecond)
 		b1, b2 := ready(t, s1), ready(t, s2)
-		for _, b := range [][]event.Event{b1, b2} {
+		for _, b := range [][]event.Event{kept, b1, b2} {
 			if b[0].Log.Text != "first" || b[1].Err.Code != "x.first" || b[1].Err.Message != "first" {
-				t.Fatalf("the producer's reuse changed a pending batch: %q, %+v", b[0].Log.Text, *b[1].Err)
+				t.Fatalf("the producer's reuse changed a kept or pending event: %q, %+v", b[0].Log.Text, *b[1].Err)
 			}
 		}
 		b1[0].Log.Text = "changed"
 		b1[1].Err.Message = "changed"
-		if b2[0].Log.Text != "first" || b2[1].Err.Message != "first" {
-			t.Fatalf("one subscriber's change reached another: %q, %+v", b2[0].Log.Text, *b2[1].Err)
+		for _, b := range [][]event.Event{kept, b2} {
+			if b[0].Log.Text != "first" || b[1].Err.Message != "first" {
+				t.Fatalf("one subscriber's change reached another event: %q, %+v", b[0].Log.Text, *b[1].Err)
+			}
 		}
 	})
 }

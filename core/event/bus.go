@@ -32,11 +32,13 @@ type BusOptions struct {
 // Interval has passed since Subscribe; each later batch waits until Interval
 // has passed since the previous one was received.
 //
-// Each subscription keeps its own copy of the LogLine and ErrorInfo an
-// event points to, so a producer may reuse them once Publish returns, and a
-// subscriber owns the batches it receives. Filter runs while the bus is
-// locked and sees the producer's values: it must not change them or call
-// the bus (or anything that publishes).
+// Publish copies the LogLine and ErrorInfo an event points to, so the
+// producer may reuse them once Publish returns, and every batch gets copies
+// of its own, so a subscriber owns the batches it receives. Filter runs
+// while the bus is locked; it may keep the event it gets, which the bus
+// never changes, but must not change what it points to (the filters of all
+// subscriptions see the same copy) or call the bus (or anything that
+// publishes).
 //
 // Close sends every subscription its pending events at once, closes its
 // channel and returns when every subscription's goroutine has exited, also
@@ -68,6 +70,7 @@ type bus struct {
 }
 
 func (b *bus) Publish(e Event) {
+	e = own(e) // the producer may reuse what Log and Err point to
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -168,7 +171,7 @@ func (s *subscription) add(e Event) {
 	wasEmpty := len(s.events) == 0 && len(s.progress) == 0
 	switch e.Kind {
 	case TaskProgress:
-		s.progress[e.TaskID] = own(e)
+		s.progress[e.TaskID] = e
 	case TaskLog, GameLog:
 		if s.logs[e.TaskID] >= s.maxLogs {
 			s.events[s.lastLog[e.TaskID]].Dropped += 1 + e.Dropped
@@ -176,9 +179,9 @@ func (s *subscription) add(e Event) {
 		}
 		s.logs[e.TaskID]++
 		s.lastLog[e.TaskID] = len(s.events)
-		s.events = append(s.events, own(e))
+		s.events = append(s.events, e)
 	default: // lifecycle and unknown kinds: never coalesced or dropped
-		s.events = append(s.events, own(e))
+		s.events = append(s.events, e)
 	}
 	if wasEmpty {
 		select {
@@ -188,8 +191,10 @@ func (s *subscription) add(e Event) {
 	}
 }
 
-// own returns e with its own copies of the values Log and Err point to, so
-// that neither the producer nor another subscriber can change them.
+// own returns e with its own copies of the values Log and Err point to.
+// Publish calls it so that the producer cannot change a pending event, and
+// take so that no subscriber can change another's batch (or what a Filter
+// kept).
 func own(e Event) Event {
 	if e.Log != nil {
 		l := *e.Log
@@ -204,7 +209,8 @@ func own(e Event) Event {
 
 func (s *subscription) emptyLocked() bool { return len(s.events) == 0 && len(s.progress) == 0 }
 
-// take empties the pending batch and returns it in Seq order.
+// take empties the pending batch and returns it in Seq order, with copies
+// of the payloads the pending events share with other subscriptions.
 func (s *subscription) take() []Event {
 	s.bus.mu.Lock()
 	events := s.events
@@ -218,6 +224,12 @@ func (s *subscription) take() []Event {
 	clear(s.lastLog)
 	s.bus.mu.Unlock()
 
+	for i := range events {
+		events[i] = own(events[i])
+	}
+	for i := range progress {
+		progress[i] = own(progress[i])
+	}
 	if len(progress) == 0 {
 		return events
 	}

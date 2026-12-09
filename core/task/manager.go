@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime/debug"
+	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,10 +65,10 @@ const (
 // error in its error's chain that has that method (errors.As), else
 // "task.failed"; Retryable likewise comes from a Retryable() bool method.
 // A panic in a Func ends its task as Failed with code "task.panic"; the
-// stack goes to a TaskLog line first. The panic value may hold anything, so
-// neither that line, nor the error, nor Wait's error shows it, only its
-// type: events must not carry secrets (AGENTS.md §7), and a Go stack shows
-// frames and argument words, never string contents.
+// stack goes to a TaskLog line first, as functions, files and lines. Events
+// must not carry secrets (AGENTS.md §7), and a panic value or a function's
+// arguments may hold anything, so neither that line, nor the error, nor
+// Wait's error shows them: only the type of the panic value.
 //
 // A task cancelled before its Func runs ends as Cancelled without running
 // it; its Wait error is context.Canceled. Handle.Run must be called before
@@ -362,10 +363,30 @@ func (n *node) run(fn Func) error {
 func (n *node) call(fn Func) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = &panicError{typ: fmt.Sprintf("%T", v), stack: debug.Stack()}
+			err = &panicError{typ: fmt.Sprintf("%T", v), stack: callers(3)}
 		}
 	}()
 	return fn(n)
+}
+
+// callers lists the calling goroutine's stack, from the frame skip names
+// (as in runtime.Callers), as "function\n\tfile:line" lines. Unlike a Go
+// traceback (debug.Stack) it shows no argument words: they can be any value
+// a function was passed.
+func callers(skip int) string {
+	pcs := make([]uintptr, 64)
+	n := runtime.Callers(skip, pcs)
+	var b strings.Builder
+	frames := runtime.CallersFrames(pcs[:n])
+	for more := n > 0; more; {
+		var f runtime.Frame
+		f, more = frames.Next()
+		fmt.Fprintf(&b, "%s\n\t%s:%d\n", f.Function, f.File, f.Line)
+	}
+	if n == len(pcs) {
+		b.WriteString("...\n")
+	}
+	return b.String()
 }
 
 // finish publishes n's terminal event and releases its context.
@@ -383,7 +404,7 @@ func (n *node) finish(err error) {
 	n.mu.Lock()
 	if pe := (*panicError)(nil); errors.As(err, &pe) {
 		n.publishLocked(event.Event{Kind: event.TaskLog, Log: &event.LogLine{
-			Level: event.Error, Source: "task", Text: fmt.Sprintf("%s\n%s", pe.Error(), pe.stack),
+			Level: event.Error, Source: "task", Text: pe.Error() + "\n" + pe.stack,
 		}})
 	}
 	n.state = state
@@ -498,10 +519,11 @@ func copyErrorInfo(e *event.ErrorInfo) *event.ErrorInfo {
 }
 
 // panicError is a panic in a Func, recovered. It keeps the type of the
-// panic value, not the value (see NewManager).
+// panic value, not the value, and a stack without arguments (see
+// NewManager).
 type panicError struct {
 	typ   string
-	stack []byte
+	stack string
 }
 
 func (e *panicError) Error() string     { return "task panicked (value of type " + e.typ + ")" }
