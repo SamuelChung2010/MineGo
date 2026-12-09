@@ -137,7 +137,7 @@ func (m *Model) homePage() {
 				Label("启动游戏").
 				Style(primaryLaunchBtnStyle).
 				Disabled(func() bool {
-					return isLaunching.Get() || len(m.instances.Get()) == 0
+					return isLaunching.Get() || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get()
 				}).
 				OnClick(m.startLaunch)
 
@@ -203,6 +203,10 @@ func (m *Model) homePage() {
 }
 
 func (m *Model) startLaunch() {
+	if m.api != nil && !m.settingsLoaded.Peek() {
+		m.launchNotice.Set("正在加载配置，请稍候再启动")
+		return
+	}
 	name := strings.TrimSpace(m.offlineName.Peek())
 	if name == "" {
 		m.launchNotice.Set("请输入离线玩家名后再启动")
@@ -214,6 +218,10 @@ func (m *Model) startLaunch() {
 		return
 	}
 	seq := m.beginLaunchAttempt()
+	if prev := m.lastLaunchTaskID.Peek(); prev != "" {
+		delete(m.launchRecords, prev)
+	}
+	m.launchPending = true
 	m.launchNotice.Set("")
 	m.launchDetail.Set("")
 	m.lastLaunchTaskID.Set("")
@@ -221,27 +229,34 @@ func (m *Model) startLaunch() {
 	m.launchStatus.Set("正在保存配置并启动：" + inst.Name)
 
 	if m.api == nil {
+		m.launchPending = false
 		return
 	}
 	st := m.buildSettingsFromSignals()
+	setSeq, _, setCancel := m.beginSettingsOp(nil)
 	post := m.getPost()
 	if post == nil {
+		defer setCancel()
 		if err := m.api.SaveSettings(st); err != nil {
+			m.launchPending = false
 			m.launchState.Set("failed")
 			m.launchStatus.Set("启动失败：保存配置失败")
 			m.launchNotice.Set("保存配置失败：" + err.Error())
 			m.launchDetail.Set(err.Error())
 			return
 		}
-		m.bumpConfigSeq()
-		m.baseSettings = st
+		if !m.isStaleSettings(setSeq) {
+			m.baseSettings = st
+		}
 		id := m.api.Launch(inst.ID)
+		m.launchPending = false
 		m.lastLaunchTaskID.Set(string(id))
 		m.syncLaunchFromRecord(string(id))
 		return
 	}
 
-	go func(api core.API, cfg settings.Settings, instID string, attempt uint64) {
+	go func(api core.API, cfg settings.Settings, instID string, attempt, sSeq uint64) {
+		defer setCancel()
 		err := api.SaveSettings(cfg)
 		if !m.isLaunchActive(attempt) {
 			return
@@ -251,6 +266,7 @@ func (m *Model) startLaunch() {
 				if !m.isLaunchActive(attempt) {
 					return
 				}
+				m.launchPending = false
 				m.launchState.Set("failed")
 				m.launchStatus.Set("启动失败：保存配置失败")
 				m.launchNotice.Set("保存配置失败：" + err.Error())
@@ -268,20 +284,24 @@ func (m *Model) startLaunch() {
 				api.Cancel(id)
 				return
 			}
-			m.bumpConfigSeq()
-			m.baseSettings = cfg
+			if !m.isStaleSettings(sSeq) {
+				m.baseSettings = cfg
+			}
+			m.launchPending = false
 			m.lastLaunchTaskID.Set(string(id))
 			m.syncLaunchFromRecord(string(id))
 		})
-	}(m.api, st, inst.ID, seq)
+	}(m.api, st, inst.ID, seq, setSeq)
 }
 
 func (m *Model) cancelLaunch() {
 	m.markLaunchCancelled()
+	m.launchPending = false
 	if id := m.lastLaunchTaskID.Peek(); id != "" {
 		m.cancelTask(id)
 		return
 	}
+	clear(m.launchRecords)
 	m.launchState.Set("cancelled")
 	m.launchStatus.Set("启动已取消")
 	m.launchDetail.Set("")

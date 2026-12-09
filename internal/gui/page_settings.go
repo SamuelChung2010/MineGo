@@ -17,7 +17,9 @@ func (m *Model) settingsPage() {
 			ui.Text("配置游戏目录、Java 运行时、内存分配与网络代理").Style(mutedStyle)
 		})
 		ui.Button("重置").OnClick(m.reloadSettings)
-		ui.PrimaryButton("保存设置").OnClick(m.saveSettings)
+		ui.PrimaryButton("保存设置").
+			Disabled(func() bool { return !m.settingsLoaded.Get() }).
+			OnClick(m.saveSettings)
 	})
 
 	// Feedback notice banner.
@@ -134,24 +136,24 @@ func (m *Model) reloadSettings() {
 		return
 	}
 	post := m.getPost()
+	seq, _, cancel := m.beginSettingsOp(nil)
 	if post == nil {
-		m.bumpConfigSeq()
-		if st, err := m.api.Settings(); err == nil {
+		defer cancel()
+		if st, err := m.api.Settings(); err == nil && !m.isStaleSettings(seq) {
 			m.applySettingsToSignals(st)
 			m.settingsNotice.Set("已恢复当前设置")
 			m.settingsNoticeError.Set(false)
 		}
 		return
 	}
-	seq, _, cancel := m.beginConfigRefresh(nil)
 	go func() {
 		defer cancel()
 		st, err := m.api.Settings()
-		if m.isStaleConfig(seq) {
+		if m.isStaleSettings(seq) {
 			return
 		}
 		post(func() {
-			if m.isStaleConfig(seq) {
+			if m.isStaleSettings(seq) {
 				return
 			}
 			if err != nil {
@@ -167,35 +169,44 @@ func (m *Model) reloadSettings() {
 }
 
 func (m *Model) saveSettings() {
-	if m.api == nil {
+	if m.api == nil || !m.settingsLoaded.Peek() {
 		return
 	}
 	st := m.buildSettingsFromSignals()
+	seq, _, cancel := m.beginSettingsOp(nil)
 	post := m.getPost()
 	if post == nil {
+		defer cancel()
 		if err := m.api.SaveSettings(st); err != nil {
 			m.settingsNotice.Set("保存失败：" + err.Error())
 			m.settingsNoticeError.Set(true)
 			return
 		}
-		m.bumpConfigSeq()
-		m.baseSettings = st
-		m.settingsNotice.Set("设置已保存")
-		m.settingsNoticeError.Set(false)
+		if !m.isStaleSettings(seq) {
+			m.baseSettings = st
+			m.settingsNotice.Set("设置已保存")
+			m.settingsNoticeError.Set(false)
+		}
 		return
 	}
-	go func(cfg settings.Settings) {
+	go func(cfg settings.Settings, opSeq uint64) {
+		defer cancel()
 		err := m.api.SaveSettings(cfg)
+		if m.isStaleSettings(opSeq) {
+			return
+		}
 		post(func() {
+			if m.isStaleSettings(opSeq) {
+				return
+			}
 			if err != nil {
 				m.settingsNotice.Set("保存失败：" + err.Error())
 				m.settingsNoticeError.Set(true)
 				return
 			}
-			m.bumpConfigSeq()
 			m.baseSettings = cfg
 			m.settingsNotice.Set("设置已保存")
 			m.settingsNoticeError.Set(false)
 		})
-	}(st)
+	}(st, seq)
 }

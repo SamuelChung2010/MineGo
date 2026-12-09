@@ -72,13 +72,11 @@ type launchRecord struct {
 	detail string
 }
 
-type configSnapshot struct {
-	hasSettings bool
-	settings    settings.Settings
-	hasJavas    bool
-	javas       []java.Runtime
-	hasTasks    bool
-	tasks       []task.Info
+type runtimeSnapshot struct {
+	hasJavas bool
+	javas    []java.Runtime
+	hasTasks bool
+	tasks    []task.Info
 }
 
 type catalogSnapshot struct {
@@ -97,11 +95,22 @@ type Model struct {
 	postMu sync.Mutex
 	post   func(func())
 
-	// Independent refresh channels so a partial catalog refresh (versions &
-	// instances) never cancels or discards the initial settings/Java/tasks load.
-	configMu     sync.Mutex
-	configSeq    uint64
-	configCancel context.CancelFunc
+	ctxMu   sync.Mutex
+	baseCtx context.Context
+
+	// Independent refresh channels:
+	// - settingsMu guards Settings load/reload/save.
+	// - runtimeMu guards JavaRuntimes & Tasks so saving settings never cancels
+	//   or discards a slower initial Java scan or task snapshot.
+	// - catalogMu guards Versions & Instances so manual catalog refresh never
+	//   cancels settings or runtime loads.
+	settingsMu     sync.Mutex
+	settingsSeq    uint64
+	settingsCancel context.CancelFunc
+
+	runtimeMu     sync.Mutex
+	runtimeSeq    uint64
+	runtimeCancel context.CancelFunc
 
 	catalogMu     sync.Mutex
 	catalogSeq    uint64
@@ -116,12 +125,15 @@ type Model struct {
 	baseSettings        settings.Settings
 	settingsLoadedOnce  bool
 	preferredInstanceID string
-	// Main-thread-only per-task launch progress records so events arriving
-	// before lastLaunchTaskID is posted are not missed.
+	// Main-thread-only per-task launch progress records (bounded to active/recent
+	// launch tasks only) so events arriving before lastLaunchTaskID is posted are
+	// not missed.
+	launchPending bool
 	launchRecords map[string]launchRecord
 
-	page  *ui.Signal[string]
-	tasks *ui.Store[[]TaskRow]
+	page           *ui.Signal[string]
+	tasks          *ui.Store[[]TaskRow]
+	settingsLoaded *ui.Signal[bool]
 
 	// Home page state.
 	instances          *ui.Signal[[]instance.Instance]
@@ -160,11 +172,12 @@ type Model struct {
 // that only exercise Apply.
 func NewModel(api core.API) *Model {
 	return &Model{
-		api:           api,
-		baseSettings:  settings.Settings{Schema: settings.SchemaVersion, DownloadSource: "official"},
-		launchRecords: make(map[string]launchRecord),
-		page:          ui.NewSignal(PageHome),
-		tasks:         ui.NewStore([]TaskRow(nil)),
+		api:            api,
+		baseSettings:   settings.Settings{Schema: settings.SchemaVersion, DownloadSource: "official"},
+		launchRecords:  make(map[string]launchRecord),
+		page:           ui.NewSignal(PageHome),
+		tasks:          ui.NewStore([]TaskRow(nil)),
+		settingsLoaded: ui.NewSignal(api == nil),
 
 		instances:          ui.NewSignalFunc([]instance.Instance(nil), nil),
 		selectedInstanceID: ui.NewSignal(""),
@@ -228,40 +241,70 @@ func (m *Model) clearPost() {
 	m.postMu.Unlock()
 }
 
-func (m *Model) beginConfigRefresh(parent context.Context) (uint64, context.Context, context.CancelFunc) {
-	if parent == nil {
-		parent = context.Background()
+func (m *Model) setBaseContext(ctx context.Context) {
+	if ctx == nil {
+		return
 	}
-	m.configMu.Lock()
-	defer m.configMu.Unlock()
-	m.configSeq++
-	if m.configCancel != nil {
-		m.configCancel()
+	m.ctxMu.Lock()
+	m.baseCtx = ctx
+	m.ctxMu.Unlock()
+}
+
+func (m *Model) baseContext() context.Context {
+	m.ctxMu.Lock()
+	ctx := m.baseCtx
+	m.ctxMu.Unlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+func (m *Model) beginSettingsOp(parent context.Context) (uint64, context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = m.baseContext()
+	}
+	m.settingsMu.Lock()
+	defer m.settingsMu.Unlock()
+	m.settingsSeq++
+	if m.settingsCancel != nil {
+		m.settingsCancel()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	m.configCancel = cancel
-	return m.configSeq, ctx, cancel
+	m.settingsCancel = cancel
+	return m.settingsSeq, ctx, cancel
 }
 
-func (m *Model) bumpConfigSeq() {
-	m.configMu.Lock()
-	defer m.configMu.Unlock()
-	m.configSeq++
-	if m.configCancel != nil {
-		m.configCancel()
-		m.configCancel = nil
+func (m *Model) isStaleSettings(seq uint64) bool {
+	m.settingsMu.Lock()
+	defer m.settingsMu.Unlock()
+	return seq != m.settingsSeq
+}
+
+func (m *Model) beginRuntimeRefresh(parent context.Context) (uint64, context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = m.baseContext()
 	}
+	m.runtimeMu.Lock()
+	defer m.runtimeMu.Unlock()
+	m.runtimeSeq++
+	if m.runtimeCancel != nil {
+		m.runtimeCancel()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	m.runtimeCancel = cancel
+	return m.runtimeSeq, ctx, cancel
 }
 
-func (m *Model) isStaleConfig(seq uint64) bool {
-	m.configMu.Lock()
-	defer m.configMu.Unlock()
-	return seq != m.configSeq
+func (m *Model) isStaleRuntime(seq uint64) bool {
+	m.runtimeMu.Lock()
+	defer m.runtimeMu.Unlock()
+	return seq != m.runtimeSeq
 }
 
 func (m *Model) beginCatalogRefresh(parent context.Context) (uint64, context.Context, context.CancelFunc) {
 	if parent == nil {
-		parent = context.Background()
+		parent = m.baseContext()
 	}
 	m.catalogMu.Lock()
 	defer m.catalogMu.Unlock()
@@ -306,40 +349,65 @@ func (m *Model) LoadSync(ctx context.Context) {
 	if m.api == nil {
 		return
 	}
-	cfgSeq, cfgCtx, cfgCancel := m.beginConfigRefresh(ctx)
-	defer cfgCancel()
+	m.setBaseContext(ctx)
+	setSeq, _, setCancel := m.beginSettingsOp(ctx)
+	defer setCancel()
+	rtSeq, rtCtx, rtCancel := m.beginRuntimeRefresh(ctx)
+	defer rtCancel()
 	catSeq, catCtx, catCancel := m.beginCatalogRefresh(ctx)
 	defer catCancel()
 
-	cfgSnap := m.fetchConfigSnapshot(cfgCtx)
-	catSnap := m.fetchCatalogSnapshot(catCtx)
-	if !m.isStaleConfig(cfgSeq) {
-		m.applyConfigSnapshot(cfgSnap)
+	if st, err := m.api.Settings(); err == nil && !m.isStaleSettings(setSeq) {
+		m.applySettingsToSignals(st)
 	}
+	rtSnap := m.fetchRuntimeSnapshot(rtCtx)
+	if !m.isStaleRuntime(rtSeq) {
+		m.applyRuntimeSnapshot(rtSnap)
+	}
+	catSnap := m.fetchCatalogSnapshot(catCtx)
 	if !m.isStaleCatalog(catSeq) {
 		m.applyCatalogSnapshot(catSnap)
 	}
 }
 
-// RefreshAsync loads Core's settings/Java/tasks and versions/instances off the
-// main thread in two independent channels so a later partial catalog refresh
-// never cancels or discards the initial settings load.
+// RefreshAsync loads Settings, Java/Tasks, and Versions/Instances off the main
+// thread in three independent channels:
+//   - Settings applies immediately without waiting for JavaRuntimes disk scans.
+//   - Saving settings never cancels or discards a pending JavaRuntimes/Tasks load.
+//   - Manual catalog refreshes never cancel Settings or JavaRuntimes/Tasks loads.
 func (m *Model) RefreshAsync(ctx context.Context, post func(func())) {
 	if m.api == nil || post == nil {
 		return
 	}
-	cfgSeq, cfgCtx, cfgCancel := m.beginConfigRefresh(ctx)
+	m.setBaseContext(ctx)
+
+	setSeq, setCtx, setCancel := m.beginSettingsOp(ctx)
 	go func() {
-		defer cfgCancel()
-		snap := m.fetchConfigSnapshot(cfgCtx)
-		if cfgCtx.Err() != nil || m.isStaleConfig(cfgSeq) {
+		defer setCancel()
+		st, err := m.api.Settings()
+		if err != nil || setCtx.Err() != nil || m.isStaleSettings(setSeq) {
 			return
 		}
 		post(func() {
-			if m.isStaleConfig(cfgSeq) {
+			if m.isStaleSettings(setSeq) {
 				return
 			}
-			m.applyConfigSnapshot(snap)
+			m.applySettingsToSignals(st)
+		})
+	}()
+
+	rtSeq, rtCtx, rtCancel := m.beginRuntimeRefresh(ctx)
+	go func() {
+		defer rtCancel()
+		snap := m.fetchRuntimeSnapshot(rtCtx)
+		if rtCtx.Err() != nil || m.isStaleRuntime(rtSeq) {
+			return
+		}
+		post(func() {
+			if m.isStaleRuntime(rtSeq) {
+				return
+			}
+			m.applyRuntimeSnapshot(snap)
 		})
 	}()
 
@@ -360,9 +428,9 @@ func (m *Model) RefreshAsync(ctx context.Context, post func(func())) {
 }
 
 // refreshVersionsAndInstancesAsync refreshes versions and instances off the
-// main thread (for example after an install task succeeds or user clicks
-// refresh). Older in-flight catalog refreshes are cancelled and discarded,
-// while initial settings/Java/tasks loads remain unaffected.
+// main thread using the window's base context so closing the window cancels
+// in-flight refreshes. Older in-flight catalog refreshes are cancelled and
+// discarded, while settings and runtime loads remain unaffected.
 func (m *Model) refreshVersionsAndInstancesAsync() {
 	if m.api == nil {
 		return
@@ -371,7 +439,7 @@ func (m *Model) refreshVersionsAndInstancesAsync() {
 	if post == nil {
 		return
 	}
-	seq, reqCtx, cancel := m.beginCatalogRefresh(context.Background())
+	seq, reqCtx, cancel := m.beginCatalogRefresh(m.baseContext())
 	go func() {
 		defer cancel()
 		snap := m.fetchCatalogSnapshot(reqCtx)
@@ -387,12 +455,8 @@ func (m *Model) refreshVersionsAndInstancesAsync() {
 	}()
 }
 
-func (m *Model) fetchConfigSnapshot(ctx context.Context) configSnapshot {
-	var snap configSnapshot
-	if st, err := m.api.Settings(); err == nil {
-		snap.hasSettings = true
-		snap.settings = st
-	}
+func (m *Model) fetchRuntimeSnapshot(ctx context.Context) runtimeSnapshot {
+	var snap runtimeSnapshot
 	if javas, err := m.api.JavaRuntimes(ctx); err == nil {
 		snap.hasJavas = true
 		snap.javas = javas
@@ -417,10 +481,7 @@ func (m *Model) fetchCatalogSnapshot(ctx context.Context) catalogSnapshot {
 	return snap
 }
 
-func (m *Model) applyConfigSnapshot(snap configSnapshot) {
-	if snap.hasSettings {
-		m.applySettingsToSignals(snap.settings)
-	}
+func (m *Model) applyRuntimeSnapshot(snap runtimeSnapshot) {
 	if snap.hasJavas {
 		m.javaRuntimes.Set(snap.javas)
 	}
@@ -483,6 +544,7 @@ func (m *Model) pruneInstallingTasks(doneIDs map[string]struct{}) {
 func (m *Model) applySettingsToSignals(st settings.Settings) {
 	firstLoad := !m.settingsLoadedOnce
 	m.settingsLoadedOnce = true
+	m.settingsLoaded.Set(true)
 	m.baseSettings = st
 	m.preferredInstanceID = st.SelectedInstance
 	m.gameRoot.Set(st.GameRoot)
@@ -643,14 +705,24 @@ func (m *Model) Apply(batch []event.Event) {
 		}
 	})
 
-	if len(finishedTaskIDs) > 0 {
-		m.pruneInstallingTasks(finishedTaskIDs)
+	// Record per-task launch progress only for active/pending launch tasks (not
+	// install tasks) so launchRecords stays bounded even after many installs.
+	installingIDs := make(map[string]struct{})
+	for _, tid := range m.installingByVersion.Peek() {
+		installingIDs[tid] = struct{}{}
 	}
-
-	// Record per-task launch progress so events arriving before lastLaunchTaskID
-	// is posted can still be synced immediately.
 	for _, e := range batch {
 		if e.TaskID == "" || e.ParentID != "" {
+			continue
+		}
+		if _, isInstall := installingIDs[e.TaskID]; isInstall {
+			continue
+		}
+		isGameEvent := e.Kind == event.GameStarted || e.Kind == event.GameLog || e.Kind == event.GameExited
+		if e.TaskID != lastLaunchID && !m.launchPending && !isGameEvent {
+			if e.Kind == event.TaskFinished || e.Kind == event.TaskFailed || e.Kind == event.TaskCancelled {
+				delete(m.launchRecords, e.TaskID)
+			}
 			continue
 		}
 		rec := m.launchRecords[e.TaskID]
@@ -705,10 +777,20 @@ func (m *Model) Apply(batch []event.Event) {
 		default:
 			continue
 		}
-		m.launchRecords[e.TaskID] = rec
 		if e.TaskID == lastLaunchID {
 			m.applyLaunchRecord(rec)
+			if e.Kind == event.TaskFinished || e.Kind == event.TaskFailed || e.Kind == event.TaskCancelled {
+				delete(m.launchRecords, e.TaskID)
+			} else {
+				m.launchRecords[e.TaskID] = rec
+			}
+		} else {
+			m.launchRecords[e.TaskID] = rec
 		}
+	}
+
+	if len(finishedTaskIDs) > 0 {
+		m.pruneInstallingTasks(finishedTaskIDs)
 	}
 
 	if shouldRefreshCatalog {
@@ -729,6 +811,15 @@ func (m *Model) applyLaunchRecord(rec launchRecord) {
 func (m *Model) syncLaunchFromRecord(taskID string) {
 	if rec, ok := m.launchRecords[taskID]; ok {
 		m.applyLaunchRecord(rec)
+		if rec.state == "succeeded" || rec.state == "failed" || rec.state == "cancelled" {
+			delete(m.launchRecords, taskID)
+		}
+	}
+	// Prune any stale non-current entries once the launch task ID is known.
+	for id := range m.launchRecords {
+		if id != taskID {
+			delete(m.launchRecords, id)
+		}
 	}
 }
 

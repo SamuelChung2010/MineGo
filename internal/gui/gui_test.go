@@ -13,6 +13,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/settings"
@@ -1135,6 +1136,243 @@ func TestDuplicateInstanceNameCollidingWithFormattedID(t *testing.T) {
 	wrapped.lastInstID.Unlock()
 	if gotID != "inst-c" {
 		t.Fatalf("launched = %q, want inst-c", gotID)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+// --- Regression tests for Claude's third-round review findings ---
+
+type gatedBootstrapAPI struct {
+	core.API
+	releaseSettings chan struct{}
+	releaseJavas    chan struct{}
+	saveCalls       atomic.Int32
+	launchCalls     atomic.Int32
+}
+
+func (g *gatedBootstrapAPI) Settings() (settings.Settings, error) {
+	if g.releaseSettings != nil {
+		<-g.releaseSettings
+	}
+	return g.API.Settings()
+}
+
+func (g *gatedBootstrapAPI) JavaRuntimes(ctx context.Context) ([]java.Runtime, error) {
+	if g.releaseJavas != nil {
+		select {
+		case <-g.releaseJavas:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return g.API.JavaRuntimes(ctx)
+}
+
+func (g *gatedBootstrapAPI) SaveSettings(s settings.Settings) error {
+	g.saveCalls.Add(1)
+	return g.API.SaveSettings(s)
+}
+
+func (g *gatedBootstrapAPI) Launch(instanceID string) task.ID {
+	g.launchCalls.Add(1)
+	return g.API.Launch(instanceID)
+}
+
+// Claude P1 blocker:
+//  1. Before initial Settings finishes loading, Launch and Save Settings are disabled
+//     and cannot overwrite persisted settings with default values.
+//  2. Settings applies independently of slow JavaRuntimes disk scans; launching while
+//     JavaRuntimes is still scanning preserves real settings AND does not cancel the
+//     in-flight JavaRuntimes load.
+func TestSlowJavaRuntimesDoesNotOverwriteSettingsOnLaunchOrSave(t *testing.T) {
+	initial := &settings.Settings{
+		Schema:           settings.SchemaVersion,
+		GameRoot:         "G:/Saved",
+		DownloadSource:   "official",
+		Language:         "zh-CN",
+		Network:          netx.Config{ProxyMode: netx.ProxySystem, UserAgent: "MineGo-Test/1.0"},
+		MaxMemoryMB:      6144,
+		SelectedInstance: "inst-1.21.4",
+		OfflineName:      "PlayerOne",
+	}
+	fc := fakecore.New(fakecore.Options{
+		ManualStep:      true,
+		InitialSettings: initial,
+	})
+	api := &gatedBootstrapAPI{
+		API:             fc,
+		releaseSettings: make(chan struct{}),
+		releaseJavas:    make(chan struct{}),
+	}
+	m := NewModel(api)
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	m.RefreshAsync(ctx, m.Post)
+
+	// Wait until Instances loaded while Settings and JavaRuntimes are still blocked.
+	waitUntil(t, tt, "instances loaded before settings", func() bool {
+		return tt.HasText("原版 1.21.4")
+	})
+
+	// Launch button must be disabled before Settings loads (clicking must not save or launch).
+	if a, ok := tt.AccessByRole(ui.RoleButton, "启动游戏"); !ok || !a.Disabled {
+		t.Fatalf("expected Launch button disabled before settings load, got ok=%v info=%+v", ok, a)
+	}
+	_ = tt.Click("启动游戏")
+	if api.saveCalls.Load() != 0 || api.launchCalls.Load() != 0 {
+		t.Fatalf("SaveSettings/Launch ran before settings loaded: saves=%d launches=%d", api.saveCalls.Load(), api.launchCalls.Load())
+	}
+
+	// Settings page Save button must also be disabled before Settings loads.
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := tt.AccessByRole(ui.RoleButton, "保存设置"); !ok || !a.Disabled {
+		t.Fatalf("expected Save Settings button disabled before settings load, got ok=%v info=%+v", ok, a)
+	}
+
+	// Release Settings while JavaRuntimes is STILL blocked.
+	close(api.releaseSettings)
+	waitUntil(t, tt, "settings applied independently of slow JavaRuntimes", func() bool {
+		return m.settingsLoaded.Peek() && m.gameRoot.Peek() == "G:/Saved"
+	})
+
+	// Launch from Home while JavaRuntimes is STILL blocked: real settings must be preserved.
+	if err := tt.Click("启动"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "launch succeeded with preserved settings", func() bool {
+		return api.launchCalls.Load() == 1
+	})
+
+	got, err := fc.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GameRoot != "G:/Saved" || got.OfflineName != "PlayerOne" || got.MaxMemoryMB != 6144 || got.Network.UserAgent != "MineGo-Test/1.0" {
+		t.Fatalf("saved settings overwritten with defaults: %+v", got)
+	}
+
+	// Now unblock JavaRuntimes: launching/saving must NOT have cancelled it, so Java 21 appears.
+	close(api.releaseJavas)
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "JavaRuntimes still delivered after launch save", func() bool {
+		return tt.HasText("Java 21")
+	})
+
+	assertCleanTester(t, tt)
+}
+
+type orderedSaveAPI struct {
+	core.API
+	mu           sync.Mutex
+	calls        int
+	firstStarted chan struct{}
+	releaseFirst chan struct{}
+}
+
+func (o *orderedSaveAPI) SaveSettings(s settings.Settings) error {
+	o.mu.Lock()
+	o.calls++
+	call := o.calls
+	o.mu.Unlock()
+	if call == 1 {
+		select {
+		case o.firstStarted <- struct{}{}:
+		default:
+		}
+		<-o.releaseFirst
+	}
+	return o.API.SaveSettings(s)
+}
+
+// Claude suggestion #4: An earlier slow SaveSettings returning after a newer
+// SaveSettings must not overwrite baseSettings with older values.
+func TestStaleAsyncSaveDoesNotOverwriteNewerBaseSettings(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	api := &orderedSaveAPI{
+		API:          fc,
+		firstStarted: make(chan struct{}, 1),
+		releaseFirst: make(chan struct{}),
+	}
+	m := NewModel(api)
+	m.LoadSync(context.Background())
+
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Trigger save #1 (slow) with E:/First.
+	clearAndType(t, tt, "游戏目录路径", "E:/First")
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-api.firstStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first SaveSettings")
+	}
+
+	// Trigger save #2 (fast) with F:/Second.
+	clearAndType(t, tt, "游戏目录路径", "F:/Second")
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "second save applied", func() bool {
+		return m.baseSettings.GameRoot == "F:/Second"
+	})
+
+	// Unblock save #1; its stale completion must NOT overwrite baseSettings.
+	close(api.releaseFirst)
+	for range 25 {
+		tt.Frame()
+		runtime.Gosched()
+	}
+	if m.baseSettings.GameRoot != "F:/Second" {
+		t.Fatalf("stale save overwrote baseSettings.GameRoot = %q, want F:/Second", m.baseSettings.GameRoot)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+// Claude suggestion #2: Install tasks must not accumulate in launchRecords.
+func TestLaunchRecordsBoundedAcrossInstalls(t *testing.T) {
+	fc, m, tt := newWiredTestHarness(t, fakecore.Options{})
+
+	if err := tt.Click("版本"); err != nil {
+		t.Fatal(err)
+	}
+	for _, ver := range []string{"1.12.2", "1.19.4", "1.21.1"} {
+		if err := tt.Click("安装 " + ver); err != nil {
+			t.Fatalf("click install %s: %v", ver, err)
+		}
+		for fc.StepAll() > 0 {
+		}
+		waitUntil(t, tt, ver+" installed", func() bool {
+			_, ok := tt.Find("启动 " + ver)
+			return ok
+		})
+	}
+	if got := len(m.launchRecords); got != 0 {
+		t.Errorf("launchRecords leaked %d entries for install tasks: %+v", got, m.launchRecords)
 	}
 
 	assertCleanTester(t, tt)

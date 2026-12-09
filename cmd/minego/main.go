@@ -1,8 +1,8 @@
 // Command minego is MineGo Launcher, the desktop app.
 //
-// Task #4 wires the PCL-style MyGo native UI to an in-memory Fake Core
-// (internal/gui/fakecore) so every page can be exercised and verified before
-// real Core is wired in (#11).
+// Task #4 wires the PCL-style MyGo native UI unconditionally to the in-memory
+// Fake Core (internal/gui/fakecore) because real Core is not wired yet; task
+// #11 will wire real Core by default and turn Fake Core into an opt-in switch.
 //
 // Build and run with the MyGo CLI that go.mod pins:
 //
