@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -546,6 +547,121 @@ func TestNewLoadsSettingsFromReadOnlyDir(t *testing.T) {
 	}
 	if got.OfflineName != "ReadOnly" {
 		t.Errorf("OfflineName = %q, want ReadOnly", got.OfflineName)
+	}
+}
+
+type gatingTransport struct {
+	next        http.RoundTripper
+	gateURL     string
+	gated       atomic.Bool
+	released    atomic.Bool
+	entered     chan struct{}
+	release     chan struct{}
+	bypassedErr atomic.Bool
+}
+
+func (g *gatingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.String() == g.gateURL {
+		if g.gated.CompareAndSwap(false, true) {
+			close(g.entered)
+			<-g.release
+		} else if !g.released.Load() {
+			g.bypassedErr.Store(true)
+		}
+	} else if g.gated.Load() && !g.released.Load() {
+		g.bypassedErr.Store(true)
+	}
+	return g.next.RoundTrip(r)
+}
+
+// Regression test for PR #34 re-review: switching GameRoot A -> B -> A while
+// an install for A is in flight must keep A's per-root install lock so a
+// second install on A waits instead of racing on .incomplete.
+func TestInstallKeepsRootLockAcrossGameRootSwitch(t *testing.T) {
+	w := newFakeWorld(t)
+	gate := &gatingTransport{
+		next:    w.client.Transport,
+		gateURL: w.release.JSON.URL,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	deps := testDeps(t)
+	deps.HTTP = &http.Client{Transport: gate}
+
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := record(t, s)
+	ctx := t.Context()
+
+	rootA := filepath.Join(t.TempDir(), "root-a")
+	rootB := filepath.Join(t.TempDir(), "root-b")
+
+	setRoot := func(root string) {
+		t.Helper()
+		cfg, err := s.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.GameRoot = root
+		if err := s.SaveSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setRoot(rootA)
+	id1 := s.Install(w.release.ID)
+
+	// Wait until install #1 holds rootA's lock, created .incomplete, and is
+	// paused fetching the version JSON.
+	select {
+	case <-gate.entered:
+	case <-time.After(waitTimeout):
+		t.Fatal("timed out waiting for install #1 to reach version JSON fetch")
+	}
+
+	// Switch GameRoot A -> B -> A while install #1 is paused.
+	setRoot(rootB)
+	setRoot(rootA)
+
+	// Start install #2 for the same version on rootA and wait until it enters
+	// Install (Stage == "plan", right before lockRoot).
+	id2 := s.Install(w.release.ID)
+	rec.waitFor(t, "install #2 entering plan stage", func(ev event.Event) bool {
+		return ev.TaskID == string(id2) && ev.Kind == event.TaskProgress && ev.Stage == "plan"
+	})
+
+	// Release install #1 and wait for both installs to finish.
+	gate.released.Store(true)
+	close(gate.release)
+
+	end1 := rec.waitEnd(t, id1)
+	end2 := rec.waitEnd(t, id2)
+	if last := end1[len(end1)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install #1 ended with %s: %+v", last.Kind, last.Err)
+	}
+	if last := end2[len(end2)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install #2 ended with %s: %+v", last.Kind, last.Err)
+	}
+	if err := s.tasks.Wait(ctx, id1); err != nil {
+		t.Fatalf("install #1 Wait: %v", err)
+	}
+	if err := s.tasks.Wait(ctx, id2); err != nil {
+		t.Fatalf("install #2 Wait: %v", err)
+	}
+	if gate.bypassedErr.Load() {
+		t.Fatal("install #2 sent HTTP requests while install #1 still held rootA's lock")
+	}
+
+	list, err := s.Versions(ctx)
+	if err != nil {
+		t.Fatalf("Versions: %v", err)
+	}
+	if !slices.ContainsFunc(list.Installed, func(iv meta.InstalledVersion) bool {
+		return iv.ID == w.release.ID && iv.Complete
+	}) {
+		t.Errorf("Installed = %+v, want %s complete", list.Installed, w.release.ID)
 	}
 }
 

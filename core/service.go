@@ -85,6 +85,7 @@ type service struct {
 	// javas discovers local and MineGo-managed Java runtimes and installs
 	// Mojang's official runtimes through downloads and client.
 	javas     java.Manager
+	installer install.Installer
 	settings  settings.Store
 	instances instance.Store
 	accounts  account.Store
@@ -100,11 +101,11 @@ type service struct {
 	mu sync.RWMutex
 	// versions fetches Mojang's version manifest with client and caches it
 	// under Paths.Cache (meta/), so a restart or GameRoot change within the
-	// manifest's TTL makes no request. Replaced together with installer when
-	// SaveSettings changes GameRoot.
-	versions  meta.Repository
-	installer install.Installer
-	gameRoot  string
+	// manifest's TTL makes no request. Replaced when SaveSettings changes
+	// GameRoot; installer stays a single instance reading through
+	// dynamicVersionRepo so its per-root lock table is preserved.
+	versions meta.Repository
+	gameRoot string
 	// pendingSettingsErr holds a settings.ErrCorrupt encountered during
 	// newService so the first Settings() call can surface it to the caller
 	// while Core continues with defaults.
@@ -175,7 +176,7 @@ func newService(deps Deps) (*service, error) {
 		return nil, fmt.Errorf("core: Java manager: %w", err)
 	}
 	bus := event.NewBus(event.BusOptions{Clock: clock})
-	return &service{
+	svc := &service{
 		bus:                bus,
 		tasks:              task.NewManager(bus, task.Options{Clock: clock}),
 		downloads:          downloads,
@@ -189,10 +190,11 @@ func newService(deps Deps) (*service, error) {
 		client:             client,
 		clock:              clock,
 		versions:           versions,
-		installer:          install.New(versions, downloads, client, nil),
 		gameRoot:           cfg.GameRoot,
 		pendingSettingsErr: pendingErr,
-	}, nil
+	}
+	svc.installer = install.New(dynamicVersionRepo{s: svc}, downloads, client, nil)
+	return svc, nil
 }
 
 // check reports what New cannot work without.
@@ -243,10 +245,24 @@ func (s *service) Versions(ctx context.Context) (*VersionList, error) {
 	}, nil
 }
 
-func (s *service) currentInstaller() install.Installer {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.installer
+// dynamicVersionRepo delegates every meta.Repository call to the service's
+// current version repository, so long-lived consumers such as
+// install.Installer keep one instance (and one per-root lock table) across
+// GameRoot changes in SaveSettings.
+type dynamicVersionRepo struct {
+	s *service
+}
+
+func (d dynamicVersionRepo) Manifest(ctx context.Context) (*meta.VersionManifest, error) {
+	return d.s.versionRepo().Manifest(ctx)
+}
+
+func (d dynamicVersionRepo) Installed(ctx context.Context) ([]meta.InstalledVersion, error) {
+	return d.s.versionRepo().Installed(ctx)
+}
+
+func (d dynamicVersionRepo) Resolve(ctx context.Context, id string) (*meta.ClientJSON, error) {
+	return d.s.versionRepo().Resolve(ctx, id)
 }
 
 func (s *service) Install(versionID string) task.ID {
@@ -258,7 +274,7 @@ func (s *service) Install(versionID string) task.ID {
 		if err != nil {
 			return fmt.Errorf("core: load game directory: %w", err)
 		}
-		return s.currentInstaller().Install(h.Context(), install.Request{
+		return s.installer.Install(h.Context(), install.Request{
 			VersionID: versionID,
 			Root:      cfg.GameRoot,
 			Platform:  s.platform,
@@ -320,7 +336,6 @@ func (s *service) SaveSettings(cfg settings.Settings) error {
 			return fmt.Errorf("core: version repository: %w", err)
 		}
 		s.versions = repo
-		s.installer = install.New(repo, s.downloads, s.client, nil)
 		s.gameRoot = newRoot
 	}
 	return nil
