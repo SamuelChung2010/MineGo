@@ -102,14 +102,14 @@ func NewRunner(pub event.Publisher, opts RunnerOptions) Runner {
 	if drainTimeout <= 0 {
 		drainTimeout = defaultExitDrainTimeout
 	}
-	fallback := opts.DecodeFallback
-	if fallback == nil {
-		fallback = defaultDecodeFallback
+	decoder := logDecoder{fallback: opts.DecodeFallback}
+	if opts.DecodeFallback == nil {
+		decoder = defaultLogDecoder()
 	}
 	return &runner{
 		pub:              pub,
 		clock:            clock,
-		decodeFallback:   fallback,
+		decoder:          decoder,
 		maxLineBytes:     maxLine,
 		exitDrainTimeout: drainTimeout,
 	}
@@ -118,7 +118,7 @@ func NewRunner(pub event.Publisher, opts RunnerOptions) Runner {
 type runner struct {
 	pub              event.Publisher
 	clock            event.Clock
-	decodeFallback   func([]byte) (string, bool)
+	decoder          logDecoder
 	maxLineBytes     int
 	exitDrainTimeout time.Duration
 	nextID           atomic.Uint64
@@ -401,8 +401,8 @@ func (r *runner) streamOutput(
 		holdback = maxRedactHoldback
 	}
 
+	decoder := r.decoder
 	var rawLine []byte
-	var rawCarry []byte
 	var textPending string
 	var redactState tokenRedactState
 
@@ -500,22 +500,16 @@ func (r *runner) streamOutput(
 
 	for {
 		frag, err := br.ReadSlice('\n')
-		if len(frag) > 0 {
-			if len(rawCarry) > 0 {
-				rawLine = append(rawLine, rawCarry...)
-				rawCarry = rawCarry[:0]
-			}
-			rawLine = append(rawLine, frag...)
-		}
+		rawLine = append(rawLine, frag...)
 
 		if err == nil {
 			// Complete line ending with '\n'.
 			trimmed := bytes.TrimSuffix(rawLine[:len(rawLine)-1], []byte{'\r'})
+			text := decoder.decodeLine(trimmed)
 			if textPending == "" && !redactState.active {
-				// Fast path for normal lines (< maxLineBytes): decode, redact, publish.
-				publishChunked(redactor.redact(decodeLine(trimmed, r.decodeFallback)))
+				publishChunked(redactor.redact(text))
 			} else {
-				appendDecoded(decodeLine(trimmed, r.decodeFallback))
+				appendDecoded(text)
 				flushLineEnd()
 			}
 			rawLine = rawLine[:0]
@@ -523,52 +517,23 @@ func (r *runner) streamOutput(
 		}
 
 		if errors.Is(err, bufio.ErrBufferFull) {
-			if len(rawLine) >= rawChunkLimit {
-				splitAt := utf8SafeSplit(rawLine)
-				if splitAt > 0 {
-					appendDecoded(decodeLine(rawLine[:splitAt], r.decodeFallback))
-					if splitAt < len(rawLine) {
-						rawCarry = append(rawCarry[:0], rawLine[splitAt:]...)
-					}
-					rawLine = rawLine[:0]
-					flushLongPending()
-				}
-			}
+			text, consumed := decoder.decode(rawLine, false)
+			appendDecoded(text)
+			rawLine = append(rawLine[:0], rawLine[consumed:]...)
+			flushLongPending()
 			continue
 		}
 
 		// EOF or pipe closed/error: flush any trailing partial line without '\n'.
-		if len(rawCarry) > 0 {
-			rawLine = append(rawLine, rawCarry...)
-			rawCarry = rawCarry[:0]
-		}
 		if len(rawLine) > 0 {
-			if rawLine[len(rawLine)-1] == '\n' {
-				rawLine = rawLine[:len(rawLine)-1]
-			}
 			rawLine = bytes.TrimSuffix(rawLine, []byte{'\r'})
-			appendDecoded(decodeLine(rawLine, r.decodeFallback))
+			appendDecoded(decoder.decodeLine(rawLine))
 		}
 		if len(textPending) > 0 {
 			flushLineEnd()
 		}
 		return
 	}
-}
-
-// utf8SafeSplit returns an index <= len(b) that avoids splitting a valid
-// multi-byte UTF-8 sequence at the end of a raw byte chunk.
-func utf8SafeSplit(b []byte) int {
-	n := len(b)
-	for back := 1; back <= 3 && back <= n; back++ {
-		if utf8.RuneStart(b[n-back]) {
-			if !utf8.FullRune(b[n-back:]) {
-				return n - back
-			}
-			return n
-		}
-	}
-	return n
 }
 
 // utf8SafeStringSplit returns a rune-aligned prefix length for s (which must
@@ -594,35 +559,46 @@ func utf8SafeStringSplit(s string, maxBytes int) int {
 	return cut
 }
 
-// decodeLine converts a raw output line to a valid UTF-8 string in O(n) time.
-//
-// Disambiguation rules on mixed UTF-8 + code-page lines (audit T27):
-//   - Pure valid UTF-8 lines pass through unchanged.
-//   - Any contiguous non-ASCII run bounded by ASCII or line edges that is valid
-//     UTF-8 is preserved as UTF-8.
-//   - Inside or adjacent to non-UTF-8 code-page spans (at even DBCS boundaries
-//     so 2-byte code-page pairs are never split): 3- and 4-byte UTF-8 runes
-//     (CJK, symbols, emoji) are always preserved as UTF-8, including mid-span
-//     segments such as GBK "扬声器" + UTF-8 "正常" + GBK "扬声器" or GBK "扬声器" +
-//     UTF-8 "中Main"; 2-byte UTF-8 Latin-1 Supplement letters (U+00C0..U+00FF,
-//     such as é, ü) are preserved when attached to an ASCII letter or an
-//     adjacent preserved UTF-8 rune (e.g. "café" + GBK "扬声器", GBK "扬声器" +
-//     "élan"). Bare ambiguous 2-byte sequences without Latin/UTF-8 context
-//     (e.g. GBK "一扬声器" = D2 BB ... or GBK "毛扬声器" = C3 AB ...) are decoded
-//     with fallback so pure code-page text is not corrupted.
-func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
-	if len(raw) == 0 {
-		return ""
+// logDecoder converts one stream to UTF-8. Its code-page settings are shared
+// by the runner. Each stream keeps its own context across reads of a long line.
+type logDecoder struct {
+	fallback    func([]byte) (string, bool)
+	leadBytes   *[256]bool // Windows DBCS lead bytes; nil for an injected decoder
+	textContext bool       // immediately after an ASCII letter or a UTF-8 rune
+}
+
+func (d *logDecoder) decodeLine(raw []byte) string {
+	text, _ := d.decode(raw, true)
+	return text
+}
+
+// decode consumes a complete line or an available prefix. On a partial read
+// it leaves enough bytes for the next character and any UTF-8 lookahead, and
+// reports exactly how many bytes it decoded. The caller retains the rest.
+// Valid UTF-8 takes precedence. In a mixed run, keep 3/4-byte UTF-8 and use
+// adjacent text to distinguish 2-byte Latin letters from DBCS pairs (T27).
+func (d *logDecoder) decode(raw []byte, complete bool) (string, int) {
+	limit := len(raw)
+	if !complete {
+		// A two-byte Latin letter can need a following four-byte rune.
+		limit -= 2 + utf8.UTFMax
+	}
+	if limit <= 0 {
+		d.textContext = !complete && d.textContext
+		return "", 0
 	}
 	if utf8.Valid(raw) {
-		return string(raw)
+		end := nextRuneBoundary(raw, limit)
+		_, size := utf8.DecodeLastRune(raw[:end])
+		d.textContext = !complete && (size > 1 || isASCIILetter(raw[end-1]))
+		return string(raw[:end]), end
 	}
 
 	var b strings.Builder
-	b.Grow(len(raw))
+	b.Grow(limit)
 
 	cpStart := -1
-	prevWasUTF8 := false
+	textContext := d.textContext
 	scannedCleanUntil := 0
 
 	flushCP := func(end int) {
@@ -631,58 +607,44 @@ func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 		}
 		span := raw[cpStart:end]
 		cpStart = -1
-		if fallback != nil {
-			if s, ok := fallback(span); ok && utf8.ValidString(s) {
-				b.WriteString(s)
+		if d.fallback != nil {
+			if text, ok := d.fallback(span); ok && utf8.ValidString(text) {
+				b.WriteString(text)
 				return
 			}
 		}
 		writeValidOrReplacement(&b, span)
 	}
 
-	for i := 0; i < len(raw); {
+	i := 0
+	for i < limit {
 		if raw[i] < utf8.RuneSelf {
-			// If an active code-page span has an unpaired lead byte, accept a
-			// valid DBCS trail byte in 0x40..0x7E (e.g. GBK 0x81 0x41 -> "丄").
-			if cpStart >= 0 && (i-cpStart)%2 == 1 && raw[i] >= 0x40 && raw[i] <= 0x7E {
-				i++
-				prevWasUTF8 = false
-				continue
-			}
 			flushCP(i)
 			start := i
-			for i < len(raw) && raw[i] < utf8.RuneSelf {
+			for i < limit && raw[i] < utf8.RuneSelf {
 				i++
 			}
 			b.Write(raw[start:i])
-			prevWasUTF8 = false
+			textContext = isASCIILetter(raw[i-1])
 			continue
 		}
 
-		// Second byte of a 2-byte DBCS character: consume without breaking the pair.
-		if cpStart >= 0 && (i-cpStart)%2 == 1 {
-			i++
-			prevWasUTF8 = false
-			continue
-		}
-
-		// Check once per contiguous non-ASCII run whether the entire run is clean UTF-8.
+		// Check only once per contiguous non-ASCII run for clean UTF-8.
 		if cpStart < 0 && i >= scannedCleanUntil {
 			k := i
-			clean := true
 			for k < len(raw) && raw[k] >= utf8.RuneSelf {
-				r, size := utf8.DecodeRune(raw[k:])
-				if r == utf8.RuneError && size == 1 {
-					clean = false
+				_, size := utf8.DecodeRune(raw[k:])
+				if size == 1 {
 					break
 				}
 				k += size
 			}
-			if clean && k > i {
-				b.Write(raw[i:k])
-				i = k
+			if k == len(raw) || raw[k] < utf8.RuneSelf {
+				end := nextRuneBoundary(raw[:k], min(k, limit))
+				b.Write(raw[i:end])
+				i = end
 				scannedCleanUntil = k
-				prevWasUTF8 = true
+				textContext = true
 				continue
 			}
 			for k < len(raw) && raw[k] >= utf8.RuneSelf {
@@ -692,34 +654,55 @@ func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 		}
 
 		r, size := utf8.DecodeRune(raw[i:])
-		if size >= 3 {
+		keepUTF8 := size >= 3
+		if size == 2 && isLatin1Letter(r) {
+			keepUTF8 = textContext || (i+size < len(raw) &&
+				(isASCIILetter(raw[i+size]) || nextIs3PlusUTF8(raw[i+size:])))
+		}
+		if keepUTF8 {
 			flushCP(i)
 			b.Write(raw[i : i+size])
 			i += size
-			prevWasUTF8 = true
+			textContext = true
 			continue
 		}
-		if size == 2 && isLatin1Letter(r) {
-			leftCtx := cpStart < 0 && (prevWasUTF8 || (i > 0 && isASCIILetter(raw[i-1])))
-			rightCtx := (i+2 < len(raw) && isASCIILetter(raw[i+2])) ||
-				(i+2 < len(raw) && raw[i+2] >= utf8.RuneSelf && nextIs3PlusUTF8(raw[i+2:]))
-			if leftCtx || rightCtx {
-				flushCP(i)
-				b.Write(raw[i : i+2])
-				i += 2
-				prevWasUTF8 = true
-				continue
-			}
-		}
 
-		prevWasUTF8 = false
+		textContext = false
 		if cpStart < 0 {
 			cpStart = i
 		}
-		i++
+		i += d.legacyCharSize(raw[i:])
 	}
-	flushCP(len(raw))
-	return b.String()
+	flushCP(i)
+	d.textContext = !complete && textContext
+	return b.String(), i
+}
+
+func nextRuneBoundary(raw []byte, at int) int {
+	for at < len(raw) && !utf8.RuneStart(raw[at]) {
+		at++
+	}
+	return at
+}
+
+// legacyCharSize consumes a pair only at a DBCS lead byte. Some code pages
+// use ASCII-range trail bytes (for example CP936 0x81 0x41 encodes 丄).
+func (d *logDecoder) legacyCharSize(raw []byte) int {
+	if len(raw) < 2 || raw[1] < 0x40 || raw[1] == 0x7F || raw[1] == 0xFF {
+		return 1
+	}
+	if d.leadBytes != nil {
+		if d.leadBytes[raw[0]] {
+			return 2
+		}
+	} else if d.fallback != nil {
+		// An injected decoder has no code-page metadata. If it can decode the
+		// current byte on its own, it does not need a trail byte.
+		if _, ok := d.fallback(raw[:1]); !ok {
+			return 2
+		}
+	}
+	return 1
 }
 
 func nextIs3PlusUTF8(b []byte) bool {

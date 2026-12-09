@@ -521,6 +521,74 @@ func TestIntegrationRunnerMixedEncoding(t *testing.T) {
 	}
 }
 
+func TestStreamOutputCodePageCharacterBoundaries(t *testing.T) {
+	cp1252 := func(src []byte) (string, bool) {
+		// CP1252 matches the Unicode code points for the bytes used here.
+		var text strings.Builder
+		for _, b := range src {
+			text.WriteRune(rune(b))
+		}
+		return text.String(), true
+	}
+	gbk := func(src []byte) (string, bool) {
+		var text strings.Builder
+		for len(src) >= 2 && src[0] == 0x81 && src[1] == 0x41 {
+			text.WriteRune('丄')
+			src = src[2:]
+		}
+		return text.String(), len(src) == 0
+	}
+	cases := []struct {
+		name     string
+		padding  string
+		raw      string
+		want     string
+		fallback func([]byte) (string, bool)
+	}{
+		{
+			name:     "UTF-8 after CP1252",
+			raw:      "caf\xe9中Main\n",
+			want:     "café中Main",
+			fallback: cp1252,
+		},
+		{
+			name:     "CP936 trail after the default read boundary",
+			padding:  strings.Repeat("x", defaultMaxLineBytes-1),
+			raw:      "\x81\x41中Main\r\n",
+			want:     "丄中Main",
+			fallback: gbk,
+		},
+		{
+			name:     "incomplete CP936 character at EOF",
+			padding:  strings.Repeat("x", defaultMaxLineBytes-1),
+			raw:      "\x81",
+			want:     "\ufffd",
+			fallback: gbk,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pub := newRecordingPublisher()
+			r := NewRunner(pub, RunnerOptions{DecodeFallback: tc.fallback}).(*runner)
+			r.streamOutput(strings.NewReader(tc.padding+tc.raw), "test", "Test", event.Info, true, lineRedactor{})
+			var text strings.Builder
+			for _, ev := range pub.snapshot() {
+				if !utf8.ValidString(ev.Log.Text) {
+					t.Fatal("game.log contains invalid UTF-8")
+				}
+				text.WriteString(ev.Log.Text)
+			}
+			got, ok := strings.CutPrefix(text.String(), tc.padding)
+			if !ok {
+				t.Fatal("game.log lost the text before the read boundary")
+			}
+			if got != tc.want {
+				t.Errorf("game.log suffix = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDecodeLineLinearTimeOnLargeMixedInput(t *testing.T) {
 	// 24 KiB line mixing invalid bytes and long UTF-8 suffixes; previously
 	// O(n^2) suffix rescanning took ~34 ms on 24 KiB. With O(n) scanning it
@@ -529,7 +597,8 @@ func TestDecodeLineLinearTimeOnLargeMixedInput(t *testing.T) {
 	raw := bytes.Repeat(chunk, 130) // ~24 KiB
 
 	start := time.Now()
-	got := decodeLine(raw, nil)
+	decoder := logDecoder{}
+	got := decoder.decodeLine(raw)
 	elapsed := time.Since(start)
 
 	if !utf8.ValidString(got) {

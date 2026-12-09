@@ -27,8 +27,6 @@ const (
 	threadSuspendResume = 0x0002
 	invalidHandleValue  = ^uintptr(0)
 
-	cpACP              = 0
-	cpOEMCP            = 1
 	mbErrInvalidChars  = 0x00000008
 	errInvalidFlagsWin = syscall.Errno(1004)
 )
@@ -47,6 +45,7 @@ var (
 	procMultiByteToWideChar      = kernel32.NewProc("MultiByteToWideChar")
 	procGetACP                   = kernel32.NewProc("GetACP")
 	procGetOEMCP                 = kernel32.NewProc("GetOEMCP")
+	procGetCPInfo                = kernel32.NewProc("GetCPInfo")
 )
 
 // jobObjectBasicLimitInformation matches Win32 JOBOBJECT_BASIC_LIMIT_INFORMATION.
@@ -231,18 +230,52 @@ func closePipeReader(f *os.File) {
 	}
 }
 
-func defaultDecodeFallback(src []byte) (string, bool) {
-	if s, ok := decodeCodePage(cpACP, src, true); ok {
-		return s, true
-	}
-	acp, _, _ := procGetACP.Call()
+func defaultLogDecoder() logDecoder {
+	ansi, _, _ := procGetACP.Call()
 	oem, _, _ := procGetOEMCP.Call()
-	if oem != acp {
-		if s, ok := decodeCodePage(cpOEMCP, src, true); ok {
-			return s, true
+	return windowsLogDecoder(uint32(ansi), uint32(oem))
+}
+
+func windowsLogDecoder(ansi, oem uint32) logDecoder {
+	leadBytes := codePageLeadBytes(ansi)
+	if oem != ansi {
+		for b, oemLead := range codePageLeadBytes(oem) {
+			if oemLead && !leadBytes[b] {
+				// Prefer an ANSI single-byte character if the byte also happens
+				// to be an OEM lead byte.
+				_, standalone := decodeCodePage(ansi, []byte{byte(b)}, true)
+				leadBytes[b] = !standalone
+			}
 		}
 	}
-	return "", false
+	return logDecoder{
+		leadBytes: &leadBytes,
+		fallback: func(src []byte) (string, bool) {
+			if text, ok := decodeCodePage(ansi, src, true); ok || ansi == oem {
+				return text, ok
+			}
+			return decodeCodePage(oem, src, true)
+		},
+	}
+}
+
+func codePageLeadBytes(cp uint32) [256]bool {
+	// Match the Win32 CPINFO layout. LeadByte stores inclusive range pairs.
+	var info struct {
+		maxCharSize uint32
+		defaultChar [2]byte
+		leadByte    [12]byte
+	}
+	var leadBytes [256]bool
+	ok, _, _ := procGetCPInfo.Call(uintptr(cp), uintptr(unsafe.Pointer(&info)))
+	if ok != 0 {
+		for i := 0; i < len(info.leadByte) && info.leadByte[i] != 0; i += 2 {
+			for b := int(info.leadByte[i]); b <= int(info.leadByte[i+1]); b++ {
+				leadBytes[b] = true
+			}
+		}
+	}
+	return leadBytes
 }
 
 // decodeCodePage converts src from Windows code page cp into a UTF-8 string

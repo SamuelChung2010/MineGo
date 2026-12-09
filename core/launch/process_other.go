@@ -36,6 +36,4 @@ func closePipeReader(f *os.File) {
 	}
 }
 
-func defaultDecodeFallback([]byte) (string, bool) {
-	return "", false
-}
+func defaultLogDecoder() logDecoder { return logDecoder{} }

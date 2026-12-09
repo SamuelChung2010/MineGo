@@ -63,9 +63,7 @@ func TestWindowsDecodeCodePageGBKAndMixedUTF8(t *testing.T) {
 	gbkMaoSpeaker := append([]byte{0xc3, 0xab}, gbkSpeaker...) // "毛扬声器" (C3 AB overlaps 2-byte UTF-8 'ë')
 	gbkTrailASCII := []byte{0x81, 0x41}                        // "丄" (U+4E04, trail byte 'A' = 0x41)
 
-	cp936 := func(b []byte) (string, bool) {
-		return decodeCodePage(936, b, true)
-	}
+	decoder := windowsLogDecoder(936, 936)
 
 	cases := []struct {
 		name string
@@ -131,9 +129,19 @@ func TestWindowsDecodeCodePageGBKAndMixedUTF8(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := decodeLine(tc.raw, cp936); got != tc.want {
+			if got := decoder.decodeLine(tc.raw); got != tc.want {
 				t.Errorf("decodeLine:\n got: %q\nwant: %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestWindowsDecodeUTF8AfterSingleByteCodePage(t *testing.T) {
+	// ACP takes precedence over an OEM lead byte when it can decode the
+	// byte on its own. CP936 treats 0xE9 as a lead byte, while CP1252 has é.
+	decoder := windowsLogDecoder(1252, 936)
+	raw := []byte("caf\xe9中Main")
+	if got := decoder.decodeLine(raw); got != "café中Main" {
+		t.Errorf("decodeLine = %q, want %q", got, "café中Main")
 	}
 }
