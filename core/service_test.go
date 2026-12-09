@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -331,24 +333,488 @@ func TestSubscribeTasksAndCancel(t *testing.T) {
 	}
 }
 
-func TestUnwiredMethodsReturnNotImplemented(t *testing.T) {
-	s := newTestService(t)
-	var api API = s
+func TestSettingsAndInstancesPersistAcrossStarts(t *testing.T) {
+	deps := testDeps(t)
 	ctx := t.Context()
-	for method, call := range map[string]func() error{
-		"Instances":    func() error { _, err := api.Instances(ctx); return err },
-		"SaveInstance": func() error { return api.SaveInstance(ctx, instance.Instance{ID: "a"}) },
-		"Settings":     func() error { _, err := api.Settings(); return err },
-		"SaveSettings": func() error { return api.SaveSettings(settings.Settings{}) },
-	} {
-		err := call()
-		if !errors.Is(err, ErrNotImplemented) {
-			t.Errorf("%s: error %v, want one wrapping ErrNotImplemented", method, err)
-			continue
+	root := filepath.Join(t.TempDir(), ".minecraft")
+
+	api, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := api.Settings()
+	if err != nil {
+		t.Fatalf("initial Settings: %v", err)
+	}
+	got.GameRoot = root
+	got.OfflineName = "Steve"
+	got.MaxMemoryMB = 4096
+	if err := api.SaveSettings(got); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	in := instance.Instance{
+		ID:        "inst-1.21.4",
+		Name:      "Vanilla 1.21.4",
+		VersionID: "1.21.4",
+		Isolated:  true,
+		JVMArgs:   []string{"-XX:+UseG1GC"},
+	}
+	if err := api.SaveInstance(ctx, in); err != nil {
+		t.Fatalf("SaveInstance: %v", err)
+	}
+
+	again, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadedSettings, err := again.Settings()
+	if err != nil {
+		t.Fatalf("reloaded Settings: %v", err)
+	}
+	if loadedSettings.GameRoot != root || loadedSettings.OfflineName != "Steve" || loadedSettings.MaxMemoryMB != 4096 {
+		t.Errorf("reloaded Settings = %+v", loadedSettings)
+	}
+	instances, err := again.Instances(ctx)
+	if err != nil {
+		t.Fatalf("reloaded Instances: %v", err)
+	}
+	if len(instances) != 1 || instances[0].ID != in.ID || !instances[0].Isolated || !slices.Equal(instances[0].JVMArgs, in.JVMArgs) {
+		t.Errorf("reloaded Instances = %+v", instances)
+	}
+}
+
+// Reproduces PR #27 review suggestion 1: SaveSettings changing GameRoot on an
+// existing Core must update the version repository so Versions sees installed
+// versions under the new root, while reusing the disk-cached manifest without
+// another HTTP request.
+func TestSaveSettingsUpdatesVersionRepoGameRoot(t *testing.T) {
+	w := newFakeWorld(t)
+	deps := testDeps(t)
+	deps.HTTP = w.client
+
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	root := filepath.Join(t.TempDir(), ".minecraft")
+	verDir := filepath.Join(root, "versions", w.release.ID)
+	if err := os.MkdirAll(verDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(verDir, w.release.ID+".json"), []byte(`{"id":"`+w.release.ID+`","type":"release"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before SaveSettings, GameRoot is empty so Installed is empty.
+	beforeReq := w.requestsTotal()
+	list, err := s.Versions(ctx)
+	if err != nil {
+		t.Fatalf("Versions before SaveSettings: %v", err)
+	}
+	if len(list.Installed) != 0 {
+		t.Fatalf("Installed before SaveSettings = %+v, want empty", list.Installed)
+	}
+	if got := w.requestsTotal() - beforeReq; got != 1 {
+		t.Fatalf("initial Versions made %d requests, want 1", got)
+	}
+
+	// SaveSettings with GameRoot on the same service updates Versions.
+	cfg, err := s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GameRoot = root
+	if err := s.SaveSettings(cfg); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	beforeReq = w.requestsTotal()
+	list, err = s.Versions(ctx)
+	if err != nil {
+		t.Fatalf("Versions after SaveSettings: %v", err)
+	}
+	if got := w.requestsTotal() - beforeReq; got != 0 {
+		t.Errorf("Versions after GameRoot change made %d requests, want 0 (disk manifest cache)", got)
+	}
+	if !slices.ContainsFunc(list.Installed, func(iv meta.InstalledVersion) bool {
+		return iv.ID == w.release.ID && iv.Complete
+	}) {
+		t.Errorf("Installed after SaveSettings = %+v, want %s complete", list.Installed, w.release.ID)
+	}
+}
+
+func TestNewSurfacesCorruptSettingsOnce(t *testing.T) {
+	deps := testDeps(t)
+	if err := os.MkdirAll(deps.Paths.Data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(deps.Paths.Data, settingsFile)
+	if err := os.WriteFile(settingsPath, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	api, err := New(deps)
+	if err != nil {
+		t.Fatalf("New with corrupt settings: %v", err)
+	}
+	if _, err := os.Stat(settingsPath + ".bak"); err != nil {
+		t.Fatalf("corrupt settings backup missing: %v", err)
+	}
+
+	got, err := api.Settings()
+	if !errors.Is(err, settings.ErrCorrupt) {
+		t.Fatalf("first Settings() err = %v, want settings.ErrCorrupt", err)
+	}
+	if got != settings.Defaults() {
+		t.Errorf("first Settings() = %+v, want Defaults", got)
+	}
+
+	got2, err := api.Settings()
+	if err != nil {
+		t.Fatalf("second Settings() err = %v, want nil", err)
+	}
+	if got2 != settings.Defaults() {
+		t.Errorf("second Settings() = %+v, want Defaults", got2)
+	}
+}
+
+func TestNewRecoversFromInvalidSavedProxyConfig(t *testing.T) {
+	deps := testDeps(t)
+	deps.HTTP = nil
+	deps.Proxy = nil
+	if err := os.MkdirAll(deps.Paths.Data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(deps.Paths.Data, settingsFile)
+	raw := []byte(`{"schema": 1, "network": {"proxyMode": "manual"}}`)
+	if err := os.WriteFile(settingsPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	api, err := New(deps)
+	if err != nil {
+		t.Fatalf("New with invalid saved proxy config: %v", err)
+	}
+	bak, err := os.ReadFile(settingsPath + ".bak")
+	if err != nil || string(bak) != string(raw) {
+		t.Fatalf("backup = %q, err=%v; want %q", bak, err, raw)
+	}
+	got, err := api.Settings()
+	if !errors.Is(err, settings.ErrCorrupt) {
+		t.Fatalf("first Settings() err = %v, want settings.ErrCorrupt", err)
+	}
+	if got != settings.Defaults() {
+		t.Errorf("first Settings() = %+v, want Defaults", got)
+	}
+	got2, err := api.Settings()
+	if err != nil || got2 != settings.Defaults() {
+		t.Errorf("second Settings() = (%+v, %v), want (Defaults, nil)", got2, err)
+	}
+}
+
+func TestNewLoadsSettingsFromReadOnlyDir(t *testing.T) {
+	deps := testDeps(t)
+	if err := os.MkdirAll(deps.Paths.Data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(deps.Paths.Data, settingsFile)
+	if err := os.WriteFile(settingsPath, []byte(`{"schema": 1, "offlineName": "ReadOnly"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(deps.Paths.Data, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(deps.Paths.Data, 0o755) })
+
+	if f, err := os.CreateTemp(deps.Paths.Data, "probe-*"); err == nil {
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+		t.Skip("filesystem does not enforce read-only directory permissions")
+	}
+
+	api, err := New(deps)
+	if err != nil {
+		t.Fatalf("New with read-only data dir: %v", err)
+	}
+	got, err := api.Settings()
+	if err != nil {
+		t.Fatalf("Settings from read-only data dir: %v", err)
+	}
+	if got.OfflineName != "ReadOnly" {
+		t.Errorf("OfflineName = %q, want ReadOnly", got.OfflineName)
+	}
+}
+
+type gatingTransport struct {
+	next        http.RoundTripper
+	gateURL     string
+	gated       atomic.Bool
+	released    atomic.Bool
+	entered     chan struct{}
+	release     chan struct{}
+	bypassedErr atomic.Bool
+}
+
+func (g *gatingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.String() == g.gateURL {
+		if g.gated.CompareAndSwap(false, true) {
+			close(g.entered)
+			<-g.release
+		} else if !g.released.Load() {
+			g.bypassedErr.Store(true)
 		}
-		if want := "core: " + method + " is not implemented yet: it needs "; !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: error %q, want it to start with %q", method, err, want)
+	} else if g.gated.Load() && !g.released.Load() {
+		g.bypassedErr.Store(true)
+	}
+	return g.next.RoundTrip(r)
+}
+
+// Regression test for PR #34 re-review: switching GameRoot A -> B -> A while
+// an install for A is in flight must keep A's per-root install lock so a
+// second install on A waits instead of racing on .incomplete.
+func TestInstallKeepsRootLockAcrossGameRootSwitch(t *testing.T) {
+	w := newFakeWorld(t)
+	gate := &gatingTransport{
+		next:    w.client.Transport,
+		gateURL: w.release.JSON.URL,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	deps := testDeps(t)
+	deps.HTTP = &http.Client{Transport: gate}
+
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := record(t, s)
+	ctx := t.Context()
+
+	rootA := filepath.Join(t.TempDir(), "root-a")
+	rootB := filepath.Join(t.TempDir(), "root-b")
+
+	setRoot := func(root string) {
+		t.Helper()
+		cfg, err := s.Settings()
+		if err != nil {
+			t.Fatal(err)
 		}
+		cfg.GameRoot = root
+		if err := s.SaveSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setRoot(rootA)
+	id1 := s.Install(w.release.ID)
+
+	// Wait until install #1 holds rootA's lock, created .incomplete, and is
+	// paused fetching the version JSON.
+	select {
+	case <-gate.entered:
+	case <-time.After(waitTimeout):
+		t.Fatal("timed out waiting for install #1 to reach version JSON fetch")
+	}
+
+	// Switch GameRoot A -> B -> A while install #1 is paused.
+	setRoot(rootB)
+	setRoot(rootA)
+
+	// Start install #2 for the same version on rootA and wait until it enters
+	// Install (Stage == "plan", right before lockRoot).
+	id2 := s.Install(w.release.ID)
+	rec.waitFor(t, "install #2 entering plan stage", func(ev event.Event) bool {
+		return ev.TaskID == string(id2) && ev.Kind == event.TaskProgress && ev.Stage == "plan"
+	})
+
+	// Release install #1 and wait for both installs to finish.
+	gate.released.Store(true)
+	close(gate.release)
+
+	end1 := rec.waitEnd(t, id1)
+	end2 := rec.waitEnd(t, id2)
+	if last := end1[len(end1)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install #1 ended with %s: %+v", last.Kind, last.Err)
+	}
+	if last := end2[len(end2)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install #2 ended with %s: %+v", last.Kind, last.Err)
+	}
+	if err := s.tasks.Wait(ctx, id1); err != nil {
+		t.Fatalf("install #1 Wait: %v", err)
+	}
+	if err := s.tasks.Wait(ctx, id2); err != nil {
+		t.Fatalf("install #2 Wait: %v", err)
+	}
+	if gate.bypassedErr.Load() {
+		t.Fatal("install #2 sent HTTP requests while install #1 still held rootA's lock")
+	}
+
+	list, err := s.Versions(ctx)
+	if err != nil {
+		t.Fatalf("Versions: %v", err)
+	}
+	if !slices.ContainsFunc(list.Installed, func(iv meta.InstalledVersion) bool {
+		return iv.ID == w.release.ID && iv.Complete
+	}) {
+		t.Errorf("Installed = %+v, want %s complete", list.Installed, w.release.ID)
+	}
+}
+
+// Regression test for PR #34 re-review: when a second install targeting rootA
+// is queued on rootA's lock and SaveSettings switches GameRoot to rootB before
+// the first install finishes, the queued install must still resolve metadata
+// from rootA's bound repository instead of reading rootB's local version JSON.
+func TestQueuedInstallUsesBoundRootRepoAfterGameRootSwitch(t *testing.T) {
+	w := newFakeWorld(t)
+	gate := &gatingTransport{
+		next:    w.client.Transport,
+		gateURL: w.release.JSON.URL,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	deps := testDeps(t)
+	deps.HTTP = &http.Client{Transport: gate}
+
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := record(t, s)
+	ctx := t.Context()
+
+	rootA := filepath.Join(t.TempDir(), "root-a")
+	rootB := filepath.Join(t.TempDir(), "root-b")
+
+	// Pre-populate rootB with a same-ID version JSON that has a distinct
+	// mainClass. If the queued rootA install mistakenly resolves through rootB's
+	// repository, rootA's written version JSON will get rootB's mainClass.
+	resp, err := w.client.Get(w.release.JSON.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawJSON, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wrongMainClass = "com.example.wrong.RootBMain"
+	if !strings.Contains(string(rawJSON), w.release.MainClass) {
+		t.Fatalf("release JSON does not contain expected mainClass %q", w.release.MainClass)
+	}
+	rootBJSON := strings.Replace(string(rawJSON), w.release.MainClass, wrongMainClass, 1)
+	rootBVerDir := filepath.Join(rootB, "versions", w.release.ID)
+	if err := os.MkdirAll(rootBVerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootBVerDir, w.release.ID+".json"), []byte(rootBJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	setRoot := func(root string) {
+		t.Helper()
+		cfg, err := s.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.GameRoot = root
+		if err := s.SaveSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setRoot(rootA)
+	id1 := s.Install(w.release.ID)
+	select {
+	case <-gate.entered:
+	case <-time.After(waitTimeout):
+		t.Fatal("timed out waiting for install #1 to reach version JSON fetch")
+	}
+
+	// Queue install #2 for rootA and wait until it enters plan (bound to rootA,
+	// queued behind install #1 on rootA's lock).
+	id2 := s.Install(w.release.ID)
+	rec.waitFor(t, "install #2 entering plan stage", func(ev event.Event) bool {
+		return ev.TaskID == string(id2) && ev.Kind == event.TaskProgress && ev.Stage == "plan"
+	})
+
+	// Switch GameRoot to rootB before releasing install #1.
+	setRoot(rootB)
+
+	gate.released.Store(true)
+	close(gate.release)
+
+	end1 := rec.waitEnd(t, id1)
+	end2 := rec.waitEnd(t, id2)
+	if last := end1[len(end1)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install #1 ended with %s: %+v", last.Kind, last.Err)
+	}
+	if last := end2[len(end2)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install #2 ended with %s: %+v", last.Kind, last.Err)
+	}
+	if err := s.tasks.Wait(ctx, id1); err != nil {
+		t.Fatalf("install #1 Wait: %v", err)
+	}
+	if err := s.tasks.Wait(ctx, id2); err != nil {
+		t.Fatalf("install #2 Wait: %v", err)
+	}
+	if gate.bypassedErr.Load() {
+		t.Fatal("install #2 sent HTTP requests while install #1 still held rootA's lock")
+	}
+
+	var written meta.ClientJSON
+	readJSON(t, filepath.Join(rootA, "versions", w.release.ID, w.release.ID+".json"), &written)
+	if written.MainClass != w.release.MainClass {
+		t.Fatalf("rootA version JSON mainClass = %q, want %q (must not read from rootB)", written.MainClass, w.release.MainClass)
+	}
+}
+
+func TestNewAppliesSavedProxyConfig(t *testing.T) {
+	var seen []string
+	var mu sync.Mutex
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.String())
+		mu.Unlock()
+		io.WriteString(w, "via saved manual proxy")
+	}))
+	defer proxy.Close()
+
+	deps := testDeps(t)
+	deps.HTTP = nil
+	deps.Proxy = nil
+
+	first, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := settings.Defaults()
+	cfg.Network = netx.Config{
+		ProxyMode: netx.ProxyManual,
+		ProxyURL:  proxy.URL,
+	}
+	if err := first.SaveSettings(cfg); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	second, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "http://files.minego.invalid/saved-proxy.txt"
+	dst := filepath.Join(t.TempDir(), "saved-proxy.txt")
+	ctx := t.Context()
+	if _, err := second.downloads.Fetch(ctx, []download.File{{Path: dst, URLs: []string{source}, Size: 22, Required: true}}, task.Nop(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(seen, []string{source}) {
+		t.Fatalf("saved manual proxy saw %q, want [%s]", seen, source)
 	}
 }
 
@@ -359,7 +825,6 @@ func TestInstallAndLaunchFailAsNotImplemented(t *testing.T) {
 		method string
 		start  func(API) task.ID
 	}{
-		{"Install", func(api API) task.ID { return api.Install("1.20.1") }},
 		{"Launch", func(api API) task.ID { return api.Launch("inst-1.20.1") }},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
