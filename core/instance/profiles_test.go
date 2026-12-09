@@ -112,6 +112,31 @@ func TestEnsureLauncherProfilesBacksUpCorruptFile(t *testing.T) {
 	}
 }
 
+func TestEnsureLauncherProfilesPreservesOriginalWhenBackupFails(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, LauncherProfilesFile)
+	original := []byte("{corrupt-keep-me")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Make the backup target a directory so backup fails.
+	if err := os.Mkdir(path+".bak", 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := EnsureLauncherProfiles(root)
+	if !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("EnsureLauncherProfiles err = %v, want ErrCorrupt", err)
+	}
+	got, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatalf("read original launcher_profiles.json: %v", readErr)
+	}
+	if !bytes.Equal(got, original) {
+		t.Errorf("original file was overwritten when backup failed: got %q, want %q", got, original)
+	}
+}
+
 func TestLauncherProfilesPreservesOrderAndUnknownFields(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, LauncherProfilesFile)

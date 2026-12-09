@@ -481,6 +481,40 @@ func TestNewSurfacesCorruptSettingsOnce(t *testing.T) {
 	}
 }
 
+func TestNewRecoversFromInvalidSavedProxyConfig(t *testing.T) {
+	deps := testDeps(t)
+	deps.HTTP = nil
+	deps.Proxy = nil
+	if err := os.MkdirAll(deps.Paths.Data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(deps.Paths.Data, settingsFile)
+	raw := []byte(`{"schema": 1, "network": {"proxyMode": "manual"}}`)
+	if err := os.WriteFile(settingsPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	api, err := New(deps)
+	if err != nil {
+		t.Fatalf("New with invalid saved proxy config: %v", err)
+	}
+	bak, err := os.ReadFile(settingsPath + ".bak")
+	if err != nil || string(bak) != string(raw) {
+		t.Fatalf("backup = %q, err=%v; want %q", bak, err, raw)
+	}
+	got, err := api.Settings()
+	if !errors.Is(err, settings.ErrCorrupt) {
+		t.Fatalf("first Settings() err = %v, want settings.ErrCorrupt", err)
+	}
+	if got != settings.Defaults() {
+		t.Errorf("first Settings() = %+v, want Defaults", got)
+	}
+	got2, err := api.Settings()
+	if err != nil || got2 != settings.Defaults() {
+		t.Errorf("second Settings() = (%+v, %v), want (Defaults, nil)", got2, err)
+	}
+}
+
 func TestNewAppliesSavedProxyConfig(t *testing.T) {
 	var seen []string
 	var mu sync.Mutex

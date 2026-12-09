@@ -284,6 +284,9 @@ func TestFileStoreSchemaUpgradeAndCorruptBackup(t *testing.T) {
 		if !errors.Is(err, ErrUnsupportedSchema) {
 			t.Fatalf("List future schema = %v, want ErrUnsupportedSchema", err)
 		}
+		if err := store.Save(t.Context(), Account{ID: "new", Kind: Offline, Name: "Steve"}); !errors.Is(err, ErrUnsupportedSchema) {
+			t.Fatalf("Save over future schema = %v, want ErrUnsupportedSchema", err)
+		}
 		if _, statErr := os.Stat(path + ".bak"); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("future schema should not create .bak")
 		}
@@ -399,6 +402,75 @@ func TestFileStoreConcurrentSaveAndList(t *testing.T) {
 	for _, entry := range entries {
 		if strings.Contains(entry.Name(), ".tmp-") {
 			t.Errorf("leftover temp file: %s", entry.Name())
+		}
+	}
+}
+
+// Regression test for PR #34 review: concurrent Save calls across separate
+// FileStore instances pointing to the same file must coordinate as one
+// transaction and never drop committed accounts.
+func TestMultipleFileStoresConcurrentSavePreservesAll(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "accounts.json")
+	ctx := t.Context()
+
+	initial, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steve, err := NewOffline("Steve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initial.Save(ctx, steve); err != nil {
+		t.Fatalf("initial Save: %v", err)
+	}
+
+	const writers = 24
+	var wg sync.WaitGroup
+	errs := make(chan error, writers)
+	for i := range writers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			st, err := NewFileStore(path)
+			if err != nil {
+				errs <- err
+				return
+			}
+			acc, err := NewOffline(fmt.Sprintf("Player_%02d", id))
+			if err != nil {
+				errs <- err
+				return
+			}
+			if err := st.Save(ctx, acc); err != nil {
+				errs <- fmt.Errorf("writer %d save: %w", id, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	list, err := initial.List(ctx)
+	if err != nil {
+		t.Fatalf("final List: %v", err)
+	}
+	if len(list) != writers+1 {
+		t.Fatalf("final List has %d accounts, want %d", len(list), writers+1)
+	}
+	seen := make(map[string]bool, len(list))
+	for _, acc := range list {
+		seen[acc.Name] = true
+	}
+	if !seen["Steve"] {
+		t.Errorf("missing initial account %q", "Steve")
+	}
+	for i := range writers {
+		name := fmt.Sprintf("Player_%02d", i)
+		if !seen[name] {
+			t.Errorf("missing saved account %q", name)
 		}
 	}
 }

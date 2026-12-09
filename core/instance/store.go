@@ -99,7 +99,7 @@ func (f *FileStore) List(ctx context.Context) ([]Instance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	list, err := f.loadLocked()
+	list, err := f.loadWithLock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (f *FileStore) Get(ctx context.Context, id string) (Instance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	list, err := f.loadLocked()
+	list, err := f.loadWithLock(ctx)
 	if err != nil {
 		return Instance{}, err
 	}
@@ -137,6 +137,15 @@ func (f *FileStore) Save(ctx context.Context, in Instance) error {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+		return fmt.Errorf("instance: create directory: %w", err)
+	}
+	lk, err := lockFile(ctx, f.path+".lock", true)
+	if err != nil {
+		return fmt.Errorf("instance: lock %s: %w", f.path, err)
+	}
+	defer unlockFile(lk)
 
 	list, err := f.loadLocked()
 	if err != nil {
@@ -166,6 +175,18 @@ func (f *FileStore) Delete(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	if _, err := os.Stat(f.path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("instance: %q: %w", id, ErrNotFound)
+		}
+		return fmt.Errorf("instance: stat %s: %w", f.path, err)
+	}
+	lk, err := lockFile(ctx, f.path+".lock", true)
+	if err != nil {
+		return fmt.Errorf("instance: lock %s: %w", f.path, err)
+	}
+	defer unlockFile(lk)
+
 	list, err := f.loadLocked()
 	if err != nil {
 		return err
@@ -182,6 +203,45 @@ func (f *FileStore) Delete(ctx context.Context, id string) error {
 	}
 	list = slices.Delete(list, idx, idx+1)
 	return f.writeLocked(list)
+}
+
+// loadWithLock reads the store under a shared file lock when the file exists,
+// upgrading to an exclusive lock before backing up a corrupt file.
+func (f *FileStore) loadWithLock(ctx context.Context) ([]Instance, error) {
+	if _, err := os.Stat(f.path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("instance: stat %s: %w", f.path, err)
+	}
+
+	lk, err := lockFile(ctx, f.path+".lock", false)
+	if err != nil {
+		return nil, fmt.Errorf("instance: lock %s: %w", f.path, err)
+	}
+	data, readErr := os.ReadFile(f.path)
+	unlockFile(lk)
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("instance: read %s: %w", f.path, readErr)
+	}
+
+	list, err := decodeInstances(f.path, data)
+	if err == nil {
+		return list, nil
+	}
+	if errors.Is(err, ErrUnsupportedSchema) {
+		return nil, err
+	}
+
+	lk, err = lockFile(ctx, f.path+".lock", true)
+	if err != nil {
+		return nil, fmt.Errorf("instance: lock %s: %w", f.path, err)
+	}
+	defer unlockFile(lk)
+	return f.loadLocked()
 }
 
 func (f *FileStore) loadLocked() ([]Instance, error) {

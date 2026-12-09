@@ -198,6 +198,9 @@ func TestFileStoreSchemaUpgradeAndFuture(t *testing.T) {
 		if !errors.Is(err, ErrUnsupportedSchema) {
 			t.Fatalf("List future schema err = %v, want ErrUnsupportedSchema", err)
 		}
+		if err := store.Save(t.Context(), Instance{ID: "new", VersionID: "1.21.4"}); !errors.Is(err, ErrUnsupportedSchema) {
+			t.Fatalf("Save over future schema err = %v, want ErrUnsupportedSchema", err)
+		}
 		if _, statErr := os.Stat(path + ".bak"); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("future schema should not create .bak, stat err = %v", statErr)
 		}
@@ -309,6 +312,71 @@ func TestFileStoreConcurrentSaveAndList(t *testing.T) {
 	for _, entry := range entries {
 		if strings.Contains(entry.Name(), ".tmp-") {
 			t.Errorf("leftover temp file: %s", entry.Name())
+		}
+	}
+}
+
+// Regression test for PR #34 review: concurrent Save calls across separate
+// FileStore instances pointing to the same file must coordinate as one
+// transaction and never drop committed records.
+func TestMultipleFileStoresConcurrentSavePreservesAll(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "instances.json")
+	ctx := t.Context()
+
+	initial, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initial.Save(ctx, Instance{ID: "existing", Name: "Existing", VersionID: "1.21.4"}); err != nil {
+		t.Fatalf("initial Save: %v", err)
+	}
+
+	const writers = 24
+	var wg sync.WaitGroup
+	errs := make(chan error, writers)
+	for i := range writers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			st, err := NewFileStore(path)
+			if err != nil {
+				errs <- err
+				return
+			}
+			in := Instance{
+				ID:        fmt.Sprintf("inst-%02d", id),
+				Name:      fmt.Sprintf("Instance %d", id),
+				VersionID: "1.21.4",
+			}
+			if err := st.Save(ctx, in); err != nil {
+				errs <- fmt.Errorf("writer %d save: %w", id, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	list, err := initial.List(ctx)
+	if err != nil {
+		t.Fatalf("final List: %v", err)
+	}
+	if len(list) != writers+1 {
+		t.Fatalf("final List has %d instances, want %d", len(list), writers+1)
+	}
+	seen := make(map[string]bool, len(list))
+	for _, in := range list {
+		seen[in.ID] = true
+	}
+	if !seen["existing"] {
+		t.Errorf("missing initial instance %q", "existing")
+	}
+	for i := range writers {
+		id := fmt.Sprintf("inst-%02d", i)
+		if !seen[id] {
+			t.Errorf("missing saved instance %q", id)
 		}
 	}
 }

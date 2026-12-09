@@ -139,11 +139,11 @@ func repairCorruptLauncherProfiles(gameRoot, path string, data []byte, parseErr 
 		BackupPath: backupPath,
 		Err:        parseErr,
 	}
-	if writeErr := WriteLauncherProfiles(gameRoot, NewLauncherProfiles()); writeErr != nil {
-		return fmt.Errorf("instance: %w (rewrite failed: %v)", ce, writeErr)
-	}
 	if backupErr != nil {
 		return fmt.Errorf("instance: %w (backup failed: %v)", ce, backupErr)
+	}
+	if writeErr := WriteLauncherProfiles(gameRoot, NewLauncherProfiles()); writeErr != nil {
+		return fmt.Errorf("instance: %w (rewrite failed: %v)", ce, writeErr)
 	}
 	return ce
 }

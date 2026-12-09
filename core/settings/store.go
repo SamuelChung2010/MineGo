@@ -95,40 +95,77 @@ func NewFileStore(path string) (*FileStore, error) {
 }
 
 // Load returns the saved settings, or Defaults() when the file does not exist.
-// If the file is corrupt, Load backs it up to <path>.bak and returns Defaults()
-// together with a *CorruptError wrapping ErrCorrupt.
+// If the file is corrupt or contains invalid configuration, Load backs it up to
+// <path>.bak and returns Defaults() together with a *CorruptError wrapping
+// ErrCorrupt.
 func (f *FileStore) Load() (Settings, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	data, err := os.ReadFile(f.path)
-	if err != nil {
+	if _, err := os.Stat(f.path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Defaults(), nil
 		}
-		return Settings{}, fmt.Errorf("settings: read %s: %w", f.path, err)
+		return Settings{}, fmt.Errorf("settings: stat %s: %w", f.path, err)
+	}
+
+	lk, err := lockFile(f.path+".lock", false)
+	if err != nil {
+		return Settings{}, fmt.Errorf("settings: lock %s: %w", f.path, err)
+	}
+	data, readErr := os.ReadFile(f.path)
+	unlockFile(lk)
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return Defaults(), nil
+		}
+		return Settings{}, fmt.Errorf("settings: read %s: %w", f.path, readErr)
 	}
 
 	s, err := decodeSettings(f.path, data)
+	if err == nil {
+		return s, nil
+	}
+	if errors.Is(err, ErrUnsupportedSchema) {
+		return Settings{}, err
+	}
+
+	// Re-check under an exclusive file lock before backing up so concurrent
+	// readers/writers do not race on the corrupt file.
+	lk, err = lockFile(f.path+".lock", true)
 	if err != nil {
-		if errors.Is(err, ErrUnsupportedSchema) {
-			return Settings{}, err
+		return Defaults(), fmt.Errorf("settings: lock %s: %w", f.path, err)
+	}
+	defer unlockFile(lk)
+
+	data, readErr = os.ReadFile(f.path)
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return Defaults(), nil
 		}
-		backupPath, backupErr := backupCorruptFile(f.path, data)
-		if backupErr != nil {
-			return Defaults(), fmt.Errorf("settings: %w (backup failed: %v)", &CorruptError{
-				Path:       f.path,
-				BackupPath: backupPath,
-				Err:        err,
-			}, backupErr)
-		}
-		return Defaults(), &CorruptError{
+		return Settings{}, fmt.Errorf("settings: read %s: %w", f.path, readErr)
+	}
+	s, err = decodeSettings(f.path, data)
+	if err == nil {
+		return s, nil
+	}
+	if errors.Is(err, ErrUnsupportedSchema) {
+		return Settings{}, err
+	}
+
+	backupPath, backupErr := backupCorruptFile(f.path, data)
+	if backupErr != nil {
+		return Defaults(), fmt.Errorf("settings: %w (backup failed: %v)", &CorruptError{
 			Path:       f.path,
 			BackupPath: backupPath,
 			Err:        err,
-		}
+		}, backupErr)
 	}
-	return s, nil
+	return Defaults(), &CorruptError{
+		Path:       f.path,
+		BackupPath: backupPath,
+		Err:        err,
+	}
 }
 
 // Save validates, normalizes and atomically writes s to disk.
@@ -150,8 +187,47 @@ func (f *FileStore) Save(s Settings) error {
 	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
 		return fmt.Errorf("settings: create directory: %w", err)
 	}
+	lk, err := lockFile(f.path+".lock", true)
+	if err != nil {
+		return fmt.Errorf("settings: lock %s: %w", f.path, err)
+	}
+	defer unlockFile(lk)
+
+	if err := checkExistingSchema(f.path); err != nil {
+		return err
+	}
 	if err := fsutil.WriteFileAtomic(f.path, data, 0o600); err != nil {
 		return fmt.Errorf("settings: write %s: %w", f.path, err)
+	}
+	return nil
+}
+
+func checkExistingSchema(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("settings: read %s: %w", path, err)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
+		return nil
+	}
+	rawSchema, ok := obj["schema"]
+	if !ok {
+		return nil
+	}
+	var schema int
+	if err := json.Unmarshal(rawSchema, &schema); err != nil {
+		return nil
+	}
+	if schema > SchemaVersion {
+		return &UnsupportedSchemaError{
+			Path:      path,
+			Found:     schema,
+			Supported: SchemaVersion,
+		}
 	}
 	return nil
 }
@@ -199,8 +275,7 @@ func decodeSettings(path string, data []byte) (Settings, error) {
 		return Settings{}, err
 	}
 
-	normalizeDefaults(&s)
-	return s, nil
+	return normalizeAndValidate(s)
 }
 
 // upgradeSchema migrates a settings JSON object from schema version from to
@@ -212,19 +287,6 @@ func upgradeSchema(obj map[string]json.RawMessage, from int) error {
 		return nil
 	default:
 		return fmt.Errorf("no migrator for schema version %d", from)
-	}
-}
-
-func normalizeDefaults(s *Settings) {
-	s.Schema = SchemaVersion
-	if s.DownloadSource == "" {
-		s.DownloadSource = DefaultDownloadSource
-	}
-	if s.Network.ProxyMode == "" {
-		s.Network.ProxyMode = netx.ProxySystem
-	}
-	if s.GameRoot != "" {
-		s.GameRoot = filepath.Clean(s.GameRoot)
 	}
 }
 

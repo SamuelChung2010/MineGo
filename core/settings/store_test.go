@@ -115,10 +115,10 @@ func TestFileStoreSchemaUpgrade(t *testing.T) {
 		}
 	})
 
-	t.Run("future schema returns UnsupportedSchemaError without backup", func(t *testing.T) {
+	t.Run("future schema returns UnsupportedSchemaError without backup or overwrite", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "settings.json")
-		raw := []byte(`{"schema": 99, "offlineName": "Future"}`)
+		raw := []byte(`{"schema": 42, "offlineName": "Future", "extra": true}`)
 		if err := os.WriteFile(path, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -132,8 +132,11 @@ func TestFileStoreSchemaUpgrade(t *testing.T) {
 			t.Fatalf("Load future schema err = %v, want ErrUnsupportedSchema", err)
 		}
 		var use *UnsupportedSchemaError
-		if !errors.As(err, &use) || use.Found != 99 || use.Supported != SchemaVersion {
+		if !errors.As(err, &use) || use.Found != 42 || use.Supported != SchemaVersion {
 			t.Errorf("UnsupportedSchemaError = %+v", use)
+		}
+		if err := store.Save(Defaults()); !errors.Is(err, ErrUnsupportedSchema) {
+			t.Fatalf("Save over future schema err = %v, want ErrUnsupportedSchema", err)
 		}
 		if _, statErr := os.Stat(path + ".bak"); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("future schema should not create backup file, stat err = %v", statErr)
@@ -208,6 +211,11 @@ func TestFileStoreCorruptBackupAndDefaults(t *testing.T) {
 		{"json array", `[1, 2, 3]`},
 		{"wrong field type", `{"schema": 1, "maxMemoryMB": "4G"}`},
 		{"negative schema", `{"schema": -2}`},
+		{"manual proxy missing url", `{"schema": 1, "network": {"proxyMode": "manual"}}`},
+		{"manual proxy missing host", `{"schema": 1, "network": {"proxyMode": "manual", "proxyUrl": "http://"}}`},
+		{"unknown proxy mode", `{"schema": 1, "network": {"proxyMode": "bogus"}}`},
+		{"relative gameRoot", `{"schema": 1, "gameRoot": "relative/.minecraft"}`},
+		{"negative maxMemoryMB", `{"schema": 1, "maxMemoryMB": -1}`},
 	}
 
 	for _, tc := range cases {
@@ -315,5 +323,45 @@ func TestFileStoreConcurrentSaveAndLoad(t *testing.T) {
 		if strings.Contains(entry.Name(), ".tmp-") {
 			t.Errorf("leftover temp file: %s", entry.Name())
 		}
+	}
+}
+
+func TestMultipleFileStoresConcurrentSaveAndLoad(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+
+	const workers = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*2)
+	for w := range workers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			st, err := NewFileStore(path)
+			if err != nil {
+				errs <- err
+				return
+			}
+			s := Defaults()
+			s.GameRoot = filepath.Join(dir, fmt.Sprintf("root-%d", id))
+			s.OfflineName = fmt.Sprintf("Player_%d", id)
+			if err := st.Save(s); err != nil {
+				errs <- fmt.Errorf("worker %d save: %w", id, err)
+				return
+			}
+			loaded, err := st.Load()
+			if err != nil {
+				errs <- fmt.Errorf("worker %d load: %w", id, err)
+				return
+			}
+			if loaded.Schema != SchemaVersion || loaded.OfflineName == "" {
+				errs <- fmt.Errorf("worker %d loaded unexpected %+v", id, loaded)
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
 	}
 }
