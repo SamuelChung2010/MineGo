@@ -1,0 +1,95 @@
+{
+  "id": "1.20.1-forge-47.4.29",
+  "inheritsFrom": "1.20.1",
+  "type": "release",
+  "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+  "libraries": [
+    {
+      "name": "cpw.mods:securejarhandler:2.1.10"
+    },
+    {
+      "name": "org.ow2.asm:asm:9.9.1"
+    },
+    {
+      "name": "org.ow2.asm:asm-commons:9.9.1"
+    },
+    {
+      "name": "org.ow2.asm:asm-tree:9.9.1"
+    },
+    {
+      "name": "org.ow2.asm:asm-util:9.9.1"
+    },
+    {
+      "name": "org.ow2.asm:asm-analysis:9.9.1"
+    },
+    {
+      "name": "net.minecraftforge:accesstransformers:8.0.4"
+    },
+    {
+      "name": "org.antlr:antlr4-runtime:4.9.1"
+    },
+    {
+      "name": "net.minecraftforge:eventbus:6.2.33"
+    },
+    {
+      "name": "net.minecraftforge:forgespi:7.0.1"
+    },
+    {
+      "name": "net.minecraftforge:coremods:5.2.4"
+    },
+    {
+      "name": "cpw.mods:modlauncher:10.0.9"
+    },
+    {
+      "name": "net.minecraftforge:unsafe:0.2.0"
+    },
+    {
+      "name": "net.minecraftforge:mergetool:1.1.5:api"
+    },
+    {
+      "name": "com.electronwill.night-config:core:3.6.4"
+    },
+    {
+      "name": "com.electronwill.night-config:toml:3.6.4"
+    },
+    {
+      "name": "org.apache.maven:maven-artifact:3.8.5"
+    },
+    {
+      "name": "net.jodah:typetools:0.6.3"
+    },
+    {
+      "name": "net.minecrell:terminalconsoleappender:1.2.0"
+    },
+    {
+      "name": "org.jline:jline-reader:3.12.1"
+    },
+    {
+      "name": "org.jline:jline-terminal:3.12.1"
+    },
+    {
+      "name": "org.spongepowered:mixin:0.8.5"
+    },
+    {
+      "name": "org.openjdk.nashorn:nashorn-core:15.4"
+    },
+    {
+      "name": "net.minecraftforge:JarJarSelector:0.3.19"
+    },
+    {
+      "name": "net.minecraftforge:JarJarMetadata:0.3.19"
+    },
+    {
+      "name": "cpw.mods:bootstraplauncher:1.1.2"
+    },
+    {
+      "name": "net.minecraftforge:JarJarFileSystems:0.3.19"
+    },
+    {
+      "name": "net.minecraftforge:fmlloader:1.20.1-47.4.29"
+    },
+    {
+      "name": "net.minecraftforge:fmlearlydisplay:1.20.1-47.4.29"
+    }
+  ]
+}

@@ -23,10 +23,13 @@ licence text travel with the code. So:
 | MineGo file | Derived from | Licence |
 |---|---|---|
 | `core/meta/types.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/manifest.go` lines 16–215, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item A1) | BSD-2-Clause, text below |
-
-Test data translated from [JakobDev/minecraft-launcher-lib](https://github.com/JakobDev/minecraft-launcher-lib)
-(BSD-2-Clause, Copyright (c) 2019-2025 JakobDev) will be listed here by the
-task that adds it, with that project's licence text.
+| `core/meta/rules.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/rules.go` lines 1–107, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item B1) | BSD-2-Clause, text below |
+| `core/meta/inherit.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/clientjson.go` lines 52–156, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist items A2, B2) | BSD-2-Clause, text below |
+| `core/meta/maven.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/install.go` lines 463–498 and `mcl/clientjson.go` lines 135–143, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist items A5, A2) | BSD-2-Clause, text below |
+| `core/meta/libraries.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/install.go` lines 436–461, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item A6) | BSD-2-Clause, text below |
+| `core/meta/osversion_windows.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/platform_windows.go` lines 1–60, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item A13) | BSD-2-Clause, text below |
+| `core/meta/osversion_linux.go` | [syaniclauncher/minecraft-lib-golang](https://github.com/syaniclauncher/minecraft-lib-golang) `mcl/platform_unix.go` lines 1–24, commit `bcfeaa3584e414a915d9d3fc7f6a8641aa6fc04e` (reuse checklist item A13) | BSD-2-Clause, text below |
+| `core/meta/upstream_python_test.go`, `core/meta/testdata/upstream_python/` | [JakobDev/minecraft-launcher-lib](https://github.com/JakobDev/minecraft-launcher-lib) `tests/data/versions/` (`test1`, `test2`, `inherit`, `natives`, `inherit-natives`) and `tests/test_command.py`, `tests/test_natives.py`, commit `2eec8cd` | BSD-2-Clause, text below |
 
 ### minecraft-lib-golang
 
@@ -44,6 +47,36 @@ modification, are permitted provided that the following conditions are met:
 2. Redistributions in binary form must reproduce the above copyright notice,
    this list of conditions and the following disclaimer in the documentation
    and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### minecraft-launcher-lib
+
+```
+BSD 2-Clause License
+
+Copyright (c) 2019-2025, JakobDev
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
 AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
