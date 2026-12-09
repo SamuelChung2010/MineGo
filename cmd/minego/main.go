@@ -1,9 +1,8 @@
 // Command minego is MineGo Launcher, the desktop app.
 //
-// Phase 0 skeleton: it opens the main window with the GUI's navigation. Core
-// is not wired in yet (task "core: facade wiring and CLI"); when it is, main
-// builds Core with the system proxy from internal/mygoadapter, subscribes to
-// its events and runs gui.Pump with the window's Update.
+// Task #4 wires the PCL-style MyGo native UI to an in-memory Fake Core
+// (internal/gui/fakecore) so every page can be exercised and verified before
+// real Core is wired in (#11).
 //
 // Build and run with the MyGo CLI that go.mod pins:
 //
@@ -12,25 +11,40 @@
 package main
 
 import (
+	"context"
 	"log"
+	"time"
 
+	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/internal/gui"
+	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
 func main() {
-	m := gui.NewModel()
+	api := fakecore.New(fakecore.DemoOptions())
+	defer api.Close()
+
+	m := gui.NewModel(api)
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "MineGo Launcher",
-			Width:     960,
-			Height:    600,
-			MinWidth:  720,
-			MinHeight: 480,
+			Width:     1040,
+			Height:    680,
+			MinWidth:  780,
+			MinHeight: 520,
 			// Opens where the user left it last time.
 			StateKey: "main",
 			Content:  ui.View(m.View),
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		sub := api.Subscribe(event.SubscribeOptions{Interval: 100 * time.Millisecond})
+		go gui.Pump(ctx, sub, win.Update, m.Apply)
+		m.RefreshAsync(ctx, win.Update)
+		win.OnClosed(func() {
+			cancel()
 		})
 	})
 	if err := mygo.App.Run(); err != nil {

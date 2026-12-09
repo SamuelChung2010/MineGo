@@ -11,16 +11,22 @@
 // thread only (handlers, ui.Context.Post, mygo.Window.Update); a signal read
 // outside a binding reads once. Tests use ui.NewTester and must keep
 // tt.Untracked() empty; `go tool mygo vet ./internal/gui` checks the rest.
-//
-// Status: Phase 0 skeleton. Navigation, the event pump and the downloads
-// list work and are tested; every page's content is a placeholder for the
-// GUI tasks in docs/ROADMAP.md.
 package gui
 
 import (
+	"context"
 	"fmt"
+	"strings"
+	"sync"
 
+	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/java"
+	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/netx"
+	"github.com/SamuelChung2010/MineGo/core/settings"
+	"github.com/SamuelChung2010/MineGo/core/task"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -35,15 +41,17 @@ const (
 
 // TaskRow is one task as the downloads page shows it.
 type TaskRow struct {
-	ID         string
-	Name       string
-	Stage      string
-	State      string // "running", "succeeded", "failed", "cancelled"
-	Bytes      int64
-	BytesTotal int64
-	Items      int64
-	ItemsTotal int64
-	Err        string
+	ID          string
+	Name        string
+	Stage       string
+	State       string // "running", "succeeded", "failed", "cancelled"
+	Bytes       int64
+	BytesTotal  int64
+	BytesPerSec int64
+	Items       int64
+	ItemsTotal  int64
+	Err         string
+	ErrCode     string
 }
 
 // Fraction is the task's progress from 0 to 1, or -1 when unknown.
@@ -57,134 +65,564 @@ func (r TaskRow) Fraction() float64 {
 	return -1
 }
 
-// Model is the GUI's state. Create it on any goroutine; use it on the main
-// thread.
-type Model struct {
-	page  *ui.Signal[string]
-	tasks *ui.Signal[[]TaskRow]
+type coreSnapshot struct {
+	hasSettings  bool
+	settings     settings.Settings
+	hasInstances bool
+	instances    []instance.Instance
+	hasVersions  bool
+	versions     *core.VersionList
+	versionsErr  string
+	hasJavas     bool
+	javas        []java.Runtime
+	hasTasks     bool
+	tasks        []task.Info
 }
 
-// NewModel returns the initial state: the home page, no tasks.
-func NewModel() *Model {
+// Model is the GUI's state. Create it on any goroutine; use its signals on the
+// main thread.
+type Model struct {
+	api core.API
+
+	postMu sync.Mutex
+	post   func(func())
+
+	page  *ui.Signal[string]
+	tasks *ui.Store[[]TaskRow]
+
+	// Home page state.
+	instances             *ui.Signal[[]instance.Instance]
+	selectedInstanceLabel *ui.Signal[string]
+	offlineName           *ui.Signal[string]
+	launchNotice          *ui.Signal[string]
+	lastLaunchTaskID      *ui.Signal[string]
+	launchState           *ui.Signal[string] // "idle", "running", "playing", "succeeded", "failed", "cancelled"
+	launchStatus          *ui.Signal[string]
+	launchDetail          *ui.Signal[string]
+
+	// Versions page state.
+	latestRelease     *ui.Signal[string]
+	latestSnapshot    *ui.Signal[string]
+	availableVersions *ui.Signal[[]meta.ManifestVersion]
+	installedVersions *ui.Signal[[]meta.InstalledVersion]
+	versionFilter     *ui.Signal[int] // 0: all, 1: release, 2: snapshot
+	versionSearch     *ui.Signal[string]
+	versionsError     *ui.Signal[string]
+
+	// Settings page state.
+	gameRoot            *ui.Signal[string]
+	javaMode            *ui.Signal[int] // 0: auto, 1: manual
+	javaPath            *ui.Signal[string]
+	javaRuntimes        *ui.Signal[[]java.Runtime]
+	memoryAuto          *ui.Signal[bool]
+	maxMemoryMB         *ui.Signal[float64]
+	proxyMode           *ui.Signal[int] // 0: system, 1: none, 2: manual
+	proxyURL            *ui.Signal[string]
+	downloadSource      *ui.Signal[string]
+	downloadConcurrency *ui.Signal[int]
+	settingsNotice      *ui.Signal[string]
+	settingsNoticeError *ui.Signal[bool]
+}
+
+// NewModel returns the initial GUI state wired to api. api may be nil in tests
+// that only exercise Apply.
+func NewModel(api core.API) *Model {
 	return &Model{
+		api:   api,
 		page:  ui.NewSignal(PageHome),
-		tasks: ui.NewSignalFunc([]TaskRow(nil), nil),
+		tasks: ui.NewStore([]TaskRow(nil)),
+
+		instances:             ui.NewSignalFunc([]instance.Instance(nil), nil),
+		selectedInstanceLabel: ui.NewSignal(""),
+		offlineName:           ui.NewSignal("Steve"),
+		launchNotice:          ui.NewSignal(""),
+		lastLaunchTaskID:      ui.NewSignal(""),
+		launchState:           ui.NewSignal("idle"),
+		launchStatus:          ui.NewSignal("尚未启动"),
+		launchDetail:          ui.NewSignal(""),
+
+		latestRelease:     ui.NewSignal(""),
+		latestSnapshot:    ui.NewSignal(""),
+		availableVersions: ui.NewSignalFunc([]meta.ManifestVersion(nil), nil),
+		installedVersions: ui.NewSignalFunc([]meta.InstalledVersion(nil), nil),
+		versionFilter:     ui.NewSignal(0),
+		versionSearch:     ui.NewSignal(""),
+		versionsError:     ui.NewSignal(""),
+
+		gameRoot:            ui.NewSignal(""),
+		javaMode:            ui.NewSignal(0),
+		javaPath:            ui.NewSignal(""),
+		javaRuntimes:        ui.NewSignalFunc([]java.Runtime(nil), nil),
+		memoryAuto:          ui.NewSignal(false),
+		maxMemoryMB:         ui.NewSignal(4096.0),
+		proxyMode:           ui.NewSignal(0),
+		proxyURL:            ui.NewSignal(""),
+		downloadSource:      ui.NewSignal("official"),
+		downloadConcurrency: ui.NewSignal(0),
+		settingsNotice:      ui.NewSignal(""),
+		settingsNoticeError: ui.NewSignal(false),
 	}
 }
+
+// SetPage switches the active sidebar page. Must run on the main thread.
+func (m *Model) SetPage(page string) {
+	m.page.Set(page)
+}
+
+// Post queues fn on the window's main thread if the view is mounted.
+func (m *Model) Post(fn func()) {
+	m.postMu.Lock()
+	p := m.post
+	m.postMu.Unlock()
+	if p != nil {
+		p(fn)
+	}
+}
+
+func (m *Model) setPost(fn func(func())) {
+	m.postMu.Lock()
+	m.post = fn
+	m.postMu.Unlock()
+}
+
+func (m *Model) clearPost() {
+	m.postMu.Lock()
+	m.post = nil
+	m.postMu.Unlock()
+}
+
+// LoadSync synchronously loads settings, instances, versions, Java runtimes and
+// tasks from Core. Call before opening a window or on the main thread in tests.
+func (m *Model) LoadSync(ctx context.Context) {
+	if m.api == nil {
+		return
+	}
+	snap := m.fetchSnapshot(ctx, true)
+	m.applySnapshot(snap)
+}
+
+// RefreshAsync loads Core's current snapshot off the main thread and posts the
+// update back via post (mygo.Window.Update or ui.Context.Post).
+func (m *Model) RefreshAsync(ctx context.Context, post func(func())) {
+	if m.api == nil || post == nil {
+		return
+	}
+	go func() {
+		snap := m.fetchSnapshot(ctx, true)
+		if ctx.Err() != nil {
+			return
+		}
+		post(func() {
+			m.applySnapshot(snap)
+		})
+	}()
+}
+
+// refreshVersionsAndInstancesAsync refreshes versions and instances off the
+// main thread (for example after an install task succeeds).
+func (m *Model) refreshVersionsAndInstancesAsync() {
+	if m.api == nil {
+		return
+	}
+	m.postMu.Lock()
+	post := m.post
+	m.postMu.Unlock()
+	if post == nil {
+		return
+	}
+	go func() {
+		snap := m.fetchSnapshot(context.Background(), false)
+		post(func() {
+			m.applySnapshot(snap)
+		})
+	}()
+}
+
+func (m *Model) fetchSnapshot(ctx context.Context, includeSettingsAndTasks bool) coreSnapshot {
+	var snap coreSnapshot
+	if includeSettingsAndTasks {
+		if st, err := m.api.Settings(); err == nil {
+			snap.hasSettings = true
+			snap.settings = st
+		}
+		if javas, err := m.api.JavaRuntimes(ctx); err == nil {
+			snap.hasJavas = true
+			snap.javas = javas
+		}
+		snap.hasTasks = true
+		snap.tasks = m.api.Tasks()
+	}
+	if insts, err := m.api.Instances(ctx); err == nil {
+		snap.hasInstances = true
+		snap.instances = insts
+	}
+	if vl, err := m.api.Versions(ctx); err == nil {
+		snap.hasVersions = true
+		snap.versions = vl
+	} else {
+		snap.versionsErr = err.Error()
+	}
+	return snap
+}
+
+func (m *Model) applySnapshot(snap coreSnapshot) {
+	selectedID := ""
+	if snap.hasSettings {
+		m.applySettingsToSignals(snap.settings)
+		selectedID = snap.settings.SelectedInstance
+	}
+	if snap.hasInstances {
+		m.instances.Set(snap.instances)
+		m.syncSelectedInstanceLabel(snap.instances, selectedID)
+	}
+	if snap.hasVersions && snap.versions != nil {
+		m.versionsError.Set("")
+		m.latestRelease.Set(snap.versions.LatestRelease)
+		m.latestSnapshot.Set(snap.versions.LatestSnapshot)
+		m.availableVersions.Set(snap.versions.Available)
+		m.installedVersions.Set(snap.versions.Installed)
+	} else if snap.versionsErr != "" {
+		m.versionsError.Set(snap.versionsErr)
+	}
+	if snap.hasJavas {
+		m.javaRuntimes.Set(snap.javas)
+	}
+	if snap.hasTasks {
+		rows := make([]TaskRow, 0, len(snap.tasks))
+		for _, info := range snap.tasks {
+			if info.ParentID != "" {
+				continue
+			}
+			rows = append(rows, taskInfoToRow(info))
+		}
+		m.tasks.Update(func(cur *[]TaskRow) {
+			ui.Reconcile(cur, rows, taskRowKey)
+		})
+	}
+}
+
+func (m *Model) applySettingsToSignals(st settings.Settings) {
+	m.gameRoot.Set(st.GameRoot)
+	if strings.TrimSpace(st.JavaPath) == "" {
+		m.javaMode.Set(0)
+		m.javaPath.Set("")
+	} else {
+		m.javaMode.Set(1)
+		m.javaPath.Set(st.JavaPath)
+	}
+	if st.MaxMemoryMB <= 0 {
+		m.memoryAuto.Set(true)
+	} else {
+		m.memoryAuto.Set(false)
+		m.maxMemoryMB.Set(float64(st.MaxMemoryMB))
+	}
+	switch st.Network.ProxyMode {
+	case netx.ProxyNone:
+		m.proxyMode.Set(1)
+	case netx.ProxyManual:
+		m.proxyMode.Set(2)
+	default:
+		m.proxyMode.Set(0)
+	}
+	m.proxyURL.Set(st.Network.ProxyURL)
+	if st.DownloadSource != "" {
+		m.downloadSource.Set(st.DownloadSource)
+	}
+	m.downloadConcurrency.Set(st.DownloadConcurrency)
+	if st.OfflineName != "" {
+		m.offlineName.Set(st.OfflineName)
+	}
+}
+
+func (m *Model) syncSelectedInstanceLabel(insts []instance.Instance, preferredID string) {
+	if len(insts) == 0 {
+		m.selectedInstanceLabel.Set("")
+		return
+	}
+	if preferredID != "" {
+		for _, in := range insts {
+			if in.ID == preferredID {
+				m.selectedInstanceLabel.Set(instanceOptionLabel(in))
+				return
+			}
+		}
+	}
+	cur := m.selectedInstanceLabel.Peek()
+	for _, in := range insts {
+		if instanceOptionLabel(in) == cur {
+			return
+		}
+	}
+	m.selectedInstanceLabel.Set(instanceOptionLabel(insts[0]))
+}
+
+func taskInfoToRow(info task.Info) TaskRow {
+	r := TaskRow{
+		ID:          string(info.ID),
+		Name:        info.Name,
+		Stage:       info.Stage,
+		State:       string(info.State),
+		Bytes:       info.Progress.Bytes,
+		BytesTotal:  info.Progress.BytesTotal,
+		BytesPerSec: info.Progress.BytesPerSec,
+		Items:       info.Progress.Items,
+		ItemsTotal:  info.Progress.ItemsTotal,
+	}
+	if info.Err != nil {
+		r.Err = info.Err.Message
+		r.ErrCode = info.Err.Code
+	}
+	return r
+}
+
+func taskRowKey(r TaskRow) string { return r.ID }
 
 // Apply folds a batch of Core events into the model. It must run on the
-// main thread (inside a post), as it writes signals.
+// main thread (inside a post), as it writes signals and stores.
 func (m *Model) Apply(batch []event.Event) {
-	rows := append([]TaskRow(nil), m.tasks.Peek()...)
-	index := make(map[string]int, len(rows))
-	for i, r := range rows {
-		index[r.ID] = i
+	if len(batch) == 0 {
+		return
 	}
+	lastLaunchID := m.lastLaunchTaskID.Peek()
+	shouldRefreshCatalog := false
+
+	m.tasks.Update(func(rows *[]TaskRow) {
+		index := make(map[string]int, len(*rows))
+		for i, r := range *rows {
+			index[r.ID] = i
+		}
+		for _, e := range batch {
+			if e.TaskID == "" || e.ParentID != "" {
+				continue // the downloads page lists top-level tasks only
+			}
+			i, ok := index[e.TaskID]
+			if !ok {
+				*rows = append(*rows, TaskRow{ID: e.TaskID, Name: e.TaskID, State: "running"})
+				i = len(*rows) - 1
+				index[e.TaskID] = i
+			}
+			r := &(*rows)[i]
+			if e.Name != "" {
+				r.Name = e.Name
+			}
+			if e.Stage != "" {
+				r.Stage = e.Stage
+			}
+			switch e.Kind {
+			case event.TaskStarted:
+				r.State = "running"
+				if e.Progress.BytesTotal > 0 || e.Progress.ItemsTotal > 0 {
+					r.Bytes, r.BytesTotal = e.Progress.Bytes, e.Progress.BytesTotal
+					r.Items, r.ItemsTotal = e.Progress.Items, e.Progress.ItemsTotal
+					r.BytesPerSec = e.Progress.BytesPerSec
+				}
+			case event.TaskProgress:
+				p := e.Progress
+				r.Bytes, r.BytesTotal = p.Bytes, p.BytesTotal
+				r.Items, r.ItemsTotal = p.Items, p.ItemsTotal
+				r.BytesPerSec = p.BytesPerSec
+			case event.TaskFinished:
+				r.State = "succeeded"
+				r.BytesPerSec = 0
+				if e.TaskID != lastLaunchID {
+					shouldRefreshCatalog = true
+				}
+			case event.TaskFailed:
+				r.State = "failed"
+				r.BytesPerSec = 0
+				if e.Err != nil {
+					r.Err = e.Err.Message
+					r.ErrCode = e.Err.Code
+				}
+			case event.TaskCancelled:
+				r.State = "cancelled"
+				r.BytesPerSec = 0
+			}
+		}
+	})
+
+	// Update recent launch status for events belonging to the latest launch task.
 	for _, e := range batch {
-		if e.TaskID == "" || e.ParentID != "" {
-			continue // the downloads page lists top-level tasks only
-		}
-		i, ok := index[e.TaskID]
-		if !ok {
-			rows = append(rows, TaskRow{ID: e.TaskID, Name: e.TaskID, State: "running"})
-			i = len(rows) - 1
-			index[e.TaskID] = i
-		}
-		r := &rows[i]
-		if e.Name != "" {
-			r.Name = e.Name
-		}
-		if e.Stage != "" {
-			r.Stage = e.Stage
+		if e.TaskID == "" || e.ParentID != "" || e.TaskID != lastLaunchID {
+			continue
 		}
 		switch e.Kind {
+		case event.TaskStarted:
+			m.launchState.Set("running")
+			stage := e.Stage
+			if stage == "" {
+				stage = "准备启动"
+			}
+			m.launchStatus.Set("正在启动：" + stage)
 		case event.TaskProgress:
-			p := e.Progress
-			r.Bytes, r.BytesTotal, r.Items, r.ItemsTotal = p.Bytes, p.BytesTotal, p.Items, p.ItemsTotal
+			if m.launchState.Peek() != "playing" && e.Stage != "" {
+				m.launchStatus.Set("正在启动：" + e.Stage)
+			}
+		case event.GameStarted:
+			m.launchState.Set("playing")
+			msg := e.Message
+			if msg == "" {
+				msg = "游戏运行中"
+			}
+			m.launchStatus.Set(msg)
+		case event.GameLog:
+			if e.Log != nil && e.Log.Text != "" {
+				m.launchDetail.Set(e.Log.Text)
+			}
+		case event.GameExited:
+			if e.Message != "" {
+				m.launchDetail.Set(e.Message)
+			}
 		case event.TaskFinished:
-			r.State = "succeeded"
+			m.launchState.Set("succeeded")
+			if detail := m.launchDetail.Peek(); detail != "" {
+				m.launchStatus.Set("最近一次启动：" + detail)
+			} else {
+				m.launchStatus.Set("最近一次启动：已完成")
+			}
 		case event.TaskFailed:
-			r.State = "failed"
-			if e.Err != nil {
-				r.Err = e.Err.Message
+			m.launchState.Set("failed")
+			msg := "未知错误"
+			if e.Err != nil && e.Err.Message != "" {
+				msg = e.Err.Message
+			}
+			m.launchStatus.Set("启动失败：" + msg)
+			if e.Err != nil && e.Err.Code != "" {
+				m.launchDetail.Set("错误码：" + e.Err.Code)
 			}
 		case event.TaskCancelled:
-			r.State = "cancelled"
+			m.launchState.Set("cancelled")
+			m.launchStatus.Set("启动已取消")
 		}
 	}
-	m.tasks.Set(rows)
-}
 
-var (
-	rootStyle    = s.Of(s.Width(s.Fill), s.Height(s.Fill))
-	sidebarStyle = s.Of(s.Width(200), s.Height(s.Fill))
-	contentStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(12))
-	titleStyle   = s.Of(s.FontSize(22), s.FontWeight(s.Bold))
-	mutedStyle   = s.TextColor(s.Palette.TextMuted)
-)
+	if shouldRefreshCatalog {
+		m.refreshVersionsAndInstancesAsync()
+	}
+}
 
 // View is the main window's interface. It runs once, as the window opens.
 func (m *Model) View() {
+	c := ui.Current()
+	m.setPost(c.Post)
+	ui.OnCleanup(func() {
+		m.clearPost()
+	})
+
+	runningCount := m.tasks.Select(func(rows *[]TaskRow) int {
+		n := 0
+		for _, r := range *rows {
+			if r.State == "running" {
+				n++
+			}
+		}
+		return n
+	})
+
 	ui.Row().Style(rootStyle).Children(func() {
-		ui.Sidebar(m.page, func() {
-			ui.SidebarSection("MineGo", nil, func() {
-				ui.SidebarItem(PageHome, nil, "启动")
-				ui.SidebarItem(PageVersions, nil, "版本")
-				ui.SidebarItem(PageDownloads, nil, "下载")
-				ui.SidebarItem(PageSettings, nil, "设置")
+		// PCL-style left navigation sidebar.
+		ui.Column().Style(sidebarWrapStyle).Children(func() {
+			ui.Column().Style(brandBoxStyle).Children(func() {
+				ui.Text("MineGo").Style(brandTitleStyle)
+				ui.Text("Minecraft 启动器").Style(captionStyle)
 			})
-		}).Style(sidebarStyle)
-		ui.Column().Style(contentStyle).Children(func() {
-			ui.Dynamic(func() {
-				switch m.page.Get() {
-				case PageVersions:
-					placeholder("版本列表", "安装与管理 Minecraft 版本。")
-				case PageDownloads:
-					m.downloads()
-				case PageSettings:
-					placeholder("设置", "游戏目录、Java、内存、下载源与代理。")
-				default:
-					placeholder("启动游戏", "选择实例与账户后启动。")
-				}
+			ui.Sidebar(m.page, func() {
+				ui.SidebarSection("导航", nil, func() {
+					ui.SidebarItem(PageHome, iconPlay, "启动")
+					ui.SidebarItem(PageVersions, iconLayers, "版本")
+					ui.SidebarItem(PageDownloads, iconDownload, "下载").Children(func() {
+						ui.Show(func() bool { return runningCount.Get() > 0 }, func() {
+							ui.Badge(func() string { return fmt.Sprint(runningCount.Get()) }).Style(badgeAccentStyle)
+						})
+					})
+					ui.SidebarItem(PageSettings, iconSettings, "设置")
+				})
+			}).Label("导航").Style(sidebarListStyle)
+
+			ui.Column().Style(sidebarFooterStyle).Children(func() {
+				ui.Text("当前实例").Style(captionStyle)
+				ui.Text(func() string {
+					if label := m.selectedInstanceLabel.Get(); label != "" {
+						return label
+					}
+					return "未选择实例"
+				}).Style(s.FontSize(12), s.SingleLine(true))
+			})
+		})
+
+		// Right scrollable card workspace.
+		ui.ScrollView().Style(contentScrollStyle).Children(func() {
+			ui.Column().Style(pageContainerStyle).Children(func() {
+				ui.DynamicOn(m.page.Get, func(p string) {
+					switch p {
+					case PageVersions:
+						m.versionsPage()
+					case PageDownloads:
+						m.downloadsPage()
+					case PageSettings:
+						m.settingsPage()
+					default:
+						m.homePage()
+					}
+				})
 			})
 		})
 	})
 }
 
-func placeholder(title, what string) {
-	ui.Text(title).Style(titleStyle)
-	ui.Text(what).Style(mutedStyle)
-	ui.Text("Phase 0 骨架：此页面尚未实现。").Style(mutedStyle)
+func instanceOptionLabel(in instance.Instance) string {
+	if in.VersionID == "" || strings.Contains(in.Name, in.VersionID) {
+		return in.Name
+	}
+	return fmt.Sprintf("%s (%s)", in.Name, in.VersionID)
 }
 
-func (m *Model) downloads() {
-	ui.Text("下载").Style(titleStyle)
-	ui.Show(func() bool { return len(m.tasks.Get()) == 0 }, func() {
-		ui.Text("没有任务").Style(mutedStyle)
-	})
-	ui.For(m.tasks, func(r TaskRow) string { return r.ID }, func(r TaskRow) {
-		ui.Column().Style(s.Gap(4)).Children(func() {
-			ui.Text(rowText(r))
-			ui.ProgressBar(r.Fraction())
-		})
-	})
+func (m *Model) selectedInstancePeek() (instance.Instance, bool) {
+	insts := m.instances.Peek()
+	if len(insts) == 0 {
+		return instance.Instance{}, false
+	}
+	label := m.selectedInstanceLabel.Peek()
+	for _, in := range insts {
+		if instanceOptionLabel(in) == label {
+			return in, true
+		}
+	}
+	return insts[0], true
 }
 
-func rowText(r TaskRow) string {
-	text := r.Name
-	if r.Stage != "" {
-		text += " · " + r.Stage
+func (m *Model) buildSettingsFromSignals() settings.Settings {
+	javaPath := ""
+	if m.javaMode.Peek() == 1 {
+		javaPath = strings.TrimSpace(m.javaPath.Peek())
 	}
-	switch r.State {
-	case "succeeded":
-		return text + " · 完成"
-	case "failed":
-		return text + " · 失败：" + r.Err
-	case "cancelled":
-		return text + " · 已取消"
+	maxMem := 0
+	if !m.memoryAuto.Peek() {
+		maxMem = int(m.maxMemoryMB.Peek())
 	}
-	if f := r.Fraction(); f >= 0 {
-		return fmt.Sprintf("%s · %.0f%%", text, f*100)
+	pm := netx.ProxySystem
+	switch m.proxyMode.Peek() {
+	case 1:
+		pm = netx.ProxyNone
+	case 2:
+		pm = netx.ProxyManual
 	}
-	return text
+	selectedID := ""
+	if inst, ok := m.selectedInstancePeek(); ok {
+		selectedID = inst.ID
+	}
+	return settings.Settings{
+		Schema:              settings.SchemaVersion,
+		GameRoot:            strings.TrimSpace(m.gameRoot.Peek()),
+		DownloadSource:      m.downloadSource.Peek(),
+		DownloadConcurrency: m.downloadConcurrency.Peek(),
+		Network: netx.Config{
+			ProxyMode: pm,
+			ProxyURL:  strings.TrimSpace(m.proxyURL.Peek()),
+		},
+		JavaPath:         javaPath,
+		MaxMemoryMB:      maxMem,
+		SelectedInstance: selectedID,
+		OfflineName:      strings.TrimSpace(m.offlineName.Peek()),
+	}
 }
