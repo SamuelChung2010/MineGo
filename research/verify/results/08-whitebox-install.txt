@@ -1,7 +1,7 @@
 ### same-path downloads, progress callbacks, cancellation, SkipChecks (no -race)
 === RUN   TestVerifySamePathConcurrentDownloads
     zz_verify_net_test.go:181: outcome "ok"                                     x24
-    zz_verify_net_test.go:181: outcome "other error: open C:\\Users\\Zhong\\AppData\\Local\\Temp\\TestVerifySamePathConcurrentDownloads2536378231\\024\\libraries\\org\\lwjgl\\lwjgl\\3.3.3\\lwjgl-3.3.3.jar: The pro" x1
+    zz_verify_net_test.go:181: outcome "other error: open C:\\Users\\user\\AppData\\Local\\Temp\\TestVerifySamePathConcurrentDownloads2536378231\\024\\libraries\\org\\lwjgl\\lwjgl\\3.3.3\\lwjgl-3.3.3.jar: The pro" x1
     zz_verify_net_test.go:183: max concurrent GETs of lwjgl-3.3.3.jar observed by the server: 4
     zz_verify_net_test.go:184: installs that returned nil but left a wrong lwjgl-3.3.3.jar: 0
     zz_verify_net_test.go:186: RESULT: 1 of 25 installs failed or left a corrupt file

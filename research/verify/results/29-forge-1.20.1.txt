@@ -95,12 +95,12 @@ phase transitions:
      3.5s Downloading netty-resolver-4.1.82.Final.jar
   ... 4795 more
 exit=0
-executable: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-17\windows-x64\jdk-17.0.21.1+2-jre\bin\java.exe
+executable: C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-17\windows-x64\jdk-17.0.21.1+2-jre\bin\java.exe
 args: 62
 classpath entries: 94, missing: 0
-java: C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-17\windows-x64\jdk-17.0.21.1+2-jre\bin\java.exe
-  [  4.7s] [21:52:32] [main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, MineGoTest, --version, 1.20.1-forge-47.4.29, --gameDir, C:\Users\Zhong\AppData\Local\Temp\claude\s\298040...
-  [  5.0s] [21:52:32] [main/WARN] [ne.mi.fm.lo.FMLConfig/CORE]: Configuration file C:\Users\Zhong\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\config\fml.toml is not correct. Correcting
+java: C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\runtime\temurin-17\windows-x64\jdk-17.0.21.1+2-jre\bin\java.exe
+  [  4.7s] [21:52:32] [main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, MineGoTest, --version, 1.20.1-forge-47.4.29, --gameDir, C:\Users\user\AppData\Local\Temp\claude\s\298040...
+  [  5.0s] [21:52:32] [main/WARN] [ne.mi.fm.lo.FMLConfig/CORE]: Configuration file C:\Users\user\AppData\Local\Temp\claude\s\298040556736\scratchpad\mc\config\fml.toml is not correct. Correcting
   [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowFBScale] was corrected from null to 1
   [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowSkipGLVersions] was corrected from null to []
   [  5.0s] [21:52:32] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowLogHelpMessage] was corrected from null to true

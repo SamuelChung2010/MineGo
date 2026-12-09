@@ -2,7 +2,7 @@
 latest release=26.3 snapshot=26.4-rc-2
 versions in manifest: 930 map[old_alpha:35 old_beta:26 release:103 snapshot:766]
 newest 12 ids: 26.4-rc-2 26.4-rc-1 26.4-pre-3 26.4-pre-2 26.4-pre-1 26.4-snapshot-10 26.4-snapshot-9 26.4-snapshot-8 26.4-snapshot-7 26.4-snapshot-6 26.4-snapshot-5 26.4-snapshot-4 
-IsPlatformSupported=true DefaultMinecraftDirectory=/home/zhong/.minecraft
+IsPlatformSupported=true DefaultMinecraftDirectory=/home/user/.minecraft
 DefaultJavaExecutable=java
 FindSystemJavaVersionsInformation: 0 found
 JVMRuntimes (Mojang names, informational only): [java-runtime-alpha java-runtime-beta java-runtime-delta java-runtime-epsilon java-runtime-gamma java-runtime-gamma-snapshot jre-legacy minecraft-java-exe] err=<nil>
@@ -20,7 +20,7 @@ openjdk version "1.8.0_514"
 OpenJDK Runtime Environment (Temurin)(build 1.8.0_514-b01)
 OpenJDK 64-Bit Server VM (Temurin)(build 25.514-b01, mixed mode)
 InstalledJVMRuntimes = [temurin-8]
--rwxr-xr-x 1 zhong zhong 8640 Dec  8 21:56 mc/runtime/temurin-8/linux/jdk8u514-b01-jre/bin/java
+-rwxr-xr-x 1 user user 8640 Dec  8 21:56 mc/runtime/temurin-8/linux/jdk8u514-b01-jre/bin/java
 mc/runtime/temurin-8/linux/jdk8u514-b01-jre/lib/amd64/server/libjsig.so
 mc/runtime/temurin-8/linux/jdk8u514-b01-jre/man/ja
 ### command 1.12.2 (linux)
