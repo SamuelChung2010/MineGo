@@ -2,14 +2,21 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/netx"
+	"github.com/SamuelChung2010/MineGo/core/settings"
+	"github.com/SamuelChung2010/MineGo/core/task"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
 	"github.com/egoist/mygo/ui"
 )
@@ -157,8 +164,8 @@ func TestHomePage(t *testing.T) {
 	if err := tt.Click("启动游戏"); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, tt, "launching state", func() bool {
-		return tt.HasText("启动中")
+	waitUntil(t, tt, "launch task started", func() bool {
+		return len(fc.Tasks()) > 0 && tt.HasText("启动中")
 	})
 
 	// Step 1: verify files.
@@ -465,4 +472,433 @@ func TestPump(t *testing.T) {
 	if posts != 2 || len(applied) != 2 || applied[0][1].Seq != 2 || applied[1][0].Seq != 3 {
 		t.Errorf("posts %d, applied %v", posts, applied)
 	}
+}
+
+// --- Regression tests for PR #20 review findings ---
+
+type gatedLaunchAPI struct {
+	core.API
+	saveStarted chan struct{}
+	releaseSave chan struct{}
+	saveErr     error
+	launched    atomic.Int32
+	lastInstID  sync.Mutex
+	launchedID  string
+}
+
+func (g *gatedLaunchAPI) SaveSettings(s settings.Settings) error {
+	if g.saveStarted != nil {
+		select {
+		case g.saveStarted <- struct{}{}:
+		default:
+		}
+	}
+	if g.releaseSave != nil {
+		<-g.releaseSave
+	}
+	if g.saveErr != nil {
+		return g.saveErr
+	}
+	return g.API.SaveSettings(s)
+}
+
+func (g *gatedLaunchAPI) Launch(instanceID string) task.ID {
+	g.launched.Add(1)
+	g.lastInstID.Lock()
+	g.launchedID = instanceID
+	g.lastInstID.Unlock()
+	return g.API.Launch(instanceID)
+}
+
+// Review #1: Launch must wait for SaveSettings to succeed (so Launch sees the
+// updated offline name) and must abort with a visible error if SaveSettings fails.
+func TestLaunchWaitsForSettingsSaveAndHandlesError(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	wrapped := &gatedLaunchAPI{
+		API:         fc,
+		saveStarted: make(chan struct{}, 1),
+		releaseSave: make(chan struct{}),
+	}
+	m := NewModel(wrapped)
+	m.LoadSync(context.Background())
+
+	tt := ui.NewTester(m.View, 1040, 680)
+	ctx, cancel := context.WithCancel(context.Background())
+	sub := fc.Subscribe(event.SubscribeOptions{})
+	done := make(chan struct{})
+	go func() {
+		Pump(ctx, sub, m.Post, m.Apply)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		tt.Close()
+		fc.Close()
+	})
+
+	clearAndType(t, tt, "离线玩家名", "Notch")
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait until SaveSettings is in flight; Launch must NOT have been called yet.
+	select {
+	case <-wrapped.saveStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SaveSettings to start")
+	}
+	if got := wrapped.launched.Load(); got != 0 {
+		t.Fatalf("Launch called %d times before SaveSettings finished", got)
+	}
+
+	// Release SaveSettings -> Launch now runs with "Notch".
+	close(wrapped.releaseSave)
+	waitUntil(t, tt, "launch started after save", func() bool {
+		return wrapped.launched.Load() == 1 && m.lastLaunchTaskID.Peek() != ""
+	})
+	fc.StepAll()
+	fc.StepAll()
+	waitUntil(t, tt, "game log with updated player name", func() bool {
+		return tt.HasText("Setting user: Notch")
+	})
+	fc.StepAll()
+	waitUntil(t, tt, "launch finished", func() bool {
+		return tt.HasText("已完成")
+	})
+
+	// Now fail SaveSettings -> Launch must NOT be called and error must be shown.
+	wrapped.releaseSave = nil
+	wrapped.saveErr = errors.New("disk full")
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "save error surfaced", func() bool {
+		return tt.HasText("保存配置失败：disk full") && tt.HasText("启动失败")
+	})
+	if got := wrapped.launched.Load(); got != 1 {
+		t.Errorf("Launch called %d times, want still 1 after SaveSettings error", got)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+// Review #2: Duplicate instance names/versions must be selected and launched by
+// instance ID, with distinguishable dropdown labels.
+func TestDuplicateInstanceSelectionByID(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{
+		ManualStep: true,
+		InitialInstances: []instance.Instance{
+			{ID: "inst-a", Name: "原版 1.21.4", VersionID: "1.21.4", Isolated: true, MaxMemoryMB: 2048},
+			{ID: "inst-b", Name: "原版 1.21.4", VersionID: "1.21.4", Isolated: true, MaxMemoryMB: 6144},
+		},
+		InitialSettings: &settings.Settings{
+			Schema:           settings.SchemaVersion,
+			GameRoot:         "D:/MineGo/.minecraft",
+			Network:          netx.Config{ProxyMode: netx.ProxySystem},
+			SelectedInstance: "inst-b",
+			OfflineName:      "Steve",
+		},
+	})
+	wrapped := &gatedLaunchAPI{API: fc}
+	m := NewModel(wrapped)
+	m.LoadSync(context.Background())
+
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	// Initial selection must show inst-b's disambiguated label and metadata (6144 MB).
+	if !tt.HasText("原版 1.21.4 [inst-b]") || !tt.HasText("6144 MB") {
+		t.Fatalf("expected inst-b selected initially, got %q", tt.Texts())
+	}
+
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "inst-b launched", func() bool {
+		return wrapped.launched.Load() == 1
+	})
+	wrapped.lastInstID.Lock()
+	gotID := wrapped.launchedID
+	wrapped.lastInstID.Unlock()
+	if gotID != "inst-b" {
+		t.Fatalf("launched instance = %q, want inst-b", gotID)
+	}
+
+	// Finish launch, switch dropdown to inst-a, and verify inst-a launches.
+	for fc.StepAll() > 0 {
+	}
+	m.Apply([]event.Event{{Kind: event.TaskFinished, TaskID: m.lastLaunchTaskID.Peek()}})
+	tt.Frame()
+
+	if err := tt.Click("选择实例"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("原版 1.21.4 [inst-a]"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("2048 MB") {
+		t.Fatalf("expected inst-a metadata (2048 MB), got %q", tt.Texts())
+	}
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "inst-a launched", func() bool {
+		return wrapped.launched.Load() == 2
+	})
+	wrapped.lastInstID.Lock()
+	gotID = wrapped.launchedID
+	wrapped.lastInstID.Unlock()
+	if gotID != "inst-a" {
+		t.Fatalf("launched instance = %q, want inst-a", gotID)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+// Review #3: Installing "1.20.1" must not mark "1.20" as installing, and
+// launching an instance containing a version ID must not mark that version as
+// installing either.
+func TestVersionInstallMatchingByTaskID(t *testing.T) {
+	fc, m, tt := newWiredTestHarness(t, fakecore.Options{
+		InitialVersions: &core.VersionList{
+			LatestRelease: "1.20.1",
+			Available: []meta.ManifestVersion{
+				{ID: "1.20.1", Type: "release", ReleaseTime: "2023-06-12T00:00:00Z"},
+				{ID: "1.20", Type: "release", ReleaseTime: "2023-06-07T00:00:00Z"},
+			},
+		},
+		InitialInstances: []instance.Instance{
+			{ID: "inst-1.20", Name: "原版 1.20", VersionID: "1.20", Isolated: true},
+		},
+	})
+
+	// Launch inst-1.20 first (task name contains "1.20"), then inspect Versions page.
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "launch task running", func() bool {
+		return len(fc.Tasks()) > 0
+	})
+
+	if err := tt.Click("版本"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.Find("安装 1.20"); !ok {
+		t.Fatalf("launch task falsely hid install button for 1.20: %q", tt.Texts())
+	}
+
+	// Install 1.20.1: only 1.20.1 becomes "安装中"; 1.20 must still have its "安装 1.20" button.
+	if err := tt.Click("安装 1.20.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.Find("进度 1.20.1"); !ok {
+		t.Fatalf("expected 1.20.1 to show progress button: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("安装 1.20"); !ok {
+		t.Fatalf("installing 1.20.1 falsely marked 1.20 as installing: %q", tt.Texts())
+	}
+
+	// Cancel the 1.20.1 install task -> installing mark must clear.
+	tid := m.installingByVersion.Peek()["1.20.1"]
+	if tid == "" {
+		t.Fatal("expected installingByVersion to record 1.20.1 task ID")
+	}
+	fc.Cancel(task.ID(tid))
+	waitUntil(t, tt, "1.20.1 install button restored after cancel", func() bool {
+		_, ok := tt.Find("安装 1.20.1")
+		return ok
+	})
+
+	assertCleanTester(t, tt)
+}
+
+type staleRefreshAPI struct {
+	core.API
+	mu            sync.Mutex
+	calls         int
+	firstStarted  chan struct{}
+	releaseFirst  chan struct{}
+	staleVersions *core.VersionList
+	freshVersions *core.VersionList
+}
+
+func (s *staleRefreshAPI) Versions(ctx context.Context) (*core.VersionList, error) {
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	s.mu.Unlock()
+
+	if call == 2 {
+		// First manual refresh (call 1 was LoadSync): block until released, then
+		// return stale data even if ctx was cancelled (simulating an uninterruptible call).
+		select {
+		case s.firstStarted <- struct{}{}:
+		default:
+		}
+		<-s.releaseFirst
+		return s.staleVersions, nil
+	}
+	if call >= 3 {
+		return s.freshVersions, nil
+	}
+	return s.staleVersions, nil
+}
+
+// Review #4: A slower manual refresh returning stale versions must not
+// overwrite a newer refresh that already applied installed versions.
+func TestStaleRefreshDiscarded(t *testing.T) {
+	stale := &core.VersionList{
+		LatestRelease: "1.21.4",
+		Available: []meta.ManifestVersion{
+			{ID: "1.21.4", Type: "release"},
+			{ID: "1.12.2", Type: "release"},
+		},
+		Installed: []meta.InstalledVersion{
+			{ID: "1.21.4", Type: "release", Complete: true},
+		},
+	}
+	fresh := &core.VersionList{
+		LatestRelease: "1.21.4",
+		Available: []meta.ManifestVersion{
+			{ID: "1.21.4", Type: "release"},
+			{ID: "1.12.2", Type: "release"},
+		},
+		Installed: []meta.InstalledVersion{
+			{ID: "1.21.4", Type: "release", Complete: true},
+			{ID: "1.12.2", Type: "release", Complete: true},
+		},
+	}
+
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	api := &staleRefreshAPI{
+		API:           fc,
+		firstStarted:  make(chan struct{}, 1),
+		releaseFirst:  make(chan struct{}),
+		staleVersions: stale,
+		freshVersions: fresh,
+	}
+	m := NewModel(api)
+	m.LoadSync(context.Background())
+
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	if err := tt.Click("版本"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.Find("安装 1.12.2"); !ok {
+		t.Fatalf("expected 1.12.2 uninstalled initially: %q", tt.Texts())
+	}
+
+	// Trigger slow manual refresh (call #2).
+	if err := tt.Click("刷新列表"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-api.firstStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first refresh to start")
+	}
+
+	// Trigger newer refresh (call #3) which completes immediately with 1.12.2 installed.
+	if err := tt.Click("刷新列表"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "fresh refresh applied", func() bool {
+		_, ok := tt.Find("启动 1.12.2")
+		return ok
+	})
+
+	// Now unblock the older stale refresh; it must be discarded.
+	close(api.releaseFirst)
+	for range 20 {
+		tt.Frame()
+		runtime.Gosched()
+	}
+	if _, ok := tt.Find("启动 1.12.2"); !ok {
+		t.Fatalf("stale refresh overwrote installed 1.12.2: %q", tt.Texts())
+	}
+
+	assertCleanTester(t, tt)
+}
+
+// Review #5 & #6: Saving settings must preserve unedited fields (UserAgent,
+// DialTimeout, ResponseHeaderTimeout, Language, DownloadSource, DownloadConcurrency)
+// and reject invalid non-empty manual proxy URLs.
+func TestSettingsPreservesUneditedFieldsAndRejectsInvalidProxy(t *testing.T) {
+	initial := &settings.Settings{
+		Schema:              settings.SchemaVersion,
+		GameRoot:            "D:/MineGo/.minecraft",
+		DownloadSource:      "bmclapi",
+		DownloadConcurrency: 12,
+		Language:            "zh-CN",
+		Network: netx.Config{
+			UserAgent:             "Custom-MineGo/1.0",
+			ProxyMode:             netx.ProxySystem,
+			DialTimeout:           20 * time.Second,
+			ResponseHeaderTimeout: 45 * time.Second,
+		},
+		MaxMemoryMB:      4096,
+		SelectedInstance: "inst-1.21.4",
+		OfflineName:      "Steve",
+	}
+	fc, _, tt := newWiredTestHarness(t, fakecore.Options{InitialSettings: initial})
+
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	clearAndType(t, tt, "游戏目录路径", "F:/NewMinecraft")
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "settings saved", func() bool {
+		return tt.HasText("设置已保存")
+	})
+
+	got, err := fc.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GameRoot != "F:/NewMinecraft" {
+		t.Errorf("GameRoot = %q, want F:/NewMinecraft", got.GameRoot)
+	}
+	if got.Network.UserAgent != "Custom-MineGo/1.0" ||
+		got.Network.DialTimeout != 20*time.Second ||
+		got.Network.ResponseHeaderTimeout != 45*time.Second ||
+		got.Language != "zh-CN" ||
+		got.DownloadSource != "bmclapi" ||
+		got.DownloadConcurrency != 12 {
+		t.Errorf("unedited settings fields were lost: %+v", got)
+	}
+
+	// Entering an invalid non-empty manual proxy URL must fail validation.
+	tt.Scroll(ui.Point{X: 520, Y: 340}, 0, 500)
+	if err := tt.Click("手动代理"); err != nil {
+		t.Fatal(err)
+	}
+	clearAndType(t, tt, "代理地址", "not-a-url")
+	tt.Scroll(ui.Point{X: 520, Y: 340}, 0, -500)
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "invalid proxy URL rejected", func() bool {
+		return tt.HasText("保存失败")
+	})
+
+	afterBad, err := fc.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterBad.Network.ProxyMode == netx.ProxyManual {
+		t.Errorf("invalid proxy URL should not have been saved: %+v", afterBad.Network)
+	}
+
+	assertCleanTester(t, tt)
 }

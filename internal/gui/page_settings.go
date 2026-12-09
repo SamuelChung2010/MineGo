@@ -173,6 +173,7 @@ func (m *Model) saveSettings() {
 			m.settingsNoticeError.Set(true)
 			return
 		}
+		m.baseSettings = st
 		m.settingsNotice.Set("设置已保存")
 		m.settingsNoticeError.Set(false)
 		return
@@ -185,6 +186,7 @@ func (m *Model) saveSettings() {
 				m.settingsNoticeError.Set(true)
 				return
 			}
+			m.baseSettings = cfg
 			m.settingsNotice.Set("设置已保存")
 			m.settingsNoticeError.Set(false)
 		})

@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/meta"
@@ -92,10 +93,8 @@ func (m *Model) versionsPage() {
 			releaseDate := formatReleaseDate(v.ReleaseTime)
 
 			stateMemo := ui.NewMemo(func() string {
-				for _, r := range m.tasks.Get() {
-					if r.State == "running" && strings.Contains(r.Name, versionID) {
-						return "installing"
-					}
+				if m.installingByVersion.Get()[versionID] != "" {
+					return "installing"
 				}
 				for _, iv := range m.installedVersions.Get() {
 					if iv.ID == versionID {
@@ -166,13 +165,22 @@ func (m *Model) startInstall(versionID string) {
 	if m.api == nil {
 		return
 	}
-	m.api.Install(versionID)
+	id := m.api.Install(versionID)
+	next := maps.Clone(m.installingByVersion.Peek())
+	if next == nil {
+		next = make(map[string]string)
+	}
+	next[versionID] = string(id)
+	m.installingByVersion.Set(next)
 }
 
 func (m *Model) selectVersionForLaunch(versionID string) {
-	for _, in := range m.instances.Peek() {
+	insts := m.instances.Peek()
+	_, labelByID, _ := instanceOptionLabels(insts)
+	for _, in := range insts {
 		if in.VersionID == versionID {
-			m.selectedInstanceLabel.Set(instanceOptionLabel(in))
+			m.selectedInstanceID.Set(in.ID)
+			m.selectedInstanceLabel.Set(labelByID[in.ID])
 			break
 		}
 	}
@@ -191,6 +199,11 @@ func (m *Model) RefreshVersionsSync(ctx context.Context) {
 	if m.api == nil {
 		return
 	}
-	snap := m.fetchSnapshot(ctx, false)
+	seq, reqCtx, cancel := m.beginRefresh(ctx)
+	defer cancel()
+	snap := m.fetchSnapshot(reqCtx, false)
+	if m.isStaleRefresh(seq) {
+		return
+	}
 	m.applySnapshot(snap)
 }

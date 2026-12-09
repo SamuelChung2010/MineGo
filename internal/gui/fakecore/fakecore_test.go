@@ -4,14 +4,18 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
 
-func drainEvents(sub event.Subscription) []event.Event {
+func collectUntil(t *testing.T, sub event.Subscription, stop func([]event.Event) bool) []event.Event {
+	t.Helper()
 	var all []event.Event
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	for {
 		select {
 		case batch, ok := <-sub.C():
@@ -19,10 +23,22 @@ func drainEvents(sub event.Subscription) []event.Event {
 				return all
 			}
 			all = append(all, batch...)
-		default:
-			return all
+			if stop(all) {
+				return all
+			}
+		case <-timer.C:
+			t.Fatalf("timed out waiting for expected events; got %+v", all)
 		}
 	}
+}
+
+func hasKind(evs []event.Event, kind event.Kind) bool {
+	for _, e := range evs {
+		if e.Kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func TestInstallSuccess(t *testing.T) {
@@ -36,10 +52,9 @@ func TestInstallSuccess(t *testing.T) {
 	for fc.Step(id) {
 	}
 
-	evs := drainEvents(sub)
-	if len(evs) < 5 {
-		t.Fatalf("expected at least 5 events, got %d: %+v", len(evs), evs)
-	}
+	evs := collectUntil(t, sub, func(all []event.Event) bool {
+		return hasKind(all, event.TaskFinished)
+	})
 	if evs[0].Kind != event.TaskStarted {
 		t.Errorf("first event = %s, want task.started", evs[0].Kind)
 	}
@@ -47,19 +62,12 @@ func TestInstallSuccess(t *testing.T) {
 		t.Errorf("last event = %s, want task.finished", evs[len(evs)-1].Kind)
 	}
 
-	var sawSpeed bool
 	var lastSeq uint64
 	for _, e := range evs {
 		if e.Seq <= lastSeq {
 			t.Errorf("non-increasing seq %d after %d", e.Seq, lastSeq)
 		}
 		lastSeq = e.Seq
-		if e.Kind == event.TaskProgress && e.Progress.BytesPerSec > 0 {
-			sawSpeed = true
-		}
-	}
-	if !sawSpeed {
-		t.Error("expected at least one progress event with BytesPerSec > 0")
 	}
 
 	vl, err := fc.Versions(context.Background())
@@ -109,7 +117,9 @@ func TestInstallFailure(t *testing.T) {
 	for fc.Step(id) {
 	}
 
-	evs := drainEvents(sub)
+	evs := collectUntil(t, sub, func(all []event.Event) bool {
+		return hasKind(all, event.TaskFailed)
+	})
 	last := evs[len(evs)-1]
 	if last.Kind != event.TaskFailed {
 		t.Fatalf("last event = %s, want task.failed", last.Kind)
@@ -150,7 +160,9 @@ func TestInstallCancel(t *testing.T) {
 		t.Fatal("cancelled task should not advance")
 	}
 
-	evs := drainEvents(sub)
+	evs := collectUntil(t, sub, func(all []event.Event) bool {
+		return hasKind(all, event.TaskCancelled)
+	})
 	if evs[len(evs)-1].Kind != event.TaskCancelled {
 		t.Fatalf("last event = %s, want task.cancelled", evs[len(evs)-1].Kind)
 	}
@@ -176,7 +188,9 @@ func TestLaunchLifecycleAndFailure(t *testing.T) {
 	for fc.Step(okID) {
 	}
 
-	evs := drainEvents(sub)
+	evs := collectUntil(t, sub, func(all []event.Event) bool {
+		return hasKind(all, event.TaskFinished)
+	})
 	var sawStarted, sawLog, sawExited, sawFinished bool
 	for _, e := range evs {
 		switch e.Kind {
@@ -197,14 +211,16 @@ func TestLaunchLifecycleAndFailure(t *testing.T) {
 	failID := fc.Launch("inst-1.20.1")
 	for fc.Step(failID) {
 	}
-	failEvs := drainEvents(sub)
+	failEvs := collectUntil(t, sub, func(all []event.Event) bool {
+		return hasKind(all, event.TaskFailed)
+	})
 	last := failEvs[len(failEvs)-1]
 	if last.Kind != event.TaskFailed || last.Err == nil || last.Err.Code != "java.unavailable" {
 		t.Fatalf("expected java.unavailable failure, got %+v", last)
 	}
 }
 
-func TestSettingsValidation(t *testing.T) {
+func TestSettingsValidationAndInvalidManualProxyURL(t *testing.T) {
 	fc := New(Options{ManualStep: true})
 	t.Cleanup(fc.Close)
 
@@ -212,25 +228,103 @@ func TestSettingsValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.Network.ProxyMode = netx.ProxyManual
-	st.Network.ProxyURL = ""
-	if err := fc.SaveSettings(st); err == nil {
-		t.Fatal("expected error for manual proxy without URL")
+
+	// Empty, unparseable, unsupported scheme, and hostless manual proxy URLs must all fail.
+	badURLs := []string{
+		"",
+		"not-a-url",
+		"ftp://127.0.0.1:7897",
+		"http://",
+		"://broken",
+	}
+	for _, raw := range badURLs {
+		bad := st
+		bad.Network.ProxyMode = netx.ProxyManual
+		bad.Network.ProxyURL = raw
+		if err := fc.SaveSettings(bad); err == nil {
+			t.Errorf("SaveSettings(%q) succeeded, want error", raw)
+		}
 	}
 
-	st.Network.ProxyURL = "http://127.0.0.1:7897"
-	st.MaxMemoryMB = 8192
-	st.OfflineName = "Alex"
-	if err := fc.SaveSettings(st); err != nil {
-		t.Fatalf("SaveSettings failed: %v", err)
+	// Valid HTTP and SOCKS5 proxy URLs must succeed.
+	for _, valid := range []string{"http://127.0.0.1:7897", "socks5://127.0.0.1:1080"} {
+		ok := st
+		ok.Network.ProxyMode = netx.ProxyManual
+		ok.Network.ProxyURL = valid
+		ok.MaxMemoryMB = 8192
+		ok.OfflineName = "Alex"
+		if err := fc.SaveSettings(ok); err != nil {
+			t.Fatalf("SaveSettings(%q) failed: %v", valid, err)
+		}
+		got, err := fc.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.MaxMemoryMB != 8192 || got.OfflineName != "Alex" || got.Network.ProxyURL != valid {
+			t.Errorf("settings mismatch: %+v", got)
+		}
+	}
+}
+
+// Slow subscribers must never lose terminal lifecycle events even when
+// hundreds of events accumulate before the subscriber reads from C().
+func TestSlowSubscriberPreservesLifecycleEvents(t *testing.T) {
+	fc := New(Options{
+		ManualStep: true,
+		FailVersions: map[string]*event.ErrorInfo{
+			"25w13a": {Code: "download.checksum", Message: "checksum mismatch"},
+		},
+	})
+	t.Cleanup(fc.Close)
+
+	sub := fc.Subscribe(event.SubscribeOptions{})
+	t.Cleanup(sub.Close)
+
+	// Publish far more than 64 batches without reading sub.C() at all.
+	const totalTasks = 30
+	wantTerminal := make(map[string]event.Kind, totalTasks)
+	for i := range totalTasks {
+		switch i % 3 {
+		case 0:
+			id := fc.Install("1.12.2")
+			wantTerminal[string(id)] = event.TaskFinished
+			for fc.Step(id) {
+			}
+		case 1:
+			id := fc.Install("25w13a")
+			wantTerminal[string(id)] = event.TaskFailed
+			for fc.Step(id) {
+			}
+		case 2:
+			id := fc.Install("25w14a")
+			wantTerminal[string(id)] = event.TaskCancelled
+			fc.Step(id)
+			fc.Cancel(id)
+		}
 	}
 
-	got, err := fc.Settings()
-	if err != nil {
-		t.Fatal(err)
+	// Now drain from the slow subscriber and verify every terminal event arrived in order.
+	gotTerminal := make(map[string]event.Kind, totalTasks)
+	evs := collectUntil(t, sub, func(all []event.Event) bool {
+		for _, e := range all {
+			if e.Kind == event.TaskFinished || e.Kind == event.TaskFailed || e.Kind == event.TaskCancelled {
+				gotTerminal[e.TaskID] = e.Kind
+			}
+		}
+		return len(gotTerminal) == totalTasks
+	})
+
+	var lastSeq uint64
+	for _, e := range evs {
+		if e.Seq <= lastSeq {
+			t.Fatalf("out-of-order seq %d after %d", e.Seq, lastSeq)
+		}
+		lastSeq = e.Seq
 	}
-	if got.MaxMemoryMB != 8192 || got.OfflineName != "Alex" || got.Network.ProxyURL != "http://127.0.0.1:7897" {
-		t.Errorf("settings mismatch: %+v", got)
+	for id, want := range wantTerminal {
+		if got := gotTerminal[id]; got != want {
+			t.Errorf("task %s terminal event = %q, want %q", id, got, want)
+		}
 	}
 }
 

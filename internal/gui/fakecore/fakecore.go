@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -92,19 +93,149 @@ func (t *simTask) stopTimer() {
 }
 
 type subscription struct {
-	parent *FakeCore
-	ch     chan []event.Event
-	filter func(event.Event) bool
+	parent      *FakeCore
+	filter      func(event.Event) bool
+	maxLogLines int
+
+	mu        sync.Mutex
+	closed    bool
+	pending   []event.Event
+	logCounts map[string]int
+
+	notify chan struct{}
+	stopCh chan struct{}
+	done   chan struct{}
+	out    chan []event.Event
 	once   sync.Once
 }
 
-func (s *subscription) C() <-chan []event.Event { return s.ch }
+func newSubscription(parent *FakeCore, opts event.SubscribeOptions) *subscription {
+	maxLogs := opts.MaxLogLines
+	if maxLogs <= 0 {
+		maxLogs = 500
+	}
+	s := &subscription{
+		parent:      parent,
+		filter:      opts.Filter,
+		maxLogLines: maxLogs,
+		logCounts:   make(map[string]int),
+		notify:      make(chan struct{}, 1),
+		stopCh:      make(chan struct{}),
+		done:        make(chan struct{}),
+		out:         make(chan []event.Event, 1),
+	}
+	go s.run()
+	return s
+}
+
+func (s *subscription) C() <-chan []event.Event { return s.out }
 
 func (s *subscription) Close() {
 	s.once.Do(func() {
 		s.parent.removeSub(s)
-		close(s.ch)
+		s.mu.Lock()
+		s.closed = true
+		s.mu.Unlock()
+		close(s.stopCh)
+		<-s.done
 	})
+}
+
+func (s *subscription) enqueue(events []event.Event) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	added := false
+	for _, ev := range events {
+		if s.filter != nil && !s.filter(ev) {
+			continue
+		}
+		added = true
+		switch {
+		case ev.Kind.Lifecycle():
+			// Lifecycle events are never coalesced or dropped.
+			s.pending = append(s.pending, ev)
+		case ev.Kind == event.TaskProgress:
+			// Coalesce progress per task only after its latest lifecycle event.
+			replaced := false
+			for i := len(s.pending) - 1; i >= 0; i-- {
+				if s.pending[i].TaskID != ev.TaskID {
+					continue
+				}
+				if s.pending[i].Kind.Lifecycle() {
+					break
+				}
+				if s.pending[i].Kind == event.TaskProgress {
+					s.pending[i] = ev
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				s.pending = append(s.pending, ev)
+			}
+		case ev.Kind == event.TaskLog || ev.Kind == event.GameLog:
+			if s.logCounts[ev.TaskID] < s.maxLogLines {
+				s.logCounts[ev.TaskID]++
+				s.pending = append(s.pending, ev)
+			} else {
+				recorded := false
+				for i := len(s.pending) - 1; i >= 0; i-- {
+					if s.pending[i].TaskID == ev.TaskID && (s.pending[i].Kind == event.TaskLog || s.pending[i].Kind == event.GameLog) {
+						s.pending[i].Dropped++
+						recorded = true
+						break
+					}
+				}
+				if !recorded {
+					ev.Log = nil
+					ev.Dropped = 1
+					s.pending = append(s.pending, ev)
+				}
+			}
+		default:
+			s.pending = append(s.pending, ev)
+		}
+	}
+	s.mu.Unlock()
+
+	if added {
+		select {
+		case s.notify <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *subscription) run() {
+	defer close(s.done)
+	defer close(s.out)
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-s.notify:
+			for {
+				s.mu.Lock()
+				if len(s.pending) == 0 {
+					s.mu.Unlock()
+					break
+				}
+				batch := s.pending
+				s.pending = nil
+				clear(s.logCounts)
+				s.mu.Unlock()
+
+				select {
+				case s.out <- batch:
+				case <-s.stopCh:
+					return
+				}
+			}
+		}
+	}
 }
 
 // FakeCore is a thread-safe in-memory double for core.API.
@@ -202,21 +333,23 @@ func (f *FakeCore) Close() {
 
 // Subscribe returns a subscription receiving simulated Core event batches.
 func (f *FakeCore) Subscribe(opts event.SubscribeOptions) event.Subscription {
-	s := &subscription{
-		parent: f,
-		ch:     make(chan []event.Event, 64),
-		filter: opts.Filter,
-	}
 	f.mu.Lock()
 	if f.closed {
 		f.mu.Unlock()
-		close(s.ch)
-		return s
+		ch := make(chan []event.Event)
+		close(ch)
+		return closedSub{ch: ch}
 	}
+	s := newSubscription(f, opts)
 	f.subs[s] = struct{}{}
 	f.mu.Unlock()
 	return s
 }
+
+type closedSub struct{ ch <-chan []event.Event }
+
+func (c closedSub) C() <-chan []event.Event { return c.ch }
+func (closedSub) Close()                    {}
 
 func (f *FakeCore) removeSub(s *subscription) {
 	f.mu.Lock()
@@ -224,8 +357,9 @@ func (f *FakeCore) removeSub(s *subscription) {
 	f.mu.Unlock()
 }
 
-// publishLocked emits events as a single batch to every subscriber.
-// Caller must hold f.mu.
+// publishLocked emits events as a single batch to every subscriber without
+// blocking. Lifecycle events are never dropped; progress events are coalesced
+// per task when a subscriber falls behind. Caller must hold f.mu.
 func (f *FakeCore) publishLocked(events ...event.Event) {
 	if len(events) == 0 || f.closed {
 		return
@@ -241,26 +375,7 @@ func (f *FakeCore) publishLocked(events ...event.Event) {
 		stamped[i] = ev
 	}
 	for s := range f.subs {
-		batch := stamped
-		if s.filter != nil {
-			var filtered []event.Event
-			for _, ev := range stamped {
-				if s.filter(ev) {
-					filtered = append(filtered, ev)
-				}
-			}
-			if len(filtered) == 0 {
-				continue
-			}
-			batch = filtered
-		} else {
-			batch = slices.Clone(stamped)
-		}
-		select {
-		case s.ch <- batch:
-		default:
-			// Never block publishers.
-		}
+		s.enqueue(stamped)
 	}
 }
 
@@ -794,8 +909,22 @@ func (f *FakeCore) SaveSettings(s settings.Settings) error {
 	if f.opts.SaveSettingsErr != nil {
 		return f.opts.SaveSettingsErr
 	}
-	if s.Network.ProxyMode == netx.ProxyManual && strings.TrimSpace(s.Network.ProxyURL) == "" {
-		return errors.New("手动代理需要填写代理地址")
+	if s.Network.ProxyMode == netx.ProxyManual {
+		rawURL := strings.TrimSpace(s.Network.ProxyURL)
+		if rawURL == "" {
+			return errors.New("手动代理需要填写代理地址")
+		}
+		s.Network.ProxyURL = rawURL
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return fmt.Errorf("代理地址无效：%w", err)
+		}
+		if u.Host == "" {
+			return errors.New("代理地址无效：缺少主机地址")
+		}
+	}
+	if _, err := netx.NewClient(s.Network, nil); err != nil {
+		return fmt.Errorf("代理配置无效：%w", err)
 	}
 	if s.Schema == 0 {
 		s.Schema = settings.SchemaVersion

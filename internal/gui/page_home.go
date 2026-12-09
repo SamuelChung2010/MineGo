@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -14,22 +15,26 @@ import (
 
 func (m *Model) homePage() {
 	instanceOptions := ui.NewMemoFunc(func() []string {
-		insts := m.instances.Get()
-		opts := make([]string, len(insts))
-		for i, in := range insts {
-			opts[i] = instanceOptionLabel(in)
-		}
-		return opts
+		labels, _, _ := instanceOptionLabels(m.instances.Get())
+		return labels
 	}, slices.Equal)
+
+	// Keep selectedInstanceID synchronized whenever the user picks a label in ui.Select.
+	ui.Watch(m.selectedInstanceLabel.Get, func(label, _ string) {
+		_, _, idByLabel := instanceOptionLabels(m.instances.Peek())
+		if id, ok := idByLabel[label]; ok && id != m.selectedInstanceID.Peek() {
+			m.selectedInstanceID.Set(id)
+		}
+	})
 
 	selectedInst := ui.NewMemoFunc(func() *instance.Instance {
 		insts := m.instances.Get()
 		if len(insts) == 0 {
 			return nil
 		}
-		label := m.selectedInstanceLabel.Get()
+		id := m.selectedInstanceID.Get()
 		for i := range insts {
-			if instanceOptionLabel(insts[i]) == label {
+			if insts[i].ID == id {
 				cp := insts[i]
 				return &cp
 			}
@@ -201,19 +206,47 @@ func (m *Model) startLaunch() {
 	}
 	m.launchNotice.Set("")
 	m.launchDetail.Set("")
+	m.lastLaunchTaskID.Set("")
 	m.launchState.Set("running")
-	m.launchStatus.Set("正在启动：" + inst.Name)
+	m.launchStatus.Set("正在保存配置并启动：" + inst.Name)
 
 	if m.api == nil {
 		return
 	}
 	st := m.buildSettingsFromSignals()
-	go func(apiSave func(settings.Settings) error, cfg settings.Settings) {
-		_ = apiSave(cfg)
-	}(m.api.SaveSettings, st)
+	post := m.getPost()
+	if post == nil {
+		if err := m.api.SaveSettings(st); err != nil {
+			m.launchState.Set("failed")
+			m.launchStatus.Set("启动失败：保存配置失败")
+			m.launchNotice.Set("保存配置失败：" + err.Error())
+			m.launchDetail.Set(err.Error())
+			return
+		}
+		m.baseSettings = st
+		id := m.api.Launch(inst.ID)
+		m.lastLaunchTaskID.Set(string(id))
+		m.syncLaunchFromRecord(string(id))
+		return
+	}
 
-	id := m.api.Launch(inst.ID)
-	m.lastLaunchTaskID.Set(string(id))
+	go func(api core.API, cfg settings.Settings, instID string) {
+		if err := api.SaveSettings(cfg); err != nil {
+			post(func() {
+				m.launchState.Set("failed")
+				m.launchStatus.Set("启动失败：保存配置失败")
+				m.launchNotice.Set("保存配置失败：" + err.Error())
+				m.launchDetail.Set(err.Error())
+			})
+			return
+		}
+		id := api.Launch(instID)
+		post(func() {
+			m.baseSettings = cfg
+			m.lastLaunchTaskID.Set(string(id))
+			m.syncLaunchFromRecord(string(id))
+		})
+	}(m.api, st, inst.ID)
 }
 
 func (m *Model) cancelTask(id string) {
