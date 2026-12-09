@@ -152,20 +152,31 @@ func comment(dir string, n int, body string) error {
 
 var (
 	depsSectionRE = regexp.MustCompile(`(?s)###\s*前置依赖[^\n]*\n(.*?)(?:\n###|\z)`)
-	issueRefRE    = regexp.MustCompile(`#(\d+)`)
+	// depsLineRE matches the run of issue numbers a line starts with, after an
+	// optional list marker: "- #12、#14 说明 #40" yields "#12、#14".
+	depsLineRE = regexp.MustCompile(`^\s*(?:[-*+]\s+|\d+[.)]\s+)?((?:#\d+[\s,，、;；]*)+)`)
+	issueRefRE = regexp.MustCompile(`#(\d+)`)
 )
 
 // dependencies returns the issue numbers listed under "### 前置依赖" in an
-// issue body written by the task form.
+// issue body written by the task form. Only numbers at the start of a line
+// (or of a list item) count; numbers inside explanations, such as
+// "无（见 #3 的讨论）" or "#12（接口见 #40）", are not dependencies.
 func dependencies(body string) []int {
 	m := depsSectionRE.FindStringSubmatch(body)
 	if m == nil {
 		return nil
 	}
 	var deps []int
-	for _, r := range issueRefRE.FindAllStringSubmatch(m[1], -1) {
-		if n, err := strconv.Atoi(r[1]); err == nil && !slices.Contains(deps, n) {
-			deps = append(deps, n)
+	for _, line := range strings.Split(m[1], "\n") {
+		lead := depsLineRE.FindStringSubmatch(line)
+		if lead == nil {
+			continue
+		}
+		for _, r := range issueRefRE.FindAllStringSubmatch(lead[1], -1) {
+			if n, err := strconv.Atoi(r[1]); err == nil && !slices.Contains(deps, n) {
+				deps = append(deps, n)
+			}
 		}
 	}
 	return deps
