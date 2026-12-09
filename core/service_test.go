@@ -515,6 +515,40 @@ func TestNewRecoversFromInvalidSavedProxyConfig(t *testing.T) {
 	}
 }
 
+func TestNewLoadsSettingsFromReadOnlyDir(t *testing.T) {
+	deps := testDeps(t)
+	if err := os.MkdirAll(deps.Paths.Data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(deps.Paths.Data, settingsFile)
+	if err := os.WriteFile(settingsPath, []byte(`{"schema": 1, "offlineName": "ReadOnly"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(deps.Paths.Data, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(deps.Paths.Data, 0o755) })
+
+	if f, err := os.CreateTemp(deps.Paths.Data, "probe-*"); err == nil {
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+		t.Skip("filesystem does not enforce read-only directory permissions")
+	}
+
+	api, err := New(deps)
+	if err != nil {
+		t.Fatalf("New with read-only data dir: %v", err)
+	}
+	got, err := api.Settings()
+	if err != nil {
+		t.Fatalf("Settings from read-only data dir: %v", err)
+	}
+	if got.OfflineName != "ReadOnly" {
+		t.Errorf("OfflineName = %q, want ReadOnly", got.OfflineName)
+	}
+}
+
 func TestNewAppliesSavedProxyConfig(t *testing.T) {
 	var seen []string
 	var mu sync.Mutex

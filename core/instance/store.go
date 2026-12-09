@@ -98,6 +98,9 @@ func (f *FileStore) List(ctx context.Context) ([]Instance, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	list, err := f.loadWithLock(ctx)
 	if err != nil {
@@ -113,6 +116,9 @@ func (f *FileStore) Get(ctx context.Context, id string) (Instance, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return Instance{}, err
+	}
 
 	list, err := f.loadWithLock(ctx)
 	if err != nil {
@@ -137,6 +143,9 @@ func (f *FileStore) Save(ctx context.Context, in Instance) error {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
 		return fmt.Errorf("instance: create directory: %w", err)
@@ -146,6 +155,9 @@ func (f *FileStore) Save(ctx context.Context, in Instance) error {
 		return fmt.Errorf("instance: lock %s: %w", f.path, err)
 	}
 	defer unlockFile(lk)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	list, err := f.loadLocked()
 	if err != nil {
@@ -174,6 +186,9 @@ func (f *FileStore) Delete(ctx context.Context, id string) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if _, err := os.Stat(f.path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -186,6 +201,9 @@ func (f *FileStore) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("instance: lock %s: %w", f.path, err)
 	}
 	defer unlockFile(lk)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	list, err := f.loadLocked()
 	if err != nil {

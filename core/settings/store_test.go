@@ -267,6 +267,62 @@ func TestFileStoreCorruptBackupAndDefaults(t *testing.T) {
 	}
 }
 
+func TestFileStoreSaveBacksUpCorruptFile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"truncated json", `{"schema": 1, "gameRoot":`},
+		{"invalid proxy config", `{"schema": 1, "network": {"proxyMode": "manual"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "settings.json")
+			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			store, err := NewFileStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := Defaults()
+			want.OfflineName = "Steve"
+			if err := store.Save(want); err != nil {
+				t.Fatalf("Save over corrupt settings: %v", err)
+			}
+			bak, err := os.ReadFile(path + ".bak")
+			if err != nil || string(bak) != tc.content {
+				t.Fatalf("backup = %q, err=%v; want %q", bak, err, tc.content)
+			}
+			got, err := store.Load()
+			if err != nil || got != want {
+				t.Fatalf("Load after Save = (%+v, %v), want (%+v, nil)", got, err, want)
+			}
+		})
+	}
+
+	t.Run("backup failure preserves original file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		original := []byte(`{"schema": 1, "gameRoot":`)
+		if err := os.WriteFile(path, original, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path+".bak", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		store, err := NewFileStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(Defaults()); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("Save when backup fails err = %v, want ErrCorrupt", err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, original) {
+			t.Fatalf("original file altered when backup failed: got %q, err=%v; want %q", got, err, original)
+		}
+	})
+}
+
 func TestFileStoreConcurrentSaveAndLoad(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
@@ -363,5 +419,44 @@ func TestMultipleFileStoresConcurrentSaveAndLoad(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Fatal(err)
+	}
+}
+
+func TestFileStoreLoadFromReadOnlyDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ro-data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "settings.json")
+	store, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Defaults()
+	want.OfflineName = "ReadOnlyPlayer"
+	if err := store.Save(want); err != nil {
+		t.Fatal(err)
+	}
+	// Remove lock file so Load has to work without creating a new lock file.
+	_ = os.Remove(path + ".lock")
+
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	if f, err := os.CreateTemp(dir, "probe-*"); err == nil {
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+		t.Skip("filesystem does not enforce read-only directory permissions")
+	}
+
+	got, err := store.Load()
+	if err != nil {
+		t.Fatalf("Load from read-only dir: %v", err)
+	}
+	if got != want {
+		t.Errorf("Load = %+v, want %+v", got, want)
 	}
 }

@@ -4,6 +4,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"os"
 	"syscall"
 	"time"
@@ -16,10 +17,39 @@ const (
 	errLockViolation        = syscall.Errno(33)
 )
 
-func lockFile(ctx context.Context, lockPath string, exclusive bool) (*os.File, error) {
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
+func openLockFile(lockPath string, exclusive bool) (*os.File, error) {
+	if exclusive {
+		return os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	}
+	f, err := os.OpenFile(lockPath, os.O_RDONLY, 0)
+	if err == nil {
+		return f, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrPermission) {
+			return nil, nil
+		}
 		return nil, err
+	}
+	f, err = os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil {
+		return f, nil
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+func lockFile(ctx context.Context, lockPath string, exclusive bool) (*os.File, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	f, err := openLockFile(lockPath, exclusive)
+	if err != nil || f == nil {
+		return f, err
 	}
 	var flags uint32
 	if exclusive {
@@ -45,6 +75,10 @@ func lockFile(ctx context.Context, lockPath string, exclusive bool) (*os.File, e
 
 	delay := time.Millisecond
 	for {
+		if err := ctx.Err(); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
 		var ol syscall.Overlapped
 		r1, _, e1 := procLockFileEx.Call(
 			uintptr(f.Fd()),

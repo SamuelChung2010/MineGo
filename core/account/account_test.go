@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -472,5 +473,117 @@ func TestMultipleFileStoresConcurrentSavePreservesAll(t *testing.T) {
 		if !seen[name] {
 			t.Errorf("missing saved account %q", name)
 		}
+	}
+}
+
+func TestFileStoreListFromReadOnlyDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ro-data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "accounts.json")
+	store, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	steve, err := NewOffline("Steve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(ctx, steve); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(path + ".lock")
+
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	if f, err := os.CreateTemp(dir, "probe-*"); err == nil {
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+		t.Skip("filesystem does not enforce read-only directory permissions")
+	}
+
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("List from read-only dir: %v", err)
+	}
+	if len(list) != 1 || list[0].Name != "Steve" {
+		t.Errorf("List = %+v, want [Steve]", list)
+	}
+}
+
+type spyContext struct {
+	context.Context
+	once    sync.Once
+	checked chan struct{}
+}
+
+func (c *spyContext) Err() error {
+	c.once.Do(func() { close(c.checked) })
+	return c.Context.Err()
+}
+
+func TestFileStoreQueuedSaveRespectsCancellation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "accounts.json")
+	store, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	first, err := NewOffline("Steve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewOffline("Alex")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	extLock, err := lockFile(ctx, path+".lock", true)
+	if err != nil {
+		t.Fatalf("acquire external lock: %v", err)
+	}
+
+	err1Ch := make(chan error, 1)
+	go func() {
+		err1Ch <- store.Save(ctx, first)
+	}()
+
+	for store.mu.TryLock() {
+		store.mu.Unlock()
+		runtime.Gosched()
+	}
+
+	ctx2, cancel2 := context.WithCancel(ctx)
+	spy := &spyContext{Context: ctx2, checked: make(chan struct{})}
+	err2Ch := make(chan error, 1)
+	go func() {
+		err2Ch <- store.Save(spy, second)
+	}()
+
+	<-spy.checked
+	cancel2()
+	unlockFile(extLock)
+
+	if err := <-err1Ch; err != nil {
+		t.Fatalf("first Save failed: %v", err)
+	}
+	if err := <-err2Ch; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled queued Save err = %v, want context.Canceled", err)
+	}
+
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 1 || list[0].Name != "Steve" {
+		t.Fatalf("List = %+v, want only [Steve]", list)
 	}
 }

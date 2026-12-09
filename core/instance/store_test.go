@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -378,6 +379,110 @@ func TestMultipleFileStoresConcurrentSavePreservesAll(t *testing.T) {
 		if !seen[id] {
 			t.Errorf("missing saved instance %q", id)
 		}
+	}
+}
+
+func TestFileStoreListFromReadOnlyDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ro-data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "instances.json")
+	store, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := store.Save(ctx, Instance{ID: "ro-1", Name: "RO", VersionID: "1.21.4"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(path + ".lock")
+
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	if f, err := os.CreateTemp(dir, "probe-*"); err == nil {
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+		t.Skip("filesystem does not enforce read-only directory permissions")
+	}
+
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("List from read-only dir: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != "ro-1" {
+		t.Errorf("List = %+v, want [ro-1]", list)
+	}
+}
+
+type spyContext struct {
+	context.Context
+	once    sync.Once
+	checked chan struct{}
+}
+
+func (c *spyContext) Err() error {
+	c.once.Do(func() { close(c.checked) })
+	return c.Context.Err()
+}
+
+func TestFileStoreQueuedSaveRespectsCancellation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "instances.json")
+	store, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	// Hold the OS file lock externally so the first Save acquires store.mu and
+	// blocks waiting on the file lock.
+	extLock, err := lockFile(ctx, path+".lock", true)
+	if err != nil {
+		t.Fatalf("acquire external lock: %v", err)
+	}
+
+	err1Ch := make(chan error, 1)
+	go func() {
+		err1Ch <- store.Save(ctx, Instance{ID: "first", Name: "First", VersionID: "1.21.4"})
+	}()
+
+	// Wait deterministically until goroutine 1 holds store.mu.
+	for store.mu.TryLock() {
+		store.mu.Unlock()
+		runtime.Gosched()
+	}
+
+	ctx2, cancel2 := context.WithCancel(ctx)
+	spy := &spyContext{Context: ctx2, checked: make(chan struct{})}
+	err2Ch := make(chan error, 1)
+	go func() {
+		err2Ch <- store.Save(spy, Instance{ID: "second", Name: "Second", VersionID: "1.21.4"})
+	}()
+
+	// Wait until goroutine 2 has passed its initial ctx.Err() check, then
+	// cancel before releasing the external lock.
+	<-spy.checked
+	cancel2()
+	unlockFile(extLock)
+
+	if err := <-err1Ch; err != nil {
+		t.Fatalf("first Save failed: %v", err)
+	}
+	if err := <-err2Ch; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled queued Save err = %v, want context.Canceled", err)
+	}
+
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != "first" {
+		t.Fatalf("List = %+v, want only [first]", list)
 	}
 }
 

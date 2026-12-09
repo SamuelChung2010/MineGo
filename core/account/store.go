@@ -132,6 +132,9 @@ func (f *FileStore) List(ctx context.Context) ([]Account, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	stored, err := f.loadWithLock(ctx)
 	if err != nil {
@@ -159,6 +162,9 @@ func (f *FileStore) Save(ctx context.Context, a Account) error {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
 		return fmt.Errorf("account: create directory: %w", err)
@@ -168,6 +174,9 @@ func (f *FileStore) Save(ctx context.Context, a Account) error {
 		return fmt.Errorf("account: lock %s: %w", f.path, err)
 	}
 	defer unlockFile(lk)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	list, err := f.loadLocked()
 	if err != nil {
@@ -196,6 +205,9 @@ func (f *FileStore) Delete(ctx context.Context, id string) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if _, err := os.Stat(f.path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -208,6 +220,9 @@ func (f *FileStore) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("account: lock %s: %w", f.path, err)
 	}
 	defer unlockFile(lk)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	list, err := f.loadLocked()
 	if err != nil {

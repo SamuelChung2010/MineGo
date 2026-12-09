@@ -193,7 +193,7 @@ func (f *FileStore) Save(s Settings) error {
 	}
 	defer unlockFile(lk)
 
-	if err := checkExistingSchema(f.path); err != nil {
+	if err := prepareSaveLocked(f.path); err != nil {
 		return err
 	}
 	if err := fsutil.WriteFileAtomic(f.path, data, 0o600); err != nil {
@@ -202,31 +202,29 @@ func (f *FileStore) Save(s Settings) error {
 	return nil
 }
 
-func checkExistingSchema(path string) error {
-	data, err := os.ReadFile(path)
+// prepareSaveLocked inspects an existing settings file under the exclusive
+// lock before Save replaces it: future-schema files are rejected untouched,
+// while corrupt or invalid files are backed up to <path>.bak first. If the
+// backup fails, the original file is preserved and Save aborts.
+func prepareSaveLocked(path string) error {
+	existing, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return fmt.Errorf("settings: read %s: %w", path, err)
 	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
-		return nil
-	}
-	rawSchema, ok := obj["schema"]
-	if !ok {
-		return nil
-	}
-	var schema int
-	if err := json.Unmarshal(rawSchema, &schema); err != nil {
-		return nil
-	}
-	if schema > SchemaVersion {
-		return &UnsupportedSchemaError{
-			Path:      path,
-			Found:     schema,
-			Supported: SchemaVersion,
+	if _, decodeErr := decodeSettings(path, existing); decodeErr != nil {
+		if errors.Is(decodeErr, ErrUnsupportedSchema) {
+			return decodeErr
+		}
+		backupPath, backupErr := backupCorruptFile(path, existing)
+		if backupErr != nil {
+			return fmt.Errorf("settings: %w (backup failed: %v)", &CorruptError{
+				Path:       path,
+				BackupPath: backupPath,
+				Err:        decodeErr,
+			}, backupErr)
 		}
 	}
 	return nil
