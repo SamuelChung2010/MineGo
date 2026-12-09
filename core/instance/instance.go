@@ -3,6 +3,17 @@
 // It also keeps the official launcher's launcher_profiles.json readable and
 // valid for loader installers that need it (reuse checklist A9, C11).
 //
+// File layout: FileStore keeps all instances in a single JSON file (by
+// convention <Paths.Data>/instances.json) with format
+// {"schema": 1, "instances": [...]} written atomically via
+// fsutil.WriteFileAtomic. If the file is corrupt, FileStore backs it up to
+// <path>.bak, continues with an empty list, and returns a *CorruptError
+// wrapping ErrCorrupt.
+//
+// Version isolation convention (PCL-compatible): when Instance.Isolated is
+// false, the game working directory is the game root itself; when true, it is
+// <gameRoot>/versions/<VersionID>, validated with fsutil.Within.
+//
 // Owner: task "stores: settings, instances and accounts".
 package instance
 
