@@ -7,7 +7,7 @@
 | **L0 编译通过** | 6 个桌面目标都能编译（windows/linux/darwin × amd64/arm64，`CGO_ENABLED=0`） | CI `Cross-build` | CI |
 | **L1 单元测试通过** | 包内逻辑在注入的假依赖下正确；不联网、不启动游戏 | `go test -race ./...`（CI：Linux + Windows） | 本机 + CI |
 | **L2 集成测试通过** | 多个 Core 包一起工作：本地 `httptest` 服务器模拟 Mojang/镜像/Adoptium，真实文件系统，真实子进程（如假的 Java 程序） | `go test -race ./...` 中带 `Integration` 前缀的测试；需要外网的用 `MINEGO_ONLINE=1` 开启 | 本机 + CI（离线部分） |
-| **L3 实机运行验证通过** | 真实网络、真实 Java、真实 Minecraft：安装并启动到游戏日志出现 `Setting user` 等标记；GUI 在真实窗口中可用 | 按 §5 的验收步骤，在 Issue/PR 中附日志或截图位置 | 指定开发机（MACHINES.md） |
+| **L3 实机运行验证通过** | 真实网络、真实 Java、真实 Minecraft：安装并启动到**游戏主菜单**（截图为证），再从主菜单正常退出（退出码 0、日志有 `Stopping!`、没有新的崩溃报告）；只出现 `Setting user` 不算通过；GUI 在真实窗口中可用 | 按 §5 的验收步骤，在 Issue/PR 中附日志或截图位置 | 指定开发机（MACHINES.md） |
 
 规则：
 
@@ -53,9 +53,9 @@ Windows 上 `-race` 需要 cgo 与 gcc（m1 使用 MSYS2 ucrt64 的 gcc）。
 
 ## 5. 实机验收（L3）步骤
 
-在指定机器的**干净游戏目录**中（不要用个人的 `.minecraft`），用离线账户：
+在指定机器的**干净游戏目录**中（不要用个人的 `.minecraft`），用离线账户（只用于本地测试，不连接需要正版验证的服务器）：
 
-1. 安装并启动 Alpha 验收矩阵中的每个版本（ROADMAP §4），每个版本：安装耗时、文件数、字节数、启动到 `Setting user` 的日志片段。
+1. 安装并启动 Alpha 验收矩阵中的每个版本（ROADMAP §4），每个版本：安装耗时、文件数、字节数、进入主菜单的截图；在主菜单点“退出游戏”后的退出码、日志末尾（含 `Stopping!`）、`crash-reports/` 中有无新文件。
 2. 安装中途取消，再继续，确认完成且未重复下载已校验文件。
 3. 断网/卡住的源：确认停滞检测在设定时间内换源或报错，界面不卡死。
 4. 系统代理开启时（m1 本机使用本地代理）安装成功。
