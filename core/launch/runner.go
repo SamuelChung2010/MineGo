@@ -600,14 +600,16 @@ func utf8SafeStringSplit(s string, maxBytes int) int {
 //   - Pure valid UTF-8 lines pass through unchanged.
 //   - Any contiguous non-ASCII run bounded by ASCII or line edges that is valid
 //     UTF-8 is preserved as UTF-8.
-//   - When valid UTF-8 bytes are directly adjacent to invalid/code-page bytes:
-//     3- and 4-byte UTF-8 runes (CJK, symbols, emoji) are always preserved as
-//     UTF-8; 2-byte UTF-8 Latin-1 Supplement letters (U+00C0..U+00FF, such as
-//     é, ü) are preserved when attached to an ASCII letter or an already-kept
-//     UTF-8 prefix/suffix (e.g. "café" + GBK "扬声器", GBK "扬声器" + "élan").
-//     Bare ambiguous 2-byte sequences at the start of a code-page run without
-//     Latin context (e.g. GBK "一扬声器" = D2 BB ... or GBK "毛扬声器" = C3 AB ...)
-//     are decoded with fallback so pure code-page text is not corrupted.
+//   - Inside or adjacent to non-UTF-8 code-page spans (at even DBCS boundaries
+//     so 2-byte code-page pairs are never split): 3- and 4-byte UTF-8 runes
+//     (CJK, symbols, emoji) are always preserved as UTF-8, including mid-span
+//     segments such as GBK "扬声器" + UTF-8 "正常" + GBK "扬声器" or GBK "扬声器" +
+//     UTF-8 "中Main"; 2-byte UTF-8 Latin-1 Supplement letters (U+00C0..U+00FF,
+//     such as é, ü) are preserved when attached to an ASCII letter or an
+//     adjacent preserved UTF-8 rune (e.g. "café" + GBK "扬声器", GBK "扬声器" +
+//     "élan"). Bare ambiguous 2-byte sequences without Latin/UTF-8 context
+//     (e.g. GBK "一扬声器" = D2 BB ... or GBK "毛扬声器" = C3 AB ...) are decoded
+//     with fallback so pure code-page text is not corrupted.
 func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 	if len(raw) == 0 {
 		return ""
@@ -619,130 +621,110 @@ func decodeLine(raw []byte, fallback func([]byte) (string, bool)) string {
 	var b strings.Builder
 	b.Grow(len(raw))
 
-	i := 0
-	for i < len(raw) {
+	cpStart := -1
+	prevWasUTF8 := false
+	scannedCleanUntil := 0
+
+	flushCP := func(end int) {
+		if cpStart < 0 {
+			return
+		}
+		span := raw[cpStart:end]
+		cpStart = -1
+		if fallback != nil {
+			if s, ok := fallback(span); ok && utf8.ValidString(s) {
+				b.WriteString(s)
+				return
+			}
+		}
+		writeValidOrReplacement(&b, span)
+	}
+
+	for i := 0; i < len(raw); {
 		if raw[i] < utf8.RuneSelf {
+			// If an active code-page span has an unpaired lead byte, accept a
+			// valid DBCS trail byte in 0x40..0x7E (e.g. GBK 0x81 0x41 -> "丄").
+			if cpStart >= 0 && (i-cpStart)%2 == 1 && raw[i] >= 0x40 && raw[i] <= 0x7E {
+				i++
+				prevWasUTF8 = false
+				continue
+			}
+			flushCP(i)
 			start := i
 			for i < len(raw) && raw[i] < utf8.RuneSelf {
 				i++
 			}
 			b.Write(raw[start:i])
+			prevWasUTF8 = false
 			continue
 		}
 
-		// Scan the maximal valid UTF-8 prefix starting at i.
-		j := i
-		for j < len(raw) && raw[j] >= utf8.RuneSelf {
-			r, size := utf8.DecodeRune(raw[j:])
-			if r == utf8.RuneError && size == 1 {
-				break
+		// Second byte of a 2-byte DBCS character: consume without breaking the pair.
+		if cpStart >= 0 && (i-cpStart)%2 == 1 {
+			i++
+			prevWasUTF8 = false
+			continue
+		}
+
+		// Check once per contiguous non-ASCII run whether the entire run is clean UTF-8.
+		if cpStart < 0 && i >= scannedCleanUntil {
+			k := i
+			clean := true
+			for k < len(raw) && raw[k] >= utf8.RuneSelf {
+				r, size := utf8.DecodeRune(raw[k:])
+				if r == utf8.RuneError && size == 1 {
+					clean = false
+					break
+				}
+				k += size
 			}
-			j += size
+			if clean && k > i {
+				b.Write(raw[i:k])
+				i = k
+				scannedCleanUntil = k
+				prevWasUTF8 = true
+				continue
+			}
+			for k < len(raw) && raw[k] >= utf8.RuneSelf {
+				k++
+			}
+			scannedCleanUntil = k
 		}
 
-		// Case 1: The entire contiguous non-ASCII run is valid UTF-8.
-		if j > i && (j == len(raw) || raw[j] < utf8.RuneSelf) {
-			b.Write(raw[i:j])
-			i = j
+		r, size := utf8.DecodeRune(raw[i:])
+		if size >= 3 {
+			flushCP(i)
+			b.Write(raw[i : i+size])
+			i += size
+			prevWasUTF8 = true
 			continue
 		}
-
-		// Case 2: Valid UTF-8 prefix immediately adjacent to code-page bytes.
-		if j > i {
-			p := keepableUTF8Prefix(raw, i, j)
-			if p > i {
-				b.Write(raw[i:p])
-				i = p
+		if size == 2 && isLatin1Letter(r) {
+			leftCtx := cpStart < 0 && (prevWasUTF8 || (i > 0 && isASCIILetter(raw[i-1])))
+			rightCtx := (i+2 < len(raw) && isASCIILetter(raw[i+2])) ||
+				(i+2 < len(raw) && raw[i+2] >= utf8.RuneSelf && nextIs3PlusUTF8(raw[i+2:]))
+			if leftCtx || rightCtx {
+				flushCP(i)
+				b.Write(raw[i : i+2])
+				i += 2
+				prevWasUTF8 = true
 				continue
 			}
 		}
 
-		// Case 3: Non-UTF-8 code-page span. Scan forward once to the end of
-		// the non-ASCII/DBCS run, then scan backward once to peel off any
-		// clean trailing UTF-8 suffix (strictly O(n) total).
-		start := i
-		runEnd := start
-		for runEnd < len(raw) {
-			if raw[runEnd] < utf8.RuneSelf {
-				if (runEnd-start)%2 == 1 && raw[runEnd] >= 0x40 && raw[runEnd] <= 0x7E {
-					runEnd++
-					continue
-				}
-				break
-			}
-			runEnd++
+		prevWasUTF8 = false
+		if cpStart < 0 {
+			cpStart = i
 		}
-
-		suffixStart := keepableUTF8Suffix(raw, start, runEnd)
-		span := raw[start:suffixStart]
-		if len(span) > 0 {
-			if fallback != nil {
-				if s, ok := fallback(span); ok && utf8.ValidString(s) {
-					b.WriteString(s)
-				} else {
-					writeValidOrReplacement(&b, span)
-				}
-			} else {
-				writeValidOrReplacement(&b, span)
-			}
-		}
-		if suffixStart < runEnd {
-			b.Write(raw[suffixStart:runEnd])
-		}
-		i = runEnd
+		i++
 	}
+	flushCP(len(raw))
 	return b.String()
 }
 
-// keepableUTF8Prefix returns the end offset p in [start, end] of valid UTF-8
-// runes that should be preserved before adjacent code-page bytes.
-func keepableUTF8Prefix(raw []byte, start, end int) int {
-	hasLatinContext := start > 0 && isASCIILetter(raw[start-1])
-	p := start
-	for p < end {
-		r, size := utf8.DecodeRune(raw[p:end])
-		if size >= 3 {
-			p += size
-			hasLatinContext = true
-			continue
-		}
-		if size == 2 && isLatin1Letter(r) && hasLatinContext {
-			p += size
-			continue
-		}
-		break
-	}
-	return p
-}
-
-// keepableUTF8Suffix scans backward once from runEnd toward start to preserve
-// a clean trailing UTF-8 suffix (3/4-byte runes, or 2-byte Latin-1 letters
-// followed by an ASCII letter or trailing UTF-8) on an even DBCS boundary.
-func keepableUTF8Suffix(raw []byte, start, runEnd int) int {
-	hasLatinContext := runEnd < len(raw) && isASCIILetter(raw[runEnd])
-	k := runEnd
-	for k > start {
-		r, size := utf8.DecodeLastRune(raw[start:k])
-		if r == utf8.RuneError && size == 1 {
-			break
-		}
-		if size >= 3 {
-			k -= size
-			hasLatinContext = true
-			continue
-		}
-		if size == 2 && isLatin1Letter(r) && hasLatinContext {
-			k -= size
-			continue
-		}
-		break
-	}
-	// Keep the leading code-page span even-length when splitting DBCS bytes.
-	for k < runEnd && (k-start)%2 != 0 {
-		_, size := utf8.DecodeRune(raw[k:runEnd])
-		k += size
-	}
-	return k
+func nextIs3PlusUTF8(b []byte) bool {
+	_, size := utf8.DecodeRune(b)
+	return size >= 3
 }
 
 func writeValidOrReplacement(b *strings.Builder, span []byte) {

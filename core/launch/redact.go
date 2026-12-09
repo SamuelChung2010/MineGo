@@ -197,7 +197,8 @@ func (st *tokenRedactState) consume(chunk string) (string, bool) {
 
 // splitSafeRedactionCut finds the last delimiter boundary in [minCut, maxCut]
 // outside quoted strings (tracking backslash escapes) that does not split
-// immediately after a sensitive flag or key.
+// immediately after a sensitive flag or key. It runs in O(n) time without
+// rescanning runs of consecutive whitespace.
 func splitSafeRedactionCut(s string, minCut, maxCut int) (int, bool) {
 	if maxCut > len(s) {
 		maxCut = len(s)
@@ -208,6 +209,17 @@ func splitSafeRedactionCut(s string, minCut, maxCut int) (int, bool) {
 	var quote byte
 	escaped := false
 	lastSafe := -1
+	wordStart := -1
+	prevWordSensitive := false
+
+	finishWord := func(end int) {
+		if wordStart >= 0 {
+			word := strings.TrimRight(s[wordStart:end], "=:\"'")
+			prevWordSensitive = hasSensitiveCue(word)
+			wordStart = -1
+		}
+	}
+
 	for i := 0; i < maxCut; i++ {
 		c := s[i]
 		if quote != 0 {
@@ -221,23 +233,42 @@ func splitSafeRedactionCut(s string, minCut, maxCut int) (int, bool) {
 			}
 			if c == quote {
 				quote = 0
+				if wordStart >= 0 {
+					finishWord(i)
+				}
 			}
 			continue
 		}
 		if c == '"' {
 			quote = '"'
+			if wordStart < 0 {
+				wordStart = i + 1
+			}
 			continue
 		}
 		if c == '\'' && (i == 0 || isQuoteOpenPrev(s[i-1])) {
 			quote = '\''
+			if wordStart < 0 {
+				wordStart = i + 1
+			}
 			continue
 		}
-		if i >= minCut {
-			switch c {
-			case ' ', '\t', ',', ';', '&':
-				if !endsWithSensitivePrefix(s[:i]) {
-					lastSafe = i + 1
-				}
+		switch c {
+		case ' ', '\t', ',', ';', '&':
+			finishWord(i)
+			if i >= minCut && !prevWordSensitive {
+				lastSafe = i + 1
+			}
+		case '=', ':':
+			if wordStart >= 0 {
+				finishWord(i)
+			}
+		case '{', '}', '[', ']', '(', ')':
+			finishWord(i)
+			prevWordSensitive = false
+		default:
+			if wordStart < 0 {
+				wordStart = i
 			}
 		}
 	}
@@ -253,19 +284,6 @@ func isQuoteOpenPrev(b byte) bool {
 		return true
 	}
 	return false
-}
-
-// endsWithSensitivePrefix reports whether s ends with a flag, JSON key, or
-// keyword (such as --accessToken, "access_token":, or Bearer) whose secret
-// value immediately follows.
-func endsWithSensitivePrefix(s string) bool {
-	trimmed := strings.TrimRight(s, " \t=:\"'")
-	if trimmed == "" {
-		return false
-	}
-	start := strings.LastIndexAny(trimmed, " \t,;{}[]()\"'")
-	word := trimmed[start+1:]
-	return hasSensitiveCue(word)
 }
 
 // findOversizedSensitiveValue detects when a long buffer without a safe

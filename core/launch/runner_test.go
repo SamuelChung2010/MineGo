@@ -96,7 +96,14 @@ func runHelperProcess() int {
 		// 9) Pure GBK "毛扬声器" (C3 AB overlaps 2-byte UTF-8 'ë' without Latin context).
 		maoSpeaker := append([]byte{0xc3, 0xab, 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}, '\n')
 		_, _ = os.Stdout.Write(maoSpeaker)
-		// 10) Unrecognized invalid UTF-8 bytes.
+		// 10) Mid-span UTF-8 sandwiched between GBK spans: GBK "扬声器" + UTF-8 "正常" + GBK "扬声器".
+		midUTF8 := append([]byte{0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}, []byte("正常")...)
+		midUTF8 = append(midUTF8, 0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7, '\n')
+		_, _ = os.Stdout.Write(midUTF8)
+		// 11) GBK "扬声器" + UTF-8 "中Main" ('M'=0x4D must not be treated as a DBCS trail byte).
+		gbkZhongMain := append([]byte{0xd1, 0xef, 0xc9, 0xf9, 0xc6, 0xf7}, []byte("中Main\n")...)
+		_, _ = os.Stdout.Write(gbkZhongMain)
+		// 12) Unrecognized invalid UTF-8 bytes.
 		_, _ = os.Stdout.Write([]byte("raw: \xff\xfe end\n"))
 		return exitCode
 
@@ -505,6 +512,8 @@ func TestIntegrationRunnerMixedEncoding(t *testing.T) {
 		"café扬声器",
 		"扬声器élan",
 		"毛扬声器",
+		"扬声器正常扬声器",
+		"扬声器中Main",
 		"raw: \ufffd\ufffd end",
 	}
 	if !slices.Equal(lines, wantLines) {

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRedactPatterns(t *testing.T) {
@@ -179,5 +180,35 @@ func TestExtractSecrets(t *testing.T) {
 	want := []string{"real pass with spaces", "real-token-xyz", "cs-999"}
 	if !slices.Equal(got, want) {
 		t.Errorf("extractSecrets:\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestSplitSafeRedactionCutLinearTimeOnSpaces(t *testing.T) {
+	// 24 KiB of consecutive spaces must scan in O(n) time without rescanning
+	// the preceding whitespace on every space.
+	spaces := "prefix " + strings.Repeat(" ", 24*1024) + "suffix"
+	start := time.Now()
+	cut, ok := splitSafeRedactionCut(spaces, 64, len(spaces)-6)
+	elapsed := time.Since(start)
+	if !ok || cut != len(spaces)-6 {
+		t.Fatalf("splitSafeRedactionCut(spaces) = (%d, %v), want (%d, true)", cut, ok, len(spaces)-6)
+	}
+	if elapsed > 50*time.Millisecond {
+		t.Fatalf("splitSafeRedactionCut on 24 KiB spaces took %v (expected O(n))", elapsed)
+	}
+
+	// Spaces immediately after a sensitive flag or JSON key must NOT be chosen
+	// as safe cut points even across multiple spaces.
+	flagSpaces := "ok --accessToken" + strings.Repeat(" ", 100) + "secret"
+	if cut, ok := splitSafeRedactionCut(flagSpaces, 1, len(flagSpaces)-6); !ok || flagSpaces[:cut] != "ok " {
+		t.Errorf("flagSpaces cut = %q (ok=%v), want %q", flagSpaces[:cut], ok, "ok ")
+	}
+	jsonSpaces := `ok {"access_token":` + strings.Repeat(" ", 100) + `"secret"}`
+	if cut, ok := splitSafeRedactionCut(jsonSpaces, 1, len(jsonSpaces)-9); !ok || jsonSpaces[:cut] != "ok " {
+		t.Errorf("jsonSpaces cut = %q (ok=%v), want %q", jsonSpaces[:cut], ok, "ok ")
+	}
+	quoted := `ok --password "my secret, \"escaped\" with spaces"`
+	if cut, ok := splitSafeRedactionCut(quoted, 1, len(quoted)-2); !ok || quoted[:cut] != "ok " {
+		t.Errorf("quoted cut = %q (ok=%v), want %q", quoted[:cut], ok, "ok ")
 	}
 }

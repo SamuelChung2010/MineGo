@@ -113,6 +113,16 @@ func TestWindowsDecodeCodePageGBKAndMixedUTF8(t *testing.T) {
 			want: "扬声器élan",
 		},
 		{
+			name: "GBK 扬声器 + UTF-8 正常 + GBK 扬声器",
+			raw:  append(append(append([]byte(nil), gbkSpeaker...), []byte("正常")...), gbkSpeaker...),
+			want: "扬声器正常扬声器",
+		},
+		{
+			name: "GBK 扬声器 + UTF-8 中Main",
+			raw:  append(append([]byte(nil), gbkSpeaker...), []byte("中Main")...),
+			want: "扬声器中Main",
+		},
+		{
 			name: "GBK char with ASCII trail byte 0x41 (丄)",
 			raw:  append(append([]byte(nil), gbkTrailASCII...), []byte(" test")...),
 			want: "丄 test",
