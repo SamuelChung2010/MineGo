@@ -37,6 +37,15 @@ const (
 	legacyLib = "org/test/lwjgl/2/lwjgl-2-natives-windows-64.jar"
 )
 
+const modernArguments = `{
+	"game": [
+		"--username",
+		{"rules":[{"action":"allow","features":{"is_demo_user":true}}],"value":"--demo"},
+		{"compatibilityRules":[{"action":"allow"}],"value":["--width","854"]}
+	],
+	"jvm": ["-cp"]
+}`
+
 type fixture struct {
 	req    Request
 	repo   *meta.FileRepository
@@ -166,14 +175,21 @@ func newFixture(t *testing.T, legacy bool, intercept func(http.ResponseWriter, *
 			Downloads: &meta.LibraryDownloads{Artifact: &nativeMeta},
 		})
 	}
-	version := add("https://piston-meta.mojang.com/version.json", "", fixtureJSON(t, meta.ClientJSON{
+	var arguments json.RawMessage
+	if !legacy {
+		arguments = json.RawMessage(modernArguments)
+	}
+	version := add("https://piston-meta.mojang.com/version.json", "", fixtureJSON(t, struct {
+		meta.ClientJSON
+		Arguments json.RawMessage `json:"arguments,omitempty"`
+	}{ClientJSON: meta.ClientJSON{
 		ID: id, Type: "release", MainClass: "net.minecraft.client.main.Main",
 		Downloads:   map[string]meta.Download{"client": client},
 		AssetIndex:  &meta.AssetIndex{ID: "test", URL: idx.URL, SHA1: idx.SHA1, Size: idx.Size},
 		Libraries:   libs,
 		Logging:     map[string]meta.Logging{"client": {File: meta.LoggingFile{ID: "client.xml", URL: log.URL, SHA1: log.SHA1, Size: log.Size}}},
 		JavaVersion: &meta.JavaVersion{MajorVersion: 21},
-	}))
+	}, Arguments: arguments}))
 	add(meta.DefaultManifestURL, "", fixtureJSON(t, meta.VersionManifest{
 		Versions: []meta.ManifestVersion{{ID: id, Type: "release", URL: version.URL, SHA1: version.SHA1}},
 	}))
@@ -284,6 +300,7 @@ func TestIntegrationVanillaInstall(t *testing.T) {
 				}
 			} else {
 				assertAbsent(t, f.local(version+"/natives"))
+				assertInstalledArguments(t, f.local(version+"/"+f.req.VersionID+".json"))
 				assertAbsent(t, f.local("resources"))
 			}
 			list, err := f.repo.Installed(t.Context())
@@ -297,6 +314,27 @@ func TestIntegrationVanillaInstall(t *testing.T) {
 				t.Fatalf("repeat fetched files again: %v, Fetch calls = %d", f.hits, f.engine.calls)
 			}
 		})
+	}
+}
+
+func assertInstalledArguments(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version struct {
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(data, &version); err != nil {
+		t.Fatal(err)
+	}
+	var want bytes.Buffer
+	if err := json.Compact(&want, []byte(modernArguments)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(version.Arguments, want.Bytes()) {
+		t.Errorf("installed version arguments = %s, want %s", version.Arguments, &want)
 	}
 }
 
