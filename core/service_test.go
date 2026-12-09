@@ -332,24 +332,6 @@ func TestSubscribeTasksAndCancel(t *testing.T) {
 	}
 }
 
-func TestUnwiredMethodsReturnNotImplemented(t *testing.T) {
-	s := newTestService(t)
-	var api API = s
-	ctx := t.Context()
-	for method, call := range map[string]func() error{
-		"JavaRuntimes": func() error { _, err := api.JavaRuntimes(ctx); return err },
-	} {
-		err := call()
-		if !errors.Is(err, ErrNotImplemented) {
-			t.Errorf("%s: error %v, want one wrapping ErrNotImplemented", method, err)
-			continue
-		}
-		if want := "core: " + method + " is not implemented yet: it needs "; !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: error %q, want it to start with %q", method, err, want)
-		}
-	}
-}
-
 func TestSettingsAndInstancesPersistAcrossStarts(t *testing.T) {
 	deps := testDeps(t)
 	ctx := t.Context()
