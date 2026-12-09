@@ -42,9 +42,10 @@ const (
 // Wiring order (docs/ROADMAP.md §3, docs/TESTING.md §7): task #10 created this
 // file with the modules on main at the time, the event bus and the task
 // manager (one Clock for both) and the download engine; task #26 wired the
-// version repository of task #3. Each later module task wires its own module
-// here in its own PR; task #15 wires the rest. Until a method's module is
-// wired, the method returns an error wrapping ErrNotImplemented.
+// version repository of task #3; task #5 wired Java discovery and the Mojang
+// runtime provider. Each later module task wires its own module here in its
+// own PR; task #15 wires the rest. Until a method's module is wired, the
+// method returns an error wrapping ErrNotImplemented.
 //
 // New creates no directories and starts no goroutines; the only file it reads
 // is the download engine's hash cache. Modules create their directories under
@@ -73,6 +74,9 @@ type service struct {
 	// settings store (task #8), and until that is wired no version is listed
 	// as installed.
 	versions meta.Repository
+	// javas discovers local and MineGo-managed Java runtimes and installs
+	// Mojang's official runtimes through downloads and client.
+	javas java.Manager
 }
 
 func newService(deps Deps) (*service, error) {
@@ -99,15 +103,36 @@ func newService(deps Deps) (*service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("core: version repository: %w", err)
 	}
+	downloads := download.New(client, download.Options{
+		Retries:       downloadRetries,
+		HashCachePath: filepath.Join(deps.Paths.Cache, hashCacheFile),
+	})
+	javaCache := filepath.Join(deps.Paths.Cache, "java")
+	mojangJava, err := java.NewMojangProvider(java.MojangConfig{
+		HTTP:      client,
+		Downloads: downloads,
+		CacheDir:  javaCache,
+		Now:       clock.Now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("core: Mojang Java provider: %w", err)
+	}
+	javas, err := java.NewManager(java.Config{
+		Platform:   deps.Platform,
+		ManagedDir: filepath.Join(deps.Paths.Data, "runtimes"),
+		CacheDir:   javaCache,
+		Providers:  []java.Provider{mojangJava},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("core: Java manager: %w", err)
+	}
 	bus := event.NewBus(event.BusOptions{Clock: clock})
 	return &service{
-		bus:   bus,
-		tasks: task.NewManager(bus, task.Options{Clock: clock}),
-		downloads: download.New(client, download.Options{
-			Retries:       downloadRetries,
-			HashCachePath: filepath.Join(deps.Paths.Cache, hashCacheFile),
-		}),
-		versions: versions,
+		bus:       bus,
+		tasks:     task.NewManager(bus, task.Options{Clock: clock}),
+		downloads: downloads,
+		versions:  versions,
+		javas:     javas,
 	}, nil
 }
 
@@ -170,8 +195,8 @@ func (s *service) SaveInstance(context.Context, instance.Instance) error {
 	return notImplemented("SaveInstance", "the instance store (package instance, task #8)")
 }
 
-func (s *service) JavaRuntimes(context.Context) ([]java.Runtime, error) {
-	return nil, notImplemented("JavaRuntimes", "Java discovery (package java, task #5)")
+func (s *service) JavaRuntimes(ctx context.Context) ([]java.Runtime, error) {
+	return s.javas.Discover(ctx)
 }
 
 func (s *service) Settings() (settings.Settings, error) {
