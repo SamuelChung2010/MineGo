@@ -10,8 +10,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -244,13 +244,25 @@ func (p *MojangProvider) Install(ctx context.Context, req Requirement, dir strin
 
 	var dirs []string
 	var files []download.File
-	var execFiles []string
 	var links []filePlan
+
+	linkSet := make(map[string]bool)
+	for _, rel := range keys {
+		if manifest.Files[rel].Type == "link" {
+			linkSet[path.Clean(rel)] = true
+		}
+	}
 
 	for _, rel := range keys {
 		spec := manifest.Files[rel]
 		if rel == "" || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) {
 			return Runtime{}, fmt.Errorf("java: manifest entry %q: %w", rel, ErrInvalidPath)
+		}
+		cleanRel := path.Clean(rel)
+		for parent := path.Dir(cleanRel); parent != "." && parent != "/"; parent = path.Dir(parent) {
+			if linkSet[parent] {
+				return Runtime{}, fmt.Errorf("java: manifest entry %q traverses link %q: %w", rel, parent, ErrInvalidPath)
+			}
 		}
 		dst, err := fsutil.Within(absDir, filepath.FromSlash(rel))
 		if err != nil {
@@ -271,9 +283,6 @@ func (p *MojangProvider) Install(ctx context.Context, req Requirement, dir strin
 				Required:   true,
 				Executable: spec.Executable,
 			})
-			if spec.Executable {
-				execFiles = append(execFiles, dst)
-			}
 		case "link":
 			if spec.Target == "" {
 				return Runtime{}, fmt.Errorf("java: manifest link %q has empty target: %w", rel, ErrInvalidPath)
@@ -310,14 +319,9 @@ func (p *MojangProvider) Install(ctx context.Context, req Requirement, dir strin
 		}
 	}
 
-	if runtime.GOOS != "windows" {
-		for _, ef := range execFiles {
-			if info, err := os.Stat(ef); err == nil {
-				if info.Mode()&0o111 == 0 {
-					_ = os.Chmod(ef, info.Mode()|0o755)
-				}
-			}
-		}
+	evalRoot := absDir
+	if resolvedRoot, err := filepath.EvalSymlinks(absDir); err == nil && resolvedRoot != "" {
+		evalRoot = resolvedRoot
 	}
 
 	for _, l := range links {
@@ -330,13 +334,19 @@ func (p *MojangProvider) Install(ctx context.Context, req Requirement, dir strin
 			// On Windows without Developer Mode, symlink creation may fail
 			// with privilege errors. Fall back to copying the verified target
 			// file if it exists inside absDir.
-			if runtime.GOOS == "windows" {
+			if req.Platform.OS == platform.Windows {
 				resolved := filepath.Join(filepath.Dir(l.dst), target)
 				if copyErr := copyFile(resolved, l.dst); copyErr == nil {
 					continue
 				}
 			}
 			return Runtime{}, fmt.Errorf("java: create symlink %s -> %s: %w", l.dst, target, err)
+		}
+		if resolved, err := filepath.EvalSymlinks(l.dst); err == nil {
+			if _, err := fsutil.Within(evalRoot, resolved); err != nil {
+				_ = os.Remove(l.dst)
+				return Runtime{}, fmt.Errorf("java: symlink %q resolves outside %s: %w", l.rel, absDir, ErrInvalidPath)
+			}
 		}
 	}
 

@@ -354,6 +354,18 @@ func TestMojangInstallRejectsTraversalAndBadManifestHash(t *testing.T) {
 			},
 		},
 	})
+	chainedLinkManifest, _ := json.Marshal(map[string]any{
+		"files": map[string]any{
+			"a": map[string]any{
+				"type":   "link",
+				"target": ".",
+			},
+			"a/x": map[string]any{
+				"type":   "link",
+				"target": "..",
+			},
+		},
+	})
 
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -369,6 +381,10 @@ func TestMojangInstallRejectsTraversalAndBadManifestHash(t *testing.T) {
 						"manifest": map[string]any{"sha1": sha1Hex(badLinkManifest), "size": len(badLinkManifest), "url": srv.URL + "/bad-link.json"},
 						"version":  map[string]any{"name": "21.0.1"},
 					}},
+					"chained-link": []any{map[string]any{
+						"manifest": map[string]any{"sha1": sha1Hex(chainedLinkManifest), "size": len(chainedLinkManifest), "url": srv.URL + "/chained-link.json"},
+						"version":  map[string]any{"name": "21.0.1"},
+					}},
 					"bad-hash": []any{map[string]any{
 						"manifest": map[string]any{"sha1": "0000000000000000000000000000000000000000", "size": len(badManifest), "url": srv.URL + "/bad-file.json"},
 						"version":  map[string]any{"name": "21.0.1"},
@@ -379,6 +395,8 @@ func TestMojangInstallRejectsTraversalAndBadManifestHash(t *testing.T) {
 			_, _ = w.Write(badManifest)
 		case "/bad-link.json":
 			_, _ = w.Write(badLinkManifest)
+		case "/chained-link.json":
+			_, _ = w.Write(chainedLinkManifest)
 		}
 	}))
 	defer srv.Close()
@@ -399,6 +417,9 @@ func TestMojangInstallRejectsTraversalAndBadManifestHash(t *testing.T) {
 	}
 	if _, err := prov.Install(t.Context(), RequirementFor(21, "bad-link", linux64), t.TempDir(), nil); !errors.Is(err, ErrInvalidPath) {
 		t.Errorf("traversal link err = %v, want ErrInvalidPath", err)
+	}
+	if _, err := prov.Install(t.Context(), RequirementFor(21, "chained-link", linux64), t.TempDir(), nil); !errors.Is(err, ErrInvalidPath) {
+		t.Errorf("chained link traversal err = %v, want ErrInvalidPath", err)
 	}
 	var cErr *ChecksumError
 	if _, err := prov.Install(t.Context(), RequirementFor(21, "bad-hash", linux64), t.TempDir(), nil); !errors.As(err, &cErr) {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/SamuelChung2010/MineGo/core/platform"
@@ -201,5 +203,87 @@ func TestEnsureUsesUserChoiceFirst(t *testing.T) {
 	}
 	if p.supportsCalls != 0 || p.installCalls != 0 {
 		t.Error("provider should not be queried when UserJava is valid")
+	}
+}
+
+type concurrentProvider struct {
+	fsys         *memFS
+	started      chan struct{}
+	release      chan struct{}
+	installCalls atomic.Int32
+}
+
+func (*concurrentProvider) Name() string                                        { return "mojang" }
+func (*concurrentProvider) Supports(context.Context, Requirement) (bool, error) { return true, nil }
+
+func (p *concurrentProvider) Install(_ context.Context, _ Requirement, dir string, _ task.Handle) (Runtime, error) {
+	if p.installCalls.Add(1) == 1 {
+		close(p.started)
+		<-p.release
+	}
+	addFakeJDK(p.fsys, dir, "21.0.13", "amd64", "Mojang", false)
+	return Runtime{
+		Home:    dir,
+		Java:    pJoin(p.fsys.os, dir, "bin", "java"),
+		Major:   21,
+		Version: "21.0.13",
+		Arch:    platform.X86_64,
+		Vendor:  "Mojang",
+		Source:  "mojang",
+	}, nil
+}
+
+func TestEnsureConcurrentSameComponentInstallsOnce(t *testing.T) {
+	plat := platform.Platform{OS: platform.Linux, Arch: platform.X86_64}
+	fsys := newMemFS(platform.Linux)
+	prov := &concurrentProvider{
+		fsys:    fsys,
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+
+	mgr, err := NewManager(Config{
+		Platform:   plat,
+		ManagedDir: "/managed/runtimes",
+		FS:         fsys,
+		Getenv:     func(string) string { return "" },
+		Providers:  []Provider{prov},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := RequirementFor(21, "java-runtime-delta", plat)
+
+	var wg sync.WaitGroup
+	results := make([]Runtime, 2)
+	errs := make([]error, 2)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		results[0], errs[0] = mgr.Ensure(t.Context(), req, task.Nop(t.Context()))
+	}()
+
+	<-prov.started
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		results[1], errs[1] = mgr.Ensure(t.Context(), req, task.Nop(t.Context()))
+	}()
+
+	close(prov.release)
+	wg.Wait()
+
+	for i := range 2 {
+		if errs[i] != nil {
+			t.Fatalf("goroutine %d Ensure failed: %v", i, errs[i])
+		}
+		if results[i].Major != 21 || results[i].Source != "mojang" {
+			t.Errorf("goroutine %d unexpected runtime: %+v", i, results[i])
+		}
+	}
+	if got := prov.installCalls.Load(); got != 1 {
+		t.Errorf("provider.Install called %d times, want 1", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core/platform"
@@ -65,6 +66,9 @@ type DefaultManager struct {
 	getenv       func(string) string
 	probeTimeout time.Duration
 	cache        *probeCache
+
+	installMu    sync.Mutex
+	installLocks map[string]*sync.Mutex
 }
 
 var _ Manager = (*DefaultManager)(nil)
@@ -108,6 +112,7 @@ func NewManager(cfg Config) (*DefaultManager, error) {
 		getenv:       getenv,
 		probeTimeout: timeout,
 		cache:        newProbeCache(cfg.CacheDir),
+		installLocks: make(map[string]*sync.Mutex),
 	}, nil
 }
 
@@ -179,7 +184,7 @@ func (m *DefaultManager) Ensure(ctx context.Context, req Requirement, h task.Han
 			continue
 		}
 		installDir := filepath.Join(m.managedDir, provider.Name(), installSubdir(req))
-		rt, err := provider.Install(ctx, req, installDir, h)
+		rt, err := m.installWithLock(ctx, provider, req, installDir, h)
 		if err != nil {
 			if ctx.Err() != nil {
 				return Runtime{}, err
@@ -196,6 +201,37 @@ func (m *DefaultManager) Ensure(ctx context.Context, req Requirement, h task.Han
 	}
 	return Runtime{}, fmt.Errorf("java: no provider supports Java %d (component=%q) on %s: %w: %w",
 		req.Major, req.Component, req.Platform, ErrNoRuntimeFound, ErrUnsupportedRuntime)
+}
+
+func (m *DefaultManager) lockInstall(dir string) func() {
+	key := pathKey(m.platform.OS, dir)
+	m.installMu.Lock()
+	mu, ok := m.installLocks[key]
+	if !ok {
+		mu = &sync.Mutex{}
+		m.installLocks[key] = mu
+	}
+	m.installMu.Unlock()
+
+	mu.Lock()
+	return mu.Unlock
+}
+
+func (m *DefaultManager) installWithLock(ctx context.Context, provider Provider, req Requirement, installDir string, h task.Handle) (Runtime, error) {
+	unlock := m.lockInstall(installDir)
+	defer unlock()
+
+	if err := ctx.Err(); err != nil {
+		return Runtime{}, err
+	}
+	// Another goroutine may have finished installing the same runtime while we
+	// waited for the lock.
+	if discovered, err := m.Discover(ctx); err == nil {
+		if rt, ok := Select(req, nil, discovered); ok {
+			return rt, nil
+		}
+	}
+	return provider.Install(ctx, req, installDir, h)
 }
 
 func (m *DefaultManager) normalizeRequirement(req Requirement) Requirement {
