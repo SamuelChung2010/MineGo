@@ -18,6 +18,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -336,11 +337,7 @@ func TestUnwiredMethodsReturnNotImplemented(t *testing.T) {
 	var api API = s
 	ctx := t.Context()
 	for method, call := range map[string]func() error{
-		"Instances":    func() error { _, err := api.Instances(ctx); return err },
-		"SaveInstance": func() error { return api.SaveInstance(ctx, instance.Instance{ID: "a"}) },
 		"JavaRuntimes": func() error { _, err := api.JavaRuntimes(ctx); return err },
-		"Settings":     func() error { _, err := api.Settings(); return err },
-		"SaveSettings": func() error { return api.SaveSettings(settings.Settings{}) },
 	} {
 		err := call()
 		if !errors.Is(err, ErrNotImplemented) {
@@ -350,6 +347,200 @@ func TestUnwiredMethodsReturnNotImplemented(t *testing.T) {
 		if want := "core: " + method + " is not implemented yet: it needs "; !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: error %q, want it to start with %q", method, err, want)
 		}
+	}
+}
+
+func TestSettingsAndInstancesPersistAcrossStarts(t *testing.T) {
+	deps := testDeps(t)
+	ctx := t.Context()
+	root := filepath.Join(t.TempDir(), ".minecraft")
+
+	api, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := api.Settings()
+	if err != nil {
+		t.Fatalf("initial Settings: %v", err)
+	}
+	got.GameRoot = root
+	got.OfflineName = "Steve"
+	got.MaxMemoryMB = 4096
+	if err := api.SaveSettings(got); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	in := instance.Instance{
+		ID:        "inst-1.21.4",
+		Name:      "Vanilla 1.21.4",
+		VersionID: "1.21.4",
+		Isolated:  true,
+		JVMArgs:   []string{"-XX:+UseG1GC"},
+	}
+	if err := api.SaveInstance(ctx, in); err != nil {
+		t.Fatalf("SaveInstance: %v", err)
+	}
+
+	again, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loadedSettings, err := again.Settings()
+	if err != nil {
+		t.Fatalf("reloaded Settings: %v", err)
+	}
+	if loadedSettings.GameRoot != root || loadedSettings.OfflineName != "Steve" || loadedSettings.MaxMemoryMB != 4096 {
+		t.Errorf("reloaded Settings = %+v", loadedSettings)
+	}
+	instances, err := again.Instances(ctx)
+	if err != nil {
+		t.Fatalf("reloaded Instances: %v", err)
+	}
+	if len(instances) != 1 || instances[0].ID != in.ID || !instances[0].Isolated || !slices.Equal(instances[0].JVMArgs, in.JVMArgs) {
+		t.Errorf("reloaded Instances = %+v", instances)
+	}
+}
+
+// Reproduces PR #27 review suggestion 1: SaveSettings changing GameRoot on an
+// existing Core must update the version repository so Versions sees installed
+// versions under the new root, while reusing the disk-cached manifest without
+// another HTTP request.
+func TestSaveSettingsUpdatesVersionRepoGameRoot(t *testing.T) {
+	w := newFakeWorld(t)
+	deps := testDeps(t)
+	deps.HTTP = w.client
+
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	root := filepath.Join(t.TempDir(), ".minecraft")
+	verDir := filepath.Join(root, "versions", w.release.ID)
+	if err := os.MkdirAll(verDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(verDir, w.release.ID+".json"), []byte(`{"id":"`+w.release.ID+`","type":"release"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before SaveSettings, GameRoot is empty so Installed is empty.
+	beforeReq := w.requestsTotal()
+	list, err := s.Versions(ctx)
+	if err != nil {
+		t.Fatalf("Versions before SaveSettings: %v", err)
+	}
+	if len(list.Installed) != 0 {
+		t.Fatalf("Installed before SaveSettings = %+v, want empty", list.Installed)
+	}
+	if got := w.requestsTotal() - beforeReq; got != 1 {
+		t.Fatalf("initial Versions made %d requests, want 1", got)
+	}
+
+	// SaveSettings with GameRoot on the same service updates Versions.
+	cfg, err := s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GameRoot = root
+	if err := s.SaveSettings(cfg); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	beforeReq = w.requestsTotal()
+	list, err = s.Versions(ctx)
+	if err != nil {
+		t.Fatalf("Versions after SaveSettings: %v", err)
+	}
+	if got := w.requestsTotal() - beforeReq; got != 0 {
+		t.Errorf("Versions after GameRoot change made %d requests, want 0 (disk manifest cache)", got)
+	}
+	if !slices.ContainsFunc(list.Installed, func(iv meta.InstalledVersion) bool {
+		return iv.ID == w.release.ID && iv.Complete
+	}) {
+		t.Errorf("Installed after SaveSettings = %+v, want %s complete", list.Installed, w.release.ID)
+	}
+}
+
+func TestNewSurfacesCorruptSettingsOnce(t *testing.T) {
+	deps := testDeps(t)
+	if err := os.MkdirAll(deps.Paths.Data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(deps.Paths.Data, settingsFile)
+	if err := os.WriteFile(settingsPath, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	api, err := New(deps)
+	if err != nil {
+		t.Fatalf("New with corrupt settings: %v", err)
+	}
+	if _, err := os.Stat(settingsPath + ".bak"); err != nil {
+		t.Fatalf("corrupt settings backup missing: %v", err)
+	}
+
+	got, err := api.Settings()
+	if !errors.Is(err, settings.ErrCorrupt) {
+		t.Fatalf("first Settings() err = %v, want settings.ErrCorrupt", err)
+	}
+	if got != settings.Defaults() {
+		t.Errorf("first Settings() = %+v, want Defaults", got)
+	}
+
+	got2, err := api.Settings()
+	if err != nil {
+		t.Fatalf("second Settings() err = %v, want nil", err)
+	}
+	if got2 != settings.Defaults() {
+		t.Errorf("second Settings() = %+v, want Defaults", got2)
+	}
+}
+
+func TestNewAppliesSavedProxyConfig(t *testing.T) {
+	var seen []string
+	var mu sync.Mutex
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.String())
+		mu.Unlock()
+		io.WriteString(w, "via saved manual proxy")
+	}))
+	defer proxy.Close()
+
+	deps := testDeps(t)
+	deps.HTTP = nil
+	deps.Proxy = nil
+
+	first, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := settings.Defaults()
+	cfg.Network = netx.Config{
+		ProxyMode: netx.ProxyManual,
+		ProxyURL:  proxy.URL,
+	}
+	if err := first.SaveSettings(cfg); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	second, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "http://files.minego.invalid/saved-proxy.txt"
+	dst := filepath.Join(t.TempDir(), "saved-proxy.txt")
+	ctx := t.Context()
+	if _, err := second.downloads.Fetch(ctx, []download.File{{Path: dst, URLs: []string{source}, Size: 22, Required: true}}, task.Nop(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(seen, []string{source}) {
+		t.Fatalf("saved manual proxy saw %q, want [%s]", seen, source)
 	}
 }
 

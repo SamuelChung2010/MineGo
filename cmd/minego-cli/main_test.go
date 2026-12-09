@@ -137,12 +137,6 @@ func TestUnwiredCommandsFail(t *testing.T) {
 		{[]string{"launch", "e2e"}, []string{
 			"[t1] failed: 启动 e2e: core: Launch is not implemented yet", "tasks #6 and #9", "(core.not-implemented)",
 		}},
-		{[]string{"launch", "e2e", "--name", "Steve"}, []string{
-			"minego-cli: saving --name in the settings: core: Settings is not implemented yet", "task #8",
-		}},
-		{[]string{"--root", "game", "versions"}, []string{
-			"minego-cli: saving --root in the settings: core: Settings is not implemented yet", "task #8",
-		}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			c := newCLI(t, offlineCore)
@@ -385,5 +379,37 @@ func TestLaunchWithTheGUIFakeCore(t *testing.T) {
 		if code != exitOK || !strings.Contains(c.err.String(), want) {
 			t.Errorf("status %d, stderr lacks %q:\n%s", code, want, c.err.String())
 		}
+	}
+}
+
+func TestRootAndNameSaveToRealCoreSettings(t *testing.T) {
+	c := newCLI(t, offlineCore)
+	root := filepath.Join(t.TempDir(), ".minecraft")
+
+	// launch itself is still unwired, so exit status is 1, but --root and --name
+	// are persisted in settings before Launch runs.
+	code := c.run(t.Context(), []string{"launch", "e2e", "--root", root, "--name", "Steve"})
+	if code != exitFailed {
+		t.Fatalf("status %d, stderr:\n%s", code, c.err.String())
+	}
+	if !strings.Contains(c.err.String(), "Launch is not implemented yet") {
+		t.Fatalf("stderr = %q, want Launch not implemented error after saving settings", c.err.String())
+	}
+
+	dataDir := filepath.Join(c.dir, "config", "MineGo")
+	cacheDir := filepath.Join(c.dir, "cache", "MineGo")
+	api, err := offlineCore(core.Deps{
+		Platform: platform.Current(),
+		Paths:    core.Paths{Data: dataDir, Cache: cacheDir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := api.Settings()
+	if err != nil {
+		t.Fatalf("Settings: %v", err)
+	}
+	if got.GameRoot != root || got.OfflineName != "Steve" {
+		t.Errorf("saved settings: GameRoot=%q OfflineName=%q, want %q and Steve", got.GameRoot, got.OfflineName, root)
 	}
 }

@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
+	"sync"
 
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
@@ -35,6 +38,10 @@ const (
 	// size+mtime → hash cache across starts, so unchanged files are not
 	// hashed again on every launch (audit T26).
 	hashCacheFile = "download-hashes.json"
+	// Store filenames under Paths.Data.
+	settingsFile  = "settings.json"
+	instancesFile = "instances.json"
+	accountsFile  = "accounts.json"
 )
 
 // New builds Core from deps.
@@ -42,13 +49,15 @@ const (
 // Wiring order (docs/ROADMAP.md §3, docs/TESTING.md §7): task #10 created this
 // file with the modules on main at the time, the event bus and the task
 // manager (one Clock for both) and the download engine; task #26 wired the
-// version repository of task #3. Each later module task wires its own module
-// here in its own PR; task #15 wires the rest. Until a method's module is
-// wired, the method returns an error wrapping ErrNotImplemented.
+// version repository of task #3; task #8 wired the settings, instance and
+// account stores. Each later module task wires its own module here in its own
+// PR; task #15 wires the rest. Until a method's module is wired, the method
+// returns an error wrapping ErrNotImplemented.
 //
-// New creates no directories and starts no goroutines; the only file it reads
-// is the download engine's hash cache. Modules create their directories under
-// deps.Paths when they first write.
+// New creates no directories and starts no goroutines; the only files it reads
+// are Paths.Data/settings.json (if present) and the download engine's hash
+// cache. Modules create their directories under deps.Paths when they first
+// write.
 func New(deps Deps) (API, error) {
 	s, err := newService(deps)
 	if err != nil {
@@ -57,34 +66,62 @@ func New(deps Deps) (API, error) {
 	return s, nil
 }
 
-// service implements API. Every field is set by newService and never
-// changes, so methods need no lock: the bus, the task manager, the download
-// engine and the version repository are safe for concurrent use. A module
-// task adds the field of its module here and builds it in newService.
+// service implements API. The bus, task manager, download engine and stores
+// are set by newService and are safe for concurrent use. mu protects versions,
+// gameRoot and pendingSettingsErr so SaveSettings can replace the version
+// repository when GameRoot changes (PR #27 review).
 type service struct {
 	bus   event.Bus
 	tasks task.Manager
 	// downloads is the one engine every file goes through (install, Java
 	// runtimes): its concurrency limits and hash cache are process-wide.
 	downloads download.Engine
-	// versions fetches Mojang's version manifest with the client below and
-	// caches it under Paths.Cache (meta/), so a restart within the manifest's
-	// TTL makes no request. It has no game root: the root comes from the
-	// settings store (task #8), and until that is wired no version is listed
-	// as installed.
+	settings  settings.Store
+	instances instance.Store
+	accounts  account.Store
+
+	cacheDir string
+	client   *http.Client
+	clock    event.Clock
+
+	mu sync.RWMutex
+	// versions fetches Mojang's version manifest with client and caches it
+	// under Paths.Cache (meta/), so a restart or GameRoot change within the
+	// manifest's TTL makes no request. Replaced when SaveSettings changes
+	// GameRoot.
 	versions meta.Repository
+	gameRoot string
+	// pendingSettingsErr holds a settings.ErrCorrupt encountered during
+	// newService so the first Settings() call can surface it to the caller
+	// while Core continues with defaults.
+	pendingSettingsErr error
 }
 
 func newService(deps Deps) (*service, error) {
 	if err := deps.check(); err != nil {
 		return nil, err
 	}
+	settingsStore, err := settings.NewFileStore(filepath.Join(deps.Paths.Data, settingsFile))
+	if err != nil {
+		return nil, fmt.Errorf("core: settings store: %w", err)
+	}
+	instanceStore, err := instance.NewFileStore(filepath.Join(deps.Paths.Data, instancesFile))
+	if err != nil {
+		return nil, fmt.Errorf("core: instance store: %w", err)
+	}
+	accountStore, err := account.NewFileStore(filepath.Join(deps.Paths.Data, accountsFile))
+	if err != nil {
+		return nil, fmt.Errorf("core: account store: %w", err)
+	}
+	cfg, pendingErr := settingsStore.Load()
+	if pendingErr != nil && !errors.Is(pendingErr, settings.ErrCorrupt) {
+		return nil, fmt.Errorf("core: load settings: %w", pendingErr)
+	}
+
 	// Modules that fetch (meta, java, the download engine) all use client.
 	client := deps.HTTP
 	if client == nil {
-		// The settings store (task #8) will pass the saved netx.Config here;
-		// until then the defaults apply: the system proxy through deps.Proxy.
-		c, err := netx.NewClient(netx.Config{}, deps.Proxy)
+		c, err := netx.NewClient(cfg.Network, deps.Proxy)
 		if err != nil {
 			return nil, fmt.Errorf("core: HTTP client: %w", err)
 		}
@@ -92,6 +129,7 @@ func newService(deps Deps) (*service, error) {
 	}
 	clock := event.SystemClock{}
 	versions, err := meta.NewRepository(meta.RepoConfig{
+		Root:     cfg.GameRoot,
 		CacheDir: deps.Paths.Cache,
 		HTTP:     client,
 		Now:      clock.Now,
@@ -107,7 +145,15 @@ func newService(deps Deps) (*service, error) {
 			Retries:       downloadRetries,
 			HashCachePath: filepath.Join(deps.Paths.Cache, hashCacheFile),
 		}),
-		versions: versions,
+		settings:           settingsStore,
+		instances:          instanceStore,
+		accounts:           accountStore,
+		cacheDir:           deps.Paths.Cache,
+		client:             client,
+		clock:              clock,
+		versions:           versions,
+		gameRoot:           cfg.GameRoot,
+		pendingSettingsErr: pendingErr,
 	}, nil
 }
 
@@ -135,12 +181,19 @@ func (s *service) Tasks() []task.Info { return s.tasks.Snapshot() }
 
 func (s *service) Cancel(id task.ID) bool { return s.tasks.Cancel(id) }
 
+func (s *service) versionRepo() meta.Repository {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.versions
+}
+
 func (s *service) Versions(ctx context.Context) (*VersionList, error) {
-	m, err := s.versions.Manifest(ctx)
+	repo := s.versionRepo()
+	m, err := repo.Manifest(ctx)
 	if err != nil {
 		return nil, err
 	}
-	installed, err := s.versions.Installed(ctx)
+	installed, err := repo.Installed(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -162,12 +215,12 @@ func (s *service) Launch(instanceID string) task.ID {
 	return s.tasks.Start("启动 "+instanceID, func(task.Handle) error { return err })
 }
 
-func (s *service) Instances(context.Context) ([]instance.Instance, error) {
-	return nil, notImplemented("Instances", "the instance store (package instance, task #8)")
+func (s *service) Instances(ctx context.Context) ([]instance.Instance, error) {
+	return s.instances.List(ctx)
 }
 
-func (s *service) SaveInstance(context.Context, instance.Instance) error {
-	return notImplemented("SaveInstance", "the instance store (package instance, task #8)")
+func (s *service) SaveInstance(ctx context.Context, in instance.Instance) error {
+	return s.instances.Save(ctx, in)
 }
 
 func (s *service) JavaRuntimes(context.Context) ([]java.Runtime, error) {
@@ -175,11 +228,45 @@ func (s *service) JavaRuntimes(context.Context) ([]java.Runtime, error) {
 }
 
 func (s *service) Settings() (settings.Settings, error) {
-	return settings.Settings{}, notImplemented("Settings", "the settings store (package settings, task #8)")
+	s.mu.Lock()
+	pending := s.pendingSettingsErr
+	s.pendingSettingsErr = nil
+	s.mu.Unlock()
+
+	cfg, err := s.settings.Load()
+	if err != nil {
+		return cfg, err
+	}
+	return cfg, pending
 }
 
-func (s *service) SaveSettings(settings.Settings) error {
-	return notImplemented("SaveSettings", "the settings store (package settings, task #8)")
+func (s *service) SaveSettings(cfg settings.Settings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.settings.Save(cfg); err != nil {
+		return err
+	}
+	s.pendingSettingsErr = nil
+
+	newRoot := cfg.GameRoot
+	if newRoot != "" {
+		newRoot = filepath.Clean(newRoot)
+	}
+	if newRoot != s.gameRoot {
+		repo, err := meta.NewRepository(meta.RepoConfig{
+			Root:     newRoot,
+			CacheDir: s.cacheDir,
+			HTTP:     s.client,
+			Now:      s.clock.Now,
+		})
+		if err != nil {
+			return fmt.Errorf("core: version repository: %w", err)
+		}
+		s.versions = repo
+		s.gameRoot = newRoot
+	}
+	return nil
 }
 
 // notImplementedError is the error of an API method whose module is not
