@@ -73,7 +73,9 @@ Windows 上 `-race` 需要 cgo 与 gcc（m1 使用 MSYS2 ucrt64 的 gcc）。
 
 `core.New(deps)`（`core/service.go`）是所有前端（GUI、`cmd/minego-cli`、测试）构造 Core 的唯一入口。#10 接入了当时
 main 上的模块：事件总线与任务管理器（共用一个 Clock）、下载引擎（`Retries` 为 2；哈希缓存在
-`Paths.Cache/download-hashes.json`，重启后不重复计算哈希）。还没接入的方法返回包装 `core.ErrNotImplemented` 的错误
+`Paths.Cache/download-hashes.json`，重启后不重复计算哈希）。#26 接入了 #3 的版本仓库：`Versions` 用同一个 HTTP
+客户端取 Mojang 的版本清单，缓存在 `Paths.Cache/meta/` 下，一小时内重启不再请求。版本仓库还没有游戏目录，#8 接入设置时
+让它使用设置中的 `GameRoot`；在那之前已安装列表为空。还没接入的方法返回包装 `core.ErrNotImplemented` 的错误
 （用 `errors.Is` 判断），消息写明在等哪个任务；`Install`、`Launch` 返回的任务以错误码 `core.not-implemented` 失败。
 
 **模块任务如何接入**（顺序见 ROADMAP §3，一次一个模块）：
@@ -95,7 +97,7 @@ main 上的模块：事件总线与任务管理器（共用一个 Clock）、下
 |---|---|---|
 | download | 下载引擎在任务中从假 Mojang 取一个版本的全部文件：一次 503 被重试，进度合计正确，重启 Core 后不再请求 | 现在（#1、#2） |
 | settings | 保存游戏目录、离线名、Java 路径，新建的 Core 能读回 | #8 |
-| versions | 最新版本与可安装列表来自假 Mojang 的清单 | #3 |
+| versions | 最新版本与可安装列表来自假 Mojang 的清单；清单经注入的客户端只请求一次，重启 Core 后不再请求 | 现在（#3、#26） |
 | java | 从 `JAVA_HOME` 找到假 Java 21.0.8 | #5 |
 | install | 文件齐全且 SHA-1 正确，版本列表显示已安装；再装一次不下载任何文件 | #7、#15（settings 通过后） |
 | launch | 用离线名启动假 Java：运行的是该版本的 `mainClass`，classpath 含该版本的客户端 jar；本次游戏会话的日志含 `Setting user`、`Stopping!`，并以正常退出的 `game.exited` 结束 | #6、#9、#15（install 通过后） |

@@ -17,6 +17,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -196,6 +197,46 @@ func TestNewDownloadsThroughInjectedProxy(t *testing.T) {
 	}
 }
 
+// The version repository New wires uses the same client, so the manifest
+// request goes through deps.Proxy too. The manifest URL is https, so the
+// client asks the proxy for a tunnel; the test proxy refuses it, which keeps
+// the test off the network and makes Versions fail.
+func TestVersionsThroughInjectedProxy(t *testing.T) {
+	var seen []string
+	var mu sync.Mutex
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.Host)
+		mu.Unlock()
+		http.Error(w, "no tunnels in unit tests", http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := url.Parse(meta.DefaultManifestURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deps := testDeps(t)
+	deps.HTTP = nil
+	deps.Proxy = func(*http.Request) (*url.URL, error) { return proxyURL, nil }
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.Versions(t.Context()); err == nil {
+		t.Fatalf("Versions returned %+v through a proxy that refuses tunnels, want an error", list)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"CONNECT " + manifest.Host + ":443"}; !slices.Equal(seen, want) {
+		t.Fatalf("the proxy saw %q, want %q", seen, want)
+	}
+}
+
 // The download engine's hash cache lives in Paths.Cache, so a new Core does
 // not hash unchanged files again (audit T26). A file changed in place without
 // a new size or modification time is the cache's known blind spot; here it
@@ -295,7 +336,6 @@ func TestUnwiredMethodsReturnNotImplemented(t *testing.T) {
 	var api API = s
 	ctx := t.Context()
 	for method, call := range map[string]func() error{
-		"Versions":     func() error { _, err := api.Versions(ctx); return err },
 		"Instances":    func() error { _, err := api.Instances(ctx); return err },
 		"SaveInstance": func() error { return api.SaveInstance(ctx, instance.Instance{ID: "a"}) },
 		"JavaRuntimes": func() error { _, err := api.JavaRuntimes(ctx); return err },
