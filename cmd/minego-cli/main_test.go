@@ -131,7 +131,7 @@ func TestUnwiredCommandsFail(t *testing.T) {
 		want []string // in stderr
 	}{
 		{[]string{"launch", "e2e"}, []string{
-			"[t1] failed: 启动 e2e: core: Launch is not implemented yet", "the launch runner (package launch, task #9)", "(core.not-implemented)",
+			"[t1] failed: 启动 e2e: core: Launch is not implemented yet", "the launch orchestration (task #15)", "(core.not-implemented)",
 		}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {

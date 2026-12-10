@@ -53,12 +53,12 @@ const (
 // file with the modules on main at the time, the event bus and the task
 // manager (one Clock for both) and the download engine; task #26 wired the
 // version repository of task #3; task #5 wired Java discovery and the Mojang
-// runtime provider; task #7 wired the vanilla installer; task #6 added the
-// launch command builder, which Launch uses once the runner (task #9) and the
-// orchestration (task #15) are there; task #8 wired the settings, instance and
-// account stores. Each later module task wires its own module here in its own
-// PR; task #15 wires the rest. Until a method's module is wired, the method
-// returns an error wrapping ErrNotImplemented.
+// runtime provider. Task #7 wired the vanilla installer. Task #6 added the
+// launch command builder. Task #8 wired the settings, instance and account
+// stores. Task #9 added the launch process runner. Launch uses the builder and
+// runner once the orchestration (task #15) is there. Each later module task
+// wires its own module here in its own PR. Task #15 wires the rest. Until a
+// method's module is wired, it returns an error wrapping ErrNotImplemented.
 //
 // New creates no directories and starts no goroutines; the only files it reads
 // are Paths.Data/settings.json (if present) and the download engine's hash
@@ -93,6 +93,8 @@ type service struct {
 	// commands builds launch commands from a resolved version, the platform
 	// and the launch options. It is a pure function and touches no files.
 	commands launch.Builder
+	// runner starts game processes and streams their output as events on bus.
+	runner launch.Runner
 
 	cacheDir string
 	client   *http.Client
@@ -186,6 +188,7 @@ func newService(deps Deps) (*service, error) {
 		accounts:           accountStore,
 		platform:           deps.Platform,
 		commands:           launch.NewBuilder(),
+		runner:             launch.NewRunner(bus, launch.RunnerOptions{Clock: clock}),
 		cacheDir:           deps.Paths.Cache,
 		client:             client,
 		clock:              clock,
@@ -320,7 +323,7 @@ func (s *service) Install(versionID string) task.ID {
 }
 
 func (s *service) Launch(instanceID string) task.ID {
-	err := notImplemented("Launch", "the launch runner (package launch, task #9) and the orchestration (task #15)")
+	err := notImplemented("Launch", "the launch orchestration (task #15)")
 	return s.tasks.Start("启动 "+instanceID, func(task.Handle) error { return err })
 }
 
