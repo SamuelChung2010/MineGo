@@ -1,7 +1,7 @@
 # MineGo Launcher
 
 轻量、跨平台、开源的 Minecraft Java 版启动器，体验向 PCL 看齐。Go + [MyGo](https://github.com/egoist/mygo)
-v1.0.0-beta.8 原生 UI，Core（`core/...`）独立于界面框架。
+v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
 
 **现状：Phase 0（工程骨架）。** 还不能安装或启动游戏；首个 Alpha 的范围与计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 

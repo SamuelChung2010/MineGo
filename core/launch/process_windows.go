@@ -93,14 +93,17 @@ type threadEntry32 struct {
 	Flags          uint32
 }
 
-// configureProcessCmd hides the console window (audit T25) and starts the
-// primary thread suspended so the process can be assigned to a Job Object
+// configureProcessCmd starts the game without a console window and with its
+// primary thread suspended, so the process can be assigned to a Job Object
 // before it executes any instruction or spawns child processes.
+// CREATE_NO_WINDOW alone keeps java.exe from opening a console (audit T25).
+// HideWindow must stay unset: it passes SW_HIDE in STARTUPINFO.wShowWindow,
+// which the game's first ShowWindow call obeys, so an LWJGL 2 game (1.12.2)
+// started straight from javaw.exe never shows its window (#47).
 // CREATE_BREAKAWAY_FROM_JOB is deliberately omitted so nested Job Objects work
 // inside CI runners and Windows 8+ environments.
 func configureProcessCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
 		CreationFlags: createNoWindow | createSuspended,
 	}
 }
