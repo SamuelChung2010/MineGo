@@ -90,7 +90,12 @@ func (m *Model) versionsPage() {
 			ui.Text("没有符合条件的版本").Style(mutedStyle)
 		})
 
-		ui.For(filtered, func(v meta.ManifestVersion) string { return v.ID }, func(v meta.ManifestVersion) {
+		// A List that makes its rows only near what the page's ScrollView
+		// shows, not ui.For: the page is made anew on every visit, and making
+		// and then tearing down a row for each of the manifest's 930 or so
+		// versions held the main thread for about 0.3 s on each switch to
+		// and from this page (measured on Windows).
+		ui.List(filtered, func(v meta.ManifestVersion) string { return v.ID }, func(v meta.ManifestVersion, _ ui.ListRow) {
 			versionID := v.ID
 			versionType := v.Type
 			releaseDate := formatReleaseDate(v.ReleaseTime)
@@ -160,9 +165,17 @@ func (m *Model) versionsPage() {
 					}
 				})
 			})
-		})
+		}).
+			MadeWhileShown(func(meta.ManifestVersion) bool { return true }).
+			EstimatedRowHeight(versionRowHeight).
+			Style(s.Gap(12)).
+			Label("可安装版本")
 	})
 }
+
+// versionRowHeight is how high a row of the version list shows, in DIPs, as
+// measured on Windows: the list's estimate for the rows it has not made.
+const versionRowHeight = 59
 
 func (m *Model) startInstall(versionID string) {
 	if m.api == nil {
