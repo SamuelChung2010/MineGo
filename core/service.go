@@ -84,7 +84,8 @@ type service struct {
 	downloads download.Engine
 	// javas discovers local and MineGo-managed Java runtimes and installs
 	// Mojang's official runtimes through downloads and client.
-	javas     java.Manager
+	javas     *java.DefaultManager
+	javaSlot  chan struct{}
 	installer install.Installer
 	settings  settings.Store
 	instances instance.Store
@@ -183,6 +184,7 @@ func newService(deps Deps) (*service, error) {
 		tasks:              task.NewManager(bus, task.Options{Clock: clock}),
 		downloads:          downloads,
 		javas:              javas,
+		javaSlot:           make(chan struct{}, 1),
 		settings:           settingsStore,
 		instances:          instanceStore,
 		accounts:           accountStore,
