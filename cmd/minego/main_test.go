@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"log"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/task"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
 )
@@ -71,7 +74,7 @@ func waitFor(t *testing.T, w *watcher, desc string, cond func() bool) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
-		_, changed := w.state()
+		_, _, changed := w.state()
 		if cond() {
 			return
 		}
@@ -105,7 +108,7 @@ func TestQuitCancelsTasksAndWaitsForGames(t *testing.T) {
 	fc.Step(launch)
 	fc.Step(launch) // the game starts
 	waitFor(t, w, "the game to start", func() bool {
-		games, _ := w.state()
+		games, _, _ := w.state()
 		return games[string(launch)]
 	})
 
@@ -165,4 +168,52 @@ func TestQuitGivesUpOnStuckTasks(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("quit waited past the grace period for a stuck task")
 	}
+}
+
+// liveAPI serves what quitting reads from a real event bus and task manager.
+type liveAPI struct {
+	core.API
+	bus   event.Bus
+	tasks task.Manager
+}
+
+func (a liveAPI) Subscribe(opts event.SubscribeOptions) event.Subscription {
+	return a.bus.Subscribe(opts)
+}
+func (a liveAPI) Tasks() []task.Info     { return a.tasks.Snapshot() }
+func (a liveAPI) Cancel(id task.ID) bool { return a.tasks.Cancel(id) }
+
+// PR #37 review: Core publishes game.started inside the launch task, and the
+// watcher receives both up to a batch later. Closing the window in between
+// must still wait for the game, though the launch task has ended.
+func TestQuitWaitsForGameNotYetDelivered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bus := event.NewBus(event.BusOptions{})
+		tasks := task.NewManager(bus, task.Options{})
+		api := liveAPI{bus: bus, tasks: tasks}
+		w := watch(api, log.New(io.Discard, "", 0))
+		tasks.Start("启动 26.4", func(task.Handle) error {
+			bus.Publish(event.Event{Kind: event.GameStarted, TaskID: "g1"})
+			return nil
+		})
+		synctest.Wait() // the launch task has ended; its events wait for the batch
+
+		quit := make(chan struct{})
+		go func() {
+			w.quit(api, time.Minute)
+			close(quit)
+		}()
+		synctest.Wait()
+		time.Sleep(time.Second) // the batch arrives
+		select {
+		case <-quit:
+			t.Error("quit returned while the game was running")
+		default:
+		}
+
+		bus.Publish(event.Event{Kind: event.GameExited, TaskID: "g1"})
+		<-quit
+		bus.Close()
+		<-w.done
+	})
 }
