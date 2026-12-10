@@ -120,32 +120,11 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
-// Until a module is wired into core.New, the commands that need it fail with
-// status 1 and Core's message, which names the task they wait for. The list
-// is kept by hand, like Core's TestUnwiredMethodsReturnNotImplemented: a
-// module task that wires its module removes its commands here
-// (docs/TESTING.md §7), and Core's end-to-end test covers them from then on.
-func TestUnwiredCommandsFail(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want []string // in stderr
-	}{
-		{[]string{"launch", "e2e"}, []string{
-			"[t1] failed: 启动 e2e: core: Launch is not implemented yet", "the launch orchestration (task #15)", "(core.not-implemented)",
-		}},
-	} {
-		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			c := newCLI(t, offlineCore)
-			code := c.run(t.Context(), tc.args)
-			for _, want := range tc.want {
-				if !strings.Contains(c.err.String(), want) {
-					t.Errorf("stderr lacks %q:\n%s", want, c.err.String())
-				}
-			}
-			if code != exitFailed || c.out.Len() > 0 {
-				t.Errorf("status %d, stdout %q; want status 1 and nothing on stdout", code, c.out.String())
-			}
-		})
+func TestLaunchReportsInvalidOfflinePlayer(t *testing.T) {
+	c := newCLI(t, offlineCore)
+	code := c.run(t.Context(), []string{"launch", "1.12.2", "--name", "!"})
+	if code != exitFailed || !strings.Contains(c.err.String(), "offline player") {
+		t.Fatalf("status %d, stderr %q", code, c.err.String())
 	}
 }
 
@@ -382,14 +361,13 @@ func TestRootAndNameSaveToRealCoreSettings(t *testing.T) {
 	c := newCLI(t, offlineCore)
 	root := filepath.Join(t.TempDir(), ".minecraft")
 
-	// launch itself is still unwired, so exit status is 1, but --root and --name
-	// are persisted in settings before Launch runs.
+	// The injected transport refuses the manifest request after the CLI saves both choices.
 	code := c.run(t.Context(), []string{"launch", "e2e", "--root", root, "--name", "Steve"})
 	if code != exitFailed {
 		t.Fatalf("status %d, stderr:\n%s", code, c.err.String())
 	}
-	if !strings.Contains(c.err.String(), "Launch is not implemented yet") {
-		t.Fatalf("stderr = %q, want Launch not implemented error after saving settings", c.err.String())
+	if !strings.Contains(c.err.String(), "tests have no network") {
+		t.Fatalf("stderr = %q, want manifest request failure after saving settings", c.err.String())
 	}
 
 	dataDir := filepath.Join(c.dir, "config", "MineGo")

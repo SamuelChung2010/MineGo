@@ -1,0 +1,95 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/platform"
+	"github.com/SamuelChung2010/MineGo/core/settings"
+	"github.com/SamuelChung2010/MineGo/core/task"
+)
+
+func TestRuntimeRequirement(t *testing.T) {
+	for _, os := range []platform.OS{platform.MacOS, platform.Windows, platform.Linux} {
+		for _, arch := range []platform.Arch{platform.X86_64, platform.ARM64} {
+			p := platform.Platform{OS: os, Arch: arch}
+			want := p
+			if os == platform.MacOS && arch == platform.ARM64 {
+				want.Arch = platform.X86_64
+				want.Emulated = true
+			}
+			for _, v := range []*meta.JavaVersion{nil, {MajorVersion: 8, Component: "jre-legacy"}} {
+				got := runtimeRequirement(&meta.ClientJSON{JavaVersion: v}, p)
+				if got.Platform != want || got.Major != 8 || got.Component != "jre-legacy" {
+					t.Errorf("legacy on %v: %+v", p, got)
+				}
+			}
+			got := runtimeRequirement(&meta.ClientJSON{JavaVersion: &meta.JavaVersion{MajorVersion: 21, Component: "java-runtime-delta"}}, p)
+			if got.Platform != p || got.Major != 21 || got.Component != "java-runtime-delta" {
+				t.Errorf("modern on %v: %+v", p, got)
+			}
+		}
+	}
+}
+
+// Simulate another automatic Ensure holding the slot. Both public entry
+// points must return from cancellation while that installation is still busy.
+func TestIntegrationCancelQueuedJava(t *testing.T) {
+	e := newE2E(t)
+	cfg := settings.Defaults()
+	cfg.GameRoot = e.root
+	cfg.OfflineName = e.player
+	if err := e.s.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	e.s.javaSlot <- struct{}{}
+	defer func() { <-e.s.javaSlot }()
+	for _, op := range []struct {
+		name  string
+		start func(string) task.ID
+	}{
+		{"install", e.s.Install}, {"launch", e.s.Launch},
+	} {
+		t.Run(op.name, func(t *testing.T) {
+			id := op.start(e.w.release.ID)
+			defer e.s.Cancel(id)
+			e.rec.waitFor(t, "top-level Java stage", func(ev event.Event) bool {
+				return ev.TaskID == string(id) && ev.Kind == event.TaskProgress && ev.Stage == "java"
+			})
+			if !e.s.Cancel(id) {
+				t.Fatal("task ended before cancellation")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if err := e.s.tasks.Wait(ctx, id); !errors.Is(err, context.Canceled) {
+				t.Fatalf("waiting for Java: %v", err)
+			}
+			if info := findTask(t, e.s, id); info.State != task.Cancelled {
+				t.Fatalf("task: %+v", info)
+			}
+		})
+	}
+}
+
+func TestRuntimeProgressAccumulates(t *testing.T) {
+	s := newTestService(t)
+	id := s.tasks.Start("game and Java", func(h task.Handle) error {
+		h.SetTotal(2, 100)
+		h.Add(2, 100)
+		j := runtimeProgress{h}
+		j.SetTotal(1, 50)
+		j.Add(1, 50)
+		return nil
+	})
+	if err := s.tasks.Wait(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	p := findTask(t, s, id).Progress
+	if p.Items != 3 || p.ItemsTotal != 3 || p.Bytes != 150 || p.BytesTotal != 150 {
+		t.Fatalf("top-level progress: %+v", p)
+	}
+}

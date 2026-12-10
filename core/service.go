@@ -22,10 +22,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
 
-// ErrNotImplemented is wrapped by the errors of API methods whose module is
-// not wired into New yet, so front ends can tell "not there yet" from a real
-// failure with errors.Is. Install and Launch start a task that fails with it;
-// the task's ErrorInfo.Code is then CodeNotImplemented.
+// ErrNotImplemented is retained for callers checking older Core implementations.
 var ErrNotImplemented = errors.New("not implemented")
 
 // CodeNotImplemented is the event.ErrorInfo code of a task that failed with
@@ -48,17 +45,6 @@ const (
 )
 
 // New builds Core from deps.
-//
-// Wiring order (docs/ROADMAP.md §3, docs/TESTING.md §7): task #10 created this
-// file with the modules on main at the time, the event bus and the task
-// manager (one Clock for both) and the download engine; task #26 wired the
-// version repository of task #3; task #5 wired Java discovery and the Mojang
-// runtime provider. Task #7 wired the vanilla installer. Task #6 added the
-// launch command builder. Task #8 wired the settings, instance and account
-// stores. Task #9 added the launch process runner. Launch uses the builder and
-// runner once the orchestration (task #15) is there. Each later module task
-// wires its own module here in its own PR. Task #15 wires the rest. Until a
-// method's module is wired, it returns an error wrapping ErrNotImplemented.
 //
 // New creates no directories and starts no goroutines; the only files it reads
 // are Paths.Data/settings.json (if present) and the download engine's hash
@@ -84,7 +70,8 @@ type service struct {
 	downloads download.Engine
 	// javas discovers local and MineGo-managed Java runtimes and installs
 	// Mojang's official runtimes through downloads and client.
-	javas     java.Manager
+	javas     *java.DefaultManager
+	javaSlot  chan struct{}
 	installer install.Installer
 	settings  settings.Store
 	instances instance.Store
@@ -183,6 +170,7 @@ func newService(deps Deps) (*service, error) {
 		tasks:              task.NewManager(bus, task.Options{Clock: clock}),
 		downloads:          downloads,
 		javas:              javas,
+		javaSlot:           make(chan struct{}, 1),
 		settings:           settingsStore,
 		instances:          instanceStore,
 		accounts:           accountStore,
@@ -300,33 +288,6 @@ func (s *service) versionRepoForRoot(root string) (meta.Repository, error) {
 	})
 }
 
-func (s *service) Install(versionID string) task.ID {
-	return s.tasks.Start("安装 Minecraft "+versionID, func(h task.Handle) error {
-		cfg, err := s.Settings()
-		if errors.Is(err, ErrNotImplemented) {
-			return notImplemented("Install", "the game directory from the settings store (task #8) for the vanilla installer (task #7)")
-		}
-		if err != nil {
-			return fmt.Errorf("core: load game directory: %w", err)
-		}
-		repo, err := s.versionRepoForRoot(cfg.GameRoot)
-		if err != nil {
-			return fmt.Errorf("core: version repository: %w", err)
-		}
-		ctx := context.WithValue(h.Context(), repoContextKey{}, repo)
-		return s.installer.Install(ctx, install.Request{
-			VersionID: versionID,
-			Root:      cfg.GameRoot,
-			Platform:  s.platform,
-		}, h)
-	})
-}
-
-func (s *service) Launch(instanceID string) task.ID {
-	err := notImplemented("Launch", "the launch orchestration (task #15)")
-	return s.tasks.Start("启动 "+instanceID, func(task.Handle) error { return err })
-}
-
 func (s *service) Instances(ctx context.Context) ([]instance.Instance, error) {
 	return s.instances.List(ctx)
 }
@@ -385,10 +346,6 @@ func (s *service) SaveSettings(cfg settings.Settings) error {
 // wired yet. It names the method and what it waits for.
 type notImplementedError struct {
 	method, needs string
-}
-
-func notImplemented(method, needs string) error {
-	return &notImplementedError{method: method, needs: needs}
 }
 
 func (e *notImplementedError) Error() string {
