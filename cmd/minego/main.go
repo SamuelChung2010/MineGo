@@ -1,8 +1,16 @@
 // Command minego is MineGo Launcher, the desktop app.
 //
-// Task #4 wires the PCL-style MyGo native UI unconditionally to the in-memory
-// Fake Core (internal/gui/fakecore) because real Core is not wired yet; task
-// #11 will wire real Core by default and turn Fake Core into an opt-in switch.
+// It runs the GUI (internal/gui) on MineGo Core (core.New), with the same
+// directories as minego-cli: MineGo's data in the user's config directory
+// and its cache in the user's cache directory. Until the settings name a
+// game directory, the game goes in ".minecraft" in the data directory.
+// MINEGO_FAKE_CORE=1 runs the GUI on the in-memory Fake Core instead
+// (internal/gui/fakecore): simulated progress, no network, no files.
+//
+// Closing the window cancels the downloads that are running. A game that
+// is running keeps running: the process exits once every game has exited,
+// because on Windows Core runs games in a job object that ends them when
+// this process ends. Lifecycle events go to the standard logger (stderr).
 //
 // Build and run with the MyGo CLI that go.mod pins:
 //
@@ -12,21 +20,39 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/internal/gui"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
+	"github.com/SamuelChung2010/MineGo/internal/mygoadapter"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// cancelGrace bounds how long quitting waits for cancelled tasks to end.
+const cancelGrace = 10 * time.Second
+
 func main() {
-	api := fakecore.New(fakecore.DemoOptions())
-	defer api.Close()
+	api, gameRoot, closeCore, err := openCore(os.Getenv("MINEGO_FAKE_CORE") == "1", os.UserConfigDir, os.UserCacheDir)
+	if err != nil {
+		log.Printf("minego: %v", err)
+		showError(err)
+		os.Exit(1)
+	}
+	defer closeCore()
+	// Subscribe before anything starts, so that no game goes unseen.
+	w := watch(api, log.Default())
 
 	m := gui.NewModel(api)
+	m.SetDefaultGameRoot(gameRoot)
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "MineGo Launcher",
@@ -42,12 +68,63 @@ func main() {
 		ctx, cancel := context.WithCancel(context.Background())
 		sub := api.Subscribe(event.SubscribeOptions{Interval: 100 * time.Millisecond})
 		go gui.Pump(ctx, sub, win.Update, m.Apply)
+		watchMainThread(ctx)
 		m.RefreshAsync(ctx, win.Update)
 		win.OnClosed(func() {
 			cancel()
 		})
 	})
 	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+		log.Printf("minego: %v", err)
+	}
+	// The window is gone; stop the downloads, keep the games.
+	w.quit(api, cancelGrace)
+}
+
+// openCore returns the Core the app runs on, the default game directory
+// ("" with Fake Core, whose settings name one) and what closes the Core.
+// configDir and cacheDir are os.UserConfigDir and os.UserCacheDir.
+func openCore(fake bool, configDir, cacheDir func() (string, error)) (core.API, string, func(), error) {
+	if fake {
+		fc := fakecore.New(fakecore.DemoOptions())
+		return fc, "", fc.Close, nil
+	}
+	var paths core.Paths
+	for _, d := range []struct {
+		base func() (string, error)
+		out  *string
+	}{{configDir, &paths.Data}, {cacheDir, &paths.Cache}} {
+		base, err := d.base()
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("finding MineGo's directories: %w", err)
+		}
+		if *d.out, err = filepath.Abs(filepath.Join(base, "MineGo")); err != nil {
+			return nil, "", nil, fmt.Errorf("finding MineGo's directories: %w", err)
+		}
+	}
+	api, err := core.New(core.Deps{Platform: platform.Current(), Paths: paths, Proxy: mygoadapter.SystemProxy})
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("starting MineGo Core: %w", err)
+	}
+	return api, filepath.Join(paths.Data, ".minecraft"), func() {}, nil
+}
+
+// showError shows why the launcher cannot start, until the window closes.
+func showError(err error) {
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{
+			Title:  "MineGo Launcher",
+			Width:  560,
+			Height: 240,
+			Content: ui.View(func() {
+				ui.Column().Style(s.Padding(24), s.Gap(12)).Children(func() {
+					ui.Text("MineGo 无法启动").Style(s.FontSize(18), s.FontWeight(s.Semibold))
+					ui.Text(err.Error())
+				})
+			}),
+		})
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Printf("minego: %v", err)
 	}
 }

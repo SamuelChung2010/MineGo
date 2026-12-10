@@ -44,6 +44,9 @@ type Options struct {
 	// FailInstances maps instance IDs whose Launch fails to the reported
 	// ErrorInfo.
 	FailInstances map[string]*event.ErrorInfo
+	// NoInstanceOnInstall makes Install create no instance, as Core's does;
+	// by default a finished install adds "inst-<version>".
+	NoInstanceOnInstall bool
 
 	InitialSettings  *settings.Settings
 	InitialVersions  *core.VersionList
@@ -571,6 +574,9 @@ func (f *FakeCore) markInstalledLocked(versionID string) {
 		})
 	}
 
+	if f.opts.NoInstanceOnInstall {
+		return
+	}
 	instID := "inst-" + versionID
 	hasInst := false
 	for _, in := range f.instances {
@@ -799,6 +805,13 @@ func (f *FakeCore) SaveSettings(s settings.Settings) error {
 	}
 	f.settings = s
 	return nil
+}
+
+// SetSettingsErr sets or (with nil) clears the error Settings returns.
+func (f *FakeCore) SetSettingsErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opts.SettingsErr = err
 }
 
 // SetFailVersion configures or clears a simulated install failure for versionID.

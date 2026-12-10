@@ -22,6 +22,8 @@ func (m *Model) settingsPage() {
 			OnClick(m.saveSettings)
 	})
 
+	m.settingsErrorBanner()
+
 	// Feedback notice banner.
 	ui.Show(func() bool { return m.settingsNotice.Get() != "" }, func() {
 		ui.Row().Style(s.Dynamic(func() s.Attr {
@@ -131,41 +133,36 @@ func (m *Model) settingsPage() {
 	})
 }
 
+// settingsErrorBanner says why the settings could not be read, with a
+// retry while none have loaded (launching and saving wait for them).
+func (m *Model) settingsErrorBanner() {
+	ui.Show(func() bool { return m.settingsError.Get() != "" }, func() {
+		ui.Row().Style(errorBannerStyle, s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Text(m.settingsError).Style(errorTextStyle, s.Grow(1))
+			ui.Show(func() bool { return !m.settingsLoaded.Get() }, func() {
+				ui.Button("重试").Label("重新读取设置").OnClick(m.retrySettings)
+			})
+		})
+	})
+}
+
+// reloadSettings discards unsaved edits: it reads the settings again.
 func (m *Model) reloadSettings() {
 	if m.api == nil {
 		return
 	}
-	post := m.getPost()
-	seq, _, cancel := m.beginSettingsOp(nil)
-	if post == nil {
-		defer cancel()
-		if st, err := m.api.Settings(); err == nil && !m.isStaleSettings(seq) {
-			m.applySettingsToSignals(st)
-			m.settingsNotice.Set("已恢复当前设置")
-			m.settingsNoticeError.Set(false)
-		}
+	m.settingsNotice.Set("")
+	done := func() {
+		m.settingsNotice.Set("已恢复当前设置")
+		m.settingsNoticeError.Set(false)
+	}
+	if post := m.getPost(); post != nil {
+		m.loadSettingsAsync(nil, post, done)
 		return
 	}
-	go func() {
-		defer cancel()
-		st, err := m.api.Settings()
-		if m.isStaleSettings(seq) {
-			return
-		}
-		post(func() {
-			if m.isStaleSettings(seq) {
-				return
-			}
-			if err != nil {
-				m.settingsNotice.Set("读取设置失败：" + err.Error())
-				m.settingsNoticeError.Set(true)
-				return
-			}
-			m.applySettingsToSignals(st)
-			m.settingsNotice.Set("已恢复当前设置")
-			m.settingsNoticeError.Set(false)
-		})
-	}()
+	if m.loadSettingsSync() {
+		done()
+	}
 }
 
 func (m *Model) saveSettings() {
@@ -173,25 +170,31 @@ func (m *Model) saveSettings() {
 		return
 	}
 	st := m.buildSettingsFromSignals()
+	saved := "设置已保存"
+	if st.Network != m.baseSettings.Network {
+		// Core builds its HTTP client once, when the app starts.
+		saved = "设置已保存，代理设置将在重新打开 MineGo 后生效"
+	}
 	seq, _, cancel := m.beginSettingsOp(nil)
 	post := m.getPost()
 	if post == nil {
 		defer cancel()
-		if err := m.api.SaveSettings(st); err != nil {
+		if err := m.writeSettings(seq, st); err != nil {
 			m.settingsNotice.Set("保存失败：" + err.Error())
 			m.settingsNoticeError.Set(true)
 			return
 		}
 		if !m.isStaleSettings(seq) {
 			m.baseSettings = st
-			m.settingsNotice.Set("设置已保存")
+			m.settingsError.Set("")
+			m.settingsNotice.Set(saved)
 			m.settingsNoticeError.Set(false)
 		}
 		return
 	}
 	go func(cfg settings.Settings, opSeq uint64) {
 		defer cancel()
-		err := m.api.SaveSettings(cfg)
+		err := m.writeSettings(opSeq, cfg)
 		if m.isStaleSettings(opSeq) {
 			return
 		}
@@ -205,7 +208,8 @@ func (m *Model) saveSettings() {
 				return
 			}
 			m.baseSettings = cfg
-			m.settingsNotice.Set("设置已保存")
+			m.settingsError.Set("")
+			m.settingsNotice.Set(saved)
 			m.settingsNoticeError.Set(false)
 		})
 	}(st, seq)

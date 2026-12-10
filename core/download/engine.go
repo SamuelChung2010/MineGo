@@ -17,7 +17,11 @@ import (
 
 // Options configures one shared Engine. Limits apply across all its Fetch calls.
 type Options struct {
-	// Concurrency defaults to 8. PerHost defaults to 4.
+	// Concurrency defaults to 8. PerHost defaults to 4. At most
+	// 4×Concurrency files are worked on at once: transfers with the disk
+	// work around them, and re-checks of files taken over from a cancelled
+	// Fetch; the rest wait their turn. Not counted: each Fetch first checks
+	// its own files one at a time, outside the limit.
 	Concurrency, PerHost int
 	// Retries is the number of additional rounds over the ordered sources.
 	// Zero tries each source once. Backoff defaults to 250 ms and doubles up to 30 s.
@@ -36,6 +40,12 @@ type engine struct {
 	client *http.Client
 	opts   Options
 	cache  *hashCache
+	// slots bounds the files worked on across all Fetch calls (see take).
+	// Fetch starts a goroutine for each file; unbounded, thousands of them
+	// blocked in file-system calls would each hold an OS thread (about
+	// 4,000 for one Minecraft version on Windows, where Go stops the
+	// program at 10,000).
+	slots  chan struct{}
 	mu     sync.Mutex
 	active map[string]*flight
 }
@@ -58,7 +68,13 @@ func New(client *http.Client, opts Options) Engine {
 	}
 	copyClient := *client
 	copyClient.Transport = newTransport(client.Transport, opts)
-	return &engine{client: &copyClient, opts: opts, cache: newCache(opts.HashCachePath), active: make(map[string]*flight)}
+	return &engine{
+		client: &copyClient,
+		opts:   opts,
+		cache:  newCache(opts.HashCachePath),
+		slots:  make(chan struct{}, 4*opts.Concurrency),
+		active: make(map[string]*flight),
+	}
 }
 
 type failure struct {
@@ -89,6 +105,24 @@ func (e *engine) claim(f File) (*flight, bool) {
 	e.active[f.Path] = current
 	return current, true
 }
+
+// take waits for one of the engine's slots unless ctx ends first. An owner
+// takes a slot before it downloads its file, or re-checks a file it took
+// over. The first pass of each Fetch takes none: it checks the files one at
+// a time, and waiting here would queue it behind every transfer. A
+// goroutine holds at most one slot and never waits for another flight
+// while holding it, so waiting here cannot deadlock.
+func (e *engine) take(ctx context.Context) error {
+	select {
+	case e.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// give returns a slot obtained from take.
+func (e *engine) give() { <-e.slots }
 
 func (e *engine) finish(p *flight, ctx context.Context) {
 	e.mu.Lock()
@@ -238,6 +272,10 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 
 func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 	f := j.file
+	// held tells whether this file holds a slot. A file taken over from
+	// another batch is checked and planned with the slot it is downloaded
+	// with; no slot is held while waiting on another batch.
+	held := false
 	for !j.owner {
 		other := j.current
 		select {
@@ -255,8 +293,16 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 		// An independent caller may outlive the owner or require extra checks.
 		j.current, j.owner = e.claim(f)
 		if j.owner {
-			ok, err := e.cache.present(ctx, f)
+			err := e.take(ctx)
+			held = err == nil
+			ok := false
+			if held {
+				ok, err = e.cache.present(ctx, f)
+			}
 			if ok || err != nil {
+				if held {
+					e.give()
+				}
 				j.current.result = Result{Path: f.Path, Skipped: ok, Err: err}
 				e.finish(j.current, ctx)
 				return j.current.result
@@ -267,6 +313,12 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 	}
 	defer e.finish(j.current, ctx)
 	r := &j.current.result
+	if !held {
+		if r.Err = e.take(ctx); r.Err != nil {
+			return *r
+		}
+	}
+	defer e.give()
 	r.Source, r.Err = e.download(ctx, f, &meter{p: p, remaining: j.planned})
 	if r.Err == nil {
 		p.Add(1, 0)
