@@ -319,14 +319,15 @@ func TestInstalledVersionsGetInstances(t *testing.T) {
 }
 
 // gatedInstanceAPI holds Core for the PR #37 review tests: SaveInstance
-// waits while holdSave is open, Versions while holdVersions is, and once an
-// instance is saved, failList makes the instance list unreadable. It records
-// the instances it is asked to launch.
+// waits while holdSave is open, Versions while holdVersions is, Settings
+// while holdSettings is, and once an instance is saved, failList makes the
+// instance list unreadable. It records the instances it is asked to launch.
 type gatedInstanceAPI struct {
 	core.API
 	mu           sync.Mutex
 	holdSave     chan struct{}
 	holdVersions chan struct{}
+	holdSettings chan struct{}
 	failList     bool
 	saved        bool
 	launched     []string
@@ -365,6 +366,13 @@ func (g *gatedInstanceAPI) Versions(ctx context.Context) (*core.VersionList, err
 	return g.API.Versions(ctx)
 }
 
+func (g *gatedInstanceAPI) Settings() (settings.Settings, error) {
+	if err := g.gate(context.Background(), &g.holdSettings); err != nil {
+		return settings.Settings{}, err
+	}
+	return g.API.Settings()
+}
+
 func (g *gatedInstanceAPI) Instances(ctx context.Context) ([]instance.Instance, error) {
 	g.mu.Lock()
 	fail := g.failList && g.saved
@@ -388,18 +396,31 @@ func (g *gatedInstanceAPI) launches() []string {
 	return slices.Clone(g.launched)
 }
 
-// newGatedHarness is newWiredTestHarness on a gatedInstanceAPI, with
-// 1.21.4's instance (selected) only: 1.20.1 is installed without one.
-func newGatedHarness(t *testing.T) (*fakecore.FakeCore, *gatedInstanceAPI, *Model, *ui.Tester) {
-	t.Helper()
-	fc := fakecore.New(fakecore.Options{ManualStep: true, InitialInstances: []instance.Instance{
+// only1214 is Fake Core with 1.21.4's instance (selected) only: 1.20.1 is
+// installed without one.
+func only1214() fakecore.Options {
+	return fakecore.Options{InitialInstances: []instance.Instance{
 		{ID: "inst-1.21.4", Name: "原版 1.21.4", VersionID: "1.21.4", Isolated: true},
-	}})
-	g := &gatedInstanceAPI{API: fc}
+	}}
+}
+
+// newGatedHarness is newWiredTestHarness on a gatedInstanceAPI. With
+// holdSettings, the app starts as cmd/minego does, its settings read waiting
+// for holdSettings to close; without, everything loads first.
+func newGatedHarness(t *testing.T, opts fakecore.Options, holdSettings chan struct{}) (*fakecore.FakeCore, *gatedInstanceAPI, *Model, *ui.Tester) {
+	t.Helper()
+	opts.ManualStep = true
+	fc := fakecore.New(opts)
+	g := &gatedInstanceAPI{API: fc, holdSettings: holdSettings}
 	m := NewModel(g)
-	m.LoadSync(context.Background())
+	if holdSettings == nil {
+		m.LoadSync(context.Background())
+	}
 	tt := ui.NewTester(m.View, 1040, 680)
 	ctx, cancel := context.WithCancel(context.Background())
+	if holdSettings != nil {
+		m.RefreshAsync(ctx, m.Post)
+	}
 	sub := g.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
 	done := make(chan struct{})
 	go func() {
@@ -457,7 +478,7 @@ func pickerDisabled(t *testing.T, tt *ui.Tester) bool {
 func TestLaterChoiceWinsOverNewInstance(t *testing.T) {
 	for _, held := range []string{"save", "refresh"} {
 		t.Run(held, func(t *testing.T) {
-			fc, g, m, tt := newGatedHarness(t)
+			fc, g, m, tt := newGatedHarness(t, only1214(), nil)
 			release := make(chan struct{})
 			t.Cleanup(func() {
 				select {
@@ -502,7 +523,7 @@ func TestLaterChoiceWinsOverNewInstance(t *testing.T) {
 // PR #37 review: when the instance list cannot be read after 1.20.1's new
 // instance was saved, launching starts that instance, not the one before.
 func TestNewInstanceSelectedWhenListUnreadable(t *testing.T) {
-	_, g, m, tt := newGatedHarness(t)
+	_, g, m, tt := newGatedHarness(t, only1214(), nil)
 	g.mu.Lock()
 	g.failList = true
 	g.mu.Unlock()
@@ -518,6 +539,77 @@ func TestNewInstanceSelectedWhenListUnreadable(t *testing.T) {
 		t.Errorf("launched %q, want 1.20.1's new instance", got)
 	}
 	assertCleanTester(t, tt)
+}
+
+// PR #37 review: the settings read first, late or again after a failure,
+// bring back the last session's instance only if the user has not chosen
+// one since the app started.
+func TestFirstSettingsKeepChosenInstance(t *testing.T) {
+	saved := settings.Settings{
+		Schema: settings.SchemaVersion, GameRoot: "D:/MineGo/.minecraft",
+		DownloadSource: "official", DownloadConcurrency: 8, MaxMemoryMB: 4096,
+		SelectedInstance: "inst-old", OfflineName: "Steve",
+	}
+	choices := []struct {
+		name   string
+		choose []string // the labels clicked
+		want   string
+	}{
+		{"none", nil, "inst-old"},
+		{"versions page", []string{"版本", "启动 1.20.1"}, "1.20.1"},
+		{"picker", []string{"选择实例", "另一个实例 (1.21.4)"}, "inst-c"},
+	}
+	for _, read := range []string{"late", "retry"} {
+		for _, c := range choices {
+			t.Run(read+"/"+c.name, func(t *testing.T) {
+				opts := fakecore.Options{InitialSettings: &saved, InitialInstances: []instance.Instance{
+					{ID: "inst-1.21.4", Name: "原版 1.21.4", VersionID: "1.21.4", Isolated: true},
+					{ID: "inst-old", Name: "旧实例", VersionID: "1.21.4", Isolated: true},
+					{ID: "inst-c", Name: "另一个实例", VersionID: "1.21.4", Isolated: true},
+				}}
+				var hold chan struct{}
+				if read == "late" {
+					hold = make(chan struct{})
+					t.Cleanup(func() {
+						select {
+						case <-hold:
+						default:
+							close(hold)
+						}
+					})
+				} else {
+					opts.SettingsErr = errors.New("permission denied")
+				}
+				fc, _, m, tt := newGatedHarness(t, opts, hold)
+				waitUntil(t, tt, "the instances, not the settings", func() bool {
+					return len(m.instances.Peek()) == 3 && !m.settingsLoaded.Peek()
+				})
+				for _, label := range c.choose {
+					if err := tt.Click(label); err != nil {
+						t.Fatalf("click %q: %v", label, err)
+					}
+				}
+				if c.choose != nil {
+					waitUntil(t, tt, c.want+" chosen", func() bool {
+						return m.selectedInstanceID.Peek() == c.want && !m.creatingInstance.Peek()
+					})
+				}
+				if read == "late" {
+					close(hold)
+				} else {
+					fc.SetSettingsErr(nil)
+					if err := tt.Click("重新读取设置"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				waitUntil(t, tt, "the settings read", func() bool { return m.settingsLoaded.Peek() })
+				if got := m.selectedInstanceID.Peek(); got != c.want {
+					t.Errorf("%q selected after the settings were read, want %q", got, c.want)
+				}
+				assertCleanTester(t, tt)
+			})
+		}
+	}
 }
 
 // hangingVersionsAPI's Versions never answers before its context ends.

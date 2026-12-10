@@ -151,7 +151,8 @@ type Model struct {
 	launchGameID string
 	// selectSeq counts the user's choices of an instance to launch (main
 	// thread only): an instance created for a choice is selected only if no
-	// later choice replaced it.
+	// later choice replaced it, and the settings read first bring back the
+	// last session's instance only if there was no choice yet.
 	selectSeq uint64
 
 	page           *ui.Signal[string]
@@ -733,7 +734,10 @@ func (m *Model) applySettingsToSignals(st settings.Settings) {
 	if st.OfflineName != "" {
 		m.offlineName.Set(st.OfflineName)
 	}
-	if firstLoad && st.SelectedInstance != "" {
+	// The last session's instance, unless the user chose one since the app
+	// started (PR #37 review): the settings may come late, or be read again
+	// after a failure.
+	if firstLoad && st.SelectedInstance != "" && m.selectSeq == 0 {
 		if insts := m.instances.Peek(); len(insts) > 0 {
 			m.syncSelectedInstance(insts, st.SelectedInstance, true)
 		}

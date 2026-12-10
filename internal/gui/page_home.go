@@ -83,7 +83,8 @@ func (m *Model) homePage() {
 						for i, in := range insts {
 							instID := in.ID
 							lbl := labels[i]
-							sel.Item(instID).Label(lbl).Style(selectItemStyle).Children(func() {
+							// Choosing sets the selection, then runs OnClick.
+							sel.Item(instID).Label(lbl).Style(selectItemStyle).OnClick(func() { m.selectInstance(instID) }).Children(func() {
 								ui.Text(func() string {
 									if m.selectedInstanceID.Get() == instID {
 										return "✓"
