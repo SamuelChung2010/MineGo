@@ -68,6 +68,7 @@ func main() {
 		ctx, cancel := context.WithCancel(context.Background())
 		sub := api.Subscribe(event.SubscribeOptions{Interval: 100 * time.Millisecond})
 		go gui.Pump(ctx, sub, win.Update, m.Apply)
+		watchMainThread(ctx)
 		m.RefreshAsync(ctx, win.Update)
 		win.OnClosed(func() {
 			cancel()
