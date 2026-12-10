@@ -1,7 +1,7 @@
 # 0001 UI 用 MyGo 原生 UI，锁定 v1.0.0-beta.8 到 Alpha 发布
 
-- 状态：已采纳
-- 日期：2026-12-08；2026-12-09 升级到 v1.0.0-beta.8 并锁定（见“修订”）
+- 状态：已采纳；锁定的版本由 [0008](0008-upgrade-mygo-beta10.md) 修订为 v1.0.0-beta.10
+- 日期：2026-12-08；2026-12-09 升级到 v1.0.0-beta.8 并锁定；2026-12-10 升级到 v1.0.0-beta.10（见“修订”）
 - 决定者：项目负责人（research/HANDOFF.md §3.1 D1、D2、D3、D7；2026-12-09 审核意见）
 
 ## 背景
@@ -39,3 +39,6 @@ Windows 输入法候选窗跟随输入位置、`ObserveInput` 能看到输入法
 （[发布说明](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.8)）。
 MyGo 的依赖集合与 beta.7 相同（其 `go.mod` 未变）；`mygo migrate-ui` 报告无需迁移；本 ADR 引用的 API 与文档仍成立。
 验证记录见 #14 及其 PR。
+
+**2026-12-10，升级到 v1.0.0-beta.10**（项目负责人批准，任务 #44，理由与验证见 [ADR 0008](0008-upgrade-mygo-beta10.md)）。
+上文“决定”中的 beta.8 改读为 beta.10；“Alpha 发布前不再升级”仍然有效，锁定的是 beta.10。

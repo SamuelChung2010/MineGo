@@ -4,7 +4,7 @@ go 1.27.3
 
 toolchain go1.27.4
 
-require github.com/egoist/mygo v1.0.0-beta.8
+require github.com/egoist/mygo v1.0.0-beta.10
 
 require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
