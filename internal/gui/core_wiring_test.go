@@ -295,12 +295,20 @@ func TestInstalledVersionsGetInstances(t *testing.T) {
 	})
 
 	// 1.20.1 is installed (Fake Core's default list) but has no instance.
+	// Until its new instance is selected, launching would start 1.12.2's
+	// (PR #37 review): launching waits.
 	if err := tt.Click("启动 1.20.1"); err != nil {
 		t.Fatal(err)
+	}
+	if m.selectedInstanceID.Peek() != "1.20.1" && !launchDisabled(t, tt) {
+		t.Errorf("launch enabled with %q selected while 1.20.1's instance is created", m.selectedInstanceID.Peek())
 	}
 	waitUntil(t, tt, "1.20.1 selected on the home page", func() bool {
 		return m.page.Peek() == PageHome && m.selectedInstanceID.Peek() == "1.20.1"
 	})
+	if launchDisabled(t, tt) {
+		t.Errorf("launch still disabled after 1.20.1 was selected: %q", tt.Texts())
+	}
 	if !hasVersion("1.20.1") {
 		t.Error("no instance created for 1.20.1")
 	}
@@ -419,5 +427,33 @@ func TestDescribeVersionsError(t *testing.T) {
 	}
 	if got := describeVersionsError(errors.New("disk on fire")); got != "disk on fire" {
 		t.Errorf("plain: %q", got)
+	}
+}
+
+// PR #37 review: settings saves run in the background in any order, and the
+// latest operation's settings win. The default game directory's save comes
+// first and must not overwrite what the user saved after it.
+func TestSettingsSavesKeepLatest(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	t.Cleanup(fc.Close)
+	m := NewModel(fc)
+	m.LoadSync(context.Background())
+	older, _, cancelOlder := m.beginSettingsOp(nil)
+	defer cancelOlder()
+	newer, _, cancelNewer := m.beginSettingsOp(nil)
+	defer cancelNewer()
+
+	user := m.baseSettings
+	user.MaxMemoryMB = 4096
+	stale := m.baseSettings
+	stale.GameRoot = "D:/stale"
+	if err := m.writeSettings(newer, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.writeSettings(older, stale); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := fc.Settings(); st.MaxMemoryMB != 4096 || st.GameRoot == "D:/stale" {
+		t.Errorf("saved memory %d, game directory %q: the earlier save overwrote the later one", st.MaxMemoryMB, st.GameRoot)
 	}
 }

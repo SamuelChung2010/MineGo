@@ -179,7 +179,7 @@ func (m *Model) saveSettings() {
 	post := m.getPost()
 	if post == nil {
 		defer cancel()
-		if err := m.api.SaveSettings(st); err != nil {
+		if err := m.writeSettings(seq, st); err != nil {
 			m.settingsNotice.Set("保存失败：" + err.Error())
 			m.settingsNoticeError.Set(true)
 			return
@@ -194,7 +194,7 @@ func (m *Model) saveSettings() {
 	}
 	go func(cfg settings.Settings, opSeq uint64) {
 		defer cancel()
-		err := m.api.SaveSettings(cfg)
+		err := m.writeSettings(opSeq, cfg)
 		if m.isStaleSettings(opSeq) {
 			return
 		}

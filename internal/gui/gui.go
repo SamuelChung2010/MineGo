@@ -109,6 +109,11 @@ type Model struct {
 	settingsMu     sync.Mutex
 	settingsSeq    uint64
 	settingsCancel context.CancelFunc
+	// settingsWriteMu orders the saves, which run in the background:
+	// settingsWritten is the settings operation whose save came last, and
+	// a save from an earlier operation is dropped.
+	settingsWriteMu sync.Mutex
+	settingsWritten uint64
 
 	runtimeMu     sync.Mutex
 	runtimeSeq    uint64
@@ -143,8 +148,8 @@ type Model struct {
 	// latest launch started; once set, the game, not the launch task, drives
 	// the launch card. Main thread only.
 	launchGameID string
-	// pendingSelectID is an instance to select once a catalog refresh lists
-	// it (a created instance). Main thread only.
+	// pendingSelectID is an instance created to be selected: the catalog
+	// read that follows selects it. Main thread only.
 	pendingSelectID string
 
 	page           *ui.Signal[string]
@@ -159,10 +164,13 @@ type Model struct {
 	selectedInstanceID *ui.Signal[string]
 	offlineName        *ui.Signal[string]
 	launchNotice       *ui.Signal[string]
-	lastLaunchTaskID   *ui.Signal[string]
-	launchState        *ui.Signal[string] // "idle", "running", "playing", "succeeded", "failed", "cancelled"
-	launchStatus       *ui.Signal[string]
-	launchDetail       *ui.Signal[string]
+	// creatingInstance is set while an instance created to be selected is
+	// on its way: launching waits for it, not to start the previous one.
+	creatingInstance *ui.Signal[bool]
+	lastLaunchTaskID *ui.Signal[string]
+	launchState      *ui.Signal[string] // "idle", "running", "playing", "succeeded", "failed", "cancelled"
+	launchStatus     *ui.Signal[string]
+	launchDetail     *ui.Signal[string]
 
 	// Versions page state.
 	latestRelease       *ui.Signal[string]
@@ -205,6 +213,7 @@ func NewModel(api core.API) *Model {
 		selectedInstanceID: ui.NewSignal(""),
 		offlineName:        ui.NewSignal("Steve"),
 		launchNotice:       ui.NewSignal(""),
+		creatingInstance:   ui.NewSignal(false),
 		lastLaunchTaskID:   ui.NewSignal(""),
 		launchState:        ui.NewSignal("idle"),
 		launchStatus:       ui.NewSignal("尚未启动"),
@@ -310,6 +319,24 @@ func (m *Model) isStaleSettings(seq uint64) bool {
 	m.settingsMu.Lock()
 	defer m.settingsMu.Unlock()
 	return seq != m.settingsSeq
+}
+
+// writeSettings saves st for the settings operation seq, unless an operation
+// begun after it has saved already: saves run in the background in any
+// order, and the settings of the latest operation must win. (The default
+// game directory is saved after the settings page is enabled, and must not
+// overwrite what the user saved since.)
+func (m *Model) writeSettings(seq uint64, st settings.Settings) error {
+	m.settingsWriteMu.Lock()
+	defer m.settingsWriteMu.Unlock()
+	if seq < m.settingsWritten {
+		return nil
+	}
+	if err := m.api.SaveSettings(st); err != nil {
+		return err
+	}
+	m.settingsWritten = seq
+	return nil
 }
 
 func (m *Model) beginRuntimeRefresh(parent context.Context) (uint64, context.Context, context.CancelFunc) {
@@ -531,11 +558,17 @@ func (m *Model) applyRuntimeSnapshot(snap runtimeSnapshot) {
 
 func (m *Model) applyCatalogSnapshot(snap catalogSnapshot) {
 	m.versionsLoading.Set(false)
+	// The catalog read after an instance was created to be selected: select
+	// it if it is listed, and allow launching again either way.
+	pending := m.pendingSelectID
+	if pending != "" {
+		m.pendingSelectID = ""
+		m.creatingInstance.Set(false)
+	}
 	if snap.hasInstances {
 		m.instances.Set(snap.instances)
-		if id := m.pendingSelectID; id != "" && hasInstance(snap.instances, id) {
-			m.pendingSelectID = ""
-			m.selectedInstanceID.Set(id)
+		if pending != "" && hasInstance(snap.instances, pending) {
+			m.selectedInstanceID.Set(pending)
 		}
 		m.syncSelectedInstance(snap.instances, m.preferredInstanceID, false)
 	}
@@ -652,12 +685,12 @@ func (m *Model) saveDefaultGameRoot(st settings.Settings, post func(func())) {
 	}
 	if post == nil {
 		defer cancel()
-		done(m.api.SaveSettings(st))
+		done(m.writeSettings(seq, st))
 		return
 	}
 	go func() {
 		defer cancel()
-		err := m.api.SaveSettings(st)
+		err := m.writeSettings(seq, st)
 		post(func() { done(err) })
 	}()
 }
@@ -758,6 +791,9 @@ func (m *Model) ensureInstanceAsync(versionID string, selectIt bool) {
 		return
 	}
 	ctx := m.baseContext()
+	if selectIt {
+		m.creatingInstance.Set(true)
+	}
 	go func() {
 		id, err := m.ensureInstance(ctx, versionID)
 		if ctx.Err() != nil {
@@ -765,6 +801,9 @@ func (m *Model) ensureInstanceAsync(versionID string, selectIt bool) {
 		}
 		post(func() {
 			if err != nil {
+				if selectIt {
+					m.creatingInstance.Set(false)
+				}
 				m.launchNotice.Set("创建实例失败：" + err.Error())
 				return
 			}

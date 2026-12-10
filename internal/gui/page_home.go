@@ -161,12 +161,15 @@ func (m *Model) homePage() {
 				if m.launchState.Get() == "running" {
 					return "正在启动…"
 				}
+				if m.creatingInstance.Get() {
+					return "正在创建实例…"
+				}
 				return "启动游戏"
 			}).
 				Label("启动游戏").
 				Style(primaryLaunchBtnStyle).
 				Disabled(func() bool {
-					return isLaunching.Get() || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get()
+					return isLaunching.Get() || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get()
 				}).
 				OnClick(m.startLaunch)
 
@@ -275,7 +278,7 @@ func (m *Model) startLaunch() {
 	post := m.getPost()
 	if post == nil {
 		defer setCancel()
-		if err := m.api.SaveSettings(st); err != nil {
+		if err := m.writeSettings(setSeq, st); err != nil {
 			m.launchPending = false
 			m.launchState.Set("failed")
 			m.launchStatus.Set("启动失败：保存配置失败")
@@ -295,7 +298,7 @@ func (m *Model) startLaunch() {
 
 	go func(api core.API, cfg settings.Settings, instID string, attempt, sSeq uint64) {
 		defer setCancel()
-		err := api.SaveSettings(cfg)
+		err := m.writeSettings(sSeq, cfg)
 		if !m.isLaunchActive(attempt) {
 			return
 		}

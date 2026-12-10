@@ -1331,23 +1331,28 @@ func TestStaleAsyncSaveDoesNotOverwriteNewerBaseSettings(t *testing.T) {
 		t.Fatal("timed out waiting for first SaveSettings")
 	}
 
-	// Trigger save #2 (fast) with F:/Second.
+	// Trigger save #2 (fast) with F:/Second. Saves are written in order
+	// (PR #37 review): #2 waits for #1, then wins.
 	clearAndType(t, tt, "游戏目录路径", "F:/Second")
 	if err := tt.Click("保存设置"); err != nil {
 		t.Fatal(err)
 	}
+
+	// Unblock save #1; its stale completion must NOT overwrite baseSettings,
+	// nor its write the settings saved after it.
+	close(api.releaseFirst)
 	waitUntil(t, tt, "second save applied", func() bool {
 		return m.baseSettings.GameRoot == "F:/Second"
 	})
-
-	// Unblock save #1; its stale completion must NOT overwrite baseSettings.
-	close(api.releaseFirst)
 	for range 25 {
 		tt.Frame()
 		runtime.Gosched()
 	}
 	if m.baseSettings.GameRoot != "F:/Second" {
 		t.Fatalf("stale save overwrote baseSettings.GameRoot = %q, want F:/Second", m.baseSettings.GameRoot)
+	}
+	if st, _ := fc.Settings(); st.GameRoot != "F:/Second" {
+		t.Fatalf("saved GameRoot = %q, want F:/Second", st.GameRoot)
 	}
 
 	assertCleanTester(t, tt)
