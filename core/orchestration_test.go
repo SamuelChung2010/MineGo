@@ -13,6 +13,7 @@ import (
 
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/netx"
 )
 
 // Hold the first client transfer until its request is cancelled. Subsequent
@@ -38,7 +39,7 @@ func TestIntegrationCancelAndResumeInstall(t *testing.T) {
 	e := newE2E(t)
 	e.settings(t)
 	v := e.w.release
-	gate := &interruptClient{next: e.w.client.Transport, url: v.Client.URL, entered: make(chan struct{}), returned: make(chan struct{})}
+	gate := &interruptClient{next: e.w.client.Transport, url: netx.BMCLAPI.Candidates(v.Client.URL)[0], entered: make(chan struct{}), returned: make(chan struct{})}
 	// The engine snapshots its transport at construction.
 	e.deps.HTTP = &http.Client{Transport: gate}
 	s, err := newService(e.deps)

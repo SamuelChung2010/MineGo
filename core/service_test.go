@@ -235,7 +235,7 @@ func TestVersionsThroughInjectedProxy(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if want := []string{"CONNECT " + manifest.Host + ":443"}; !slices.Equal(seen, want) {
+	if want := []string{"CONNECT bmclapi2.bangbang93.com:443", "CONNECT " + manifest.Host + ":443"}; !slices.Equal(seen, want) {
 		t.Fatalf("the proxy saw %q, want %q", seen, want)
 	}
 }
@@ -582,7 +582,7 @@ func TestInstallKeepsRootLockAcrossGameRootSwitch(t *testing.T) {
 	w := newFakeWorld(t)
 	gate := &gatingTransport{
 		next:    w.client.Transport,
-		gateURL: w.release.JSON.URL,
+		gateURL: netx.BMCLAPI.Candidates(w.release.JSON.URL)[0],
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
@@ -676,7 +676,7 @@ func TestQueuedInstallUsesBoundRootRepoAfterGameRootSwitch(t *testing.T) {
 	w := newFakeWorld(t)
 	gate := &gatingTransport{
 		next:    w.client.Transport,
-		gateURL: w.release.JSON.URL,
+		gateURL: netx.BMCLAPI.Candidates(w.release.JSON.URL)[0],
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
