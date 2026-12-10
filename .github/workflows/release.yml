@@ -1,0 +1,186 @@
+# MineGo Alpha packaging workflow (Issue #12).
+#
+# Triggered manually via workflow_dispatch only. Builds the Windows x64
+# installer with CGO_ENABLED=0 and -tags=mygo_nowebview (MineGo uses 100% MyGo
+# native UI; omitting WebView2 loader code saves ~585 KB and reduces antivirus
+# false positives, see docs/ARCHITECTURE.md §8), bundles LICENSE,
+# THIRD_PARTY_NOTICES.md and third-party module licence texts inside the
+# installer and alongside it, generates SHA256SUMS.txt, and uploads everything
+# as a workflow artifact. Does NOT create a GitHub Release or push any Git tag.
+name: Release (Alpha Packaging)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package-windows-amd64:
+    name: Package Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Go toolchain matches go.mod
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $match = Select-String -Path go.mod -Pattern '^toolchain (go[0-9.]+)$'
+          if (-not $match) { throw "Could not find toolchain directive in go.mod" }
+          $want = $match.Matches[0].Groups[1].Value
+          $got = (go env GOVERSION).Trim()
+          Write-Host "go.mod pins $want, runner has $got"
+          if ($got -ne $want) { throw "Go toolchain mismatch: want $want, got $got" }
+
+      - name: Cache NSIS
+        uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\mygo\nsis-*
+          key: nsis-windows-${{ hashFiles('go.sum') }}
+
+      - name: Collect third-party module licence texts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $licenseDir = Join-Path (Get-Location) 'resources\third-party-licenses'
+          if (Test-Path $licenseDir) {
+            Remove-Item -Recurse -Force $licenseDir
+          }
+          New-Item -ItemType Directory -Path $licenseDir -Force | Out-Null
+
+          $goroot = (go env GOROOT).Trim()
+          $goLicense = Join-Path $goroot 'LICENSE'
+          if (-not (Test-Path $goLicense)) {
+            throw "Go standard library LICENSE not found at $goLicense"
+          }
+          Copy-Item -Path $goLicense -Destination (Join-Path $licenseDir 'go-stdlib-LICENSE') -Force
+
+          $env:CGO_ENABLED = '0'
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          $raw = go list -tags=mygo_nowebview -deps -f '{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}' ./cmd/minego
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $modules = $raw | Where-Object { $_ -and ($_ -notmatch '^github\.com/SamuelChung2010/MineGo\|') } | Sort-Object -Unique
+          $moduleCount = 0
+          foreach ($entry in $modules) {
+            $parts = $entry -split '\|', 3
+            $modPath = $parts[0]
+            $modVer = $parts[1]
+            $modDir = $parts[2]
+            if (-not $modDir -or -not (Test-Path $modDir)) {
+              throw "Module directory missing for $modPath ($modVer): $modDir"
+            }
+            $files = Get-ChildItem -Path $modDir -File | Where-Object {
+              $_.Name -match '^(LICENSE|COPYING|NOTICE)'
+            }
+            if (-not $files) {
+              throw "No licence file found for linked module $modPath ($modVer) in $modDir"
+            }
+            $safeName = $modPath -replace '[/\\:]', '-'
+            foreach ($f in $files) {
+              $dest = Join-Path $licenseDir "$safeName-$($f.Name)"
+              Copy-Item -Path $f.FullName -Destination $dest -Force
+            }
+            $moduleCount++
+          }
+
+          if ($moduleCount -lt 5) {
+            throw "Expected at least 5 linked third-party Go modules for windows/amd64, found $moduleCount"
+          }
+          Write-Host "Collected Go stdlib LICENSE and $moduleCount third-party module licence(s):"
+          Get-ChildItem -Path $licenseDir -File | Sort-Object Name | Format-Table Name, Length -AutoSize
+
+      - name: Build Windows x64 installer
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          # MineGo uses 100% MyGo native UI; mygo_nowebview omits WebView2 loader
+          # code (~585 KB smaller) and reduces antivirus false positives.
+          GOFLAGS: "-tags=mygo_nowebview"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go tool mygo build -platform windows/amd64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage release artifacts and generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cfg = Get-Content -Raw -Path mygo.json | ConvertFrom-Json
+          $slug = $cfg.slug
+          $version = $cfg.version
+          $installerName = "$slug-setup-$version-amd64.exe"
+          $buildDir = Join-Path (Get-Location) 'build\windows-amd64'
+          $installerPath = Join-Path $buildDir $installerName
+
+          foreach ($req in @(
+            $installerPath,
+            (Join-Path $buildDir 'LICENSE'),
+            (Join-Path $buildDir 'THIRD_PARTY_NOTICES.md'),
+            (Join-Path $buildDir 'third-party-licenses')
+          )) {
+            if (-not (Test-Path $req)) {
+              throw "Expected packaged output missing: $req"
+            }
+          }
+
+          $distDir = Join-Path (Get-Location) 'dist\windows-amd64'
+          if (Test-Path $distDir) {
+            Remove-Item -Recurse -Force $distDir
+          }
+          New-Item -ItemType Directory -Path $distDir -Force | Out-Null
+
+          Copy-Item -Path $installerPath -Destination (Join-Path $distDir $installerName) -Force
+          Copy-Item -Path (Join-Path (Get-Location) 'LICENSE') -Destination (Join-Path $distDir 'LICENSE') -Force
+          Copy-Item -Path (Join-Path (Get-Location) 'THIRD_PARTY_NOTICES.md') -Destination (Join-Path $distDir 'THIRD_PARTY_NOTICES.md') -Force
+          Copy-Item -Path (Join-Path (Get-Location) 'resources\third-party-licenses') -Destination (Join-Path $distDir 'third-party-licenses') -Recurse -Force
+
+          $allFiles = Get-ChildItem -Path $distDir -File -Recurse | Sort-Object {
+            $_.FullName.Substring($distDir.Length + 1).Replace('\', '/')
+          }
+          $lines = New-Object System.Collections.Generic.List[string]
+          foreach ($f in $allFiles) {
+            $rel = $f.FullName.Substring($distDir.Length + 1).Replace('\', '/')
+            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines.Add("$hash  $rel")
+          }
+
+          $sumsPath = Join-Path $distDir 'SHA256SUMS.txt'
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText($sumsPath, (($lines -join "`n") + "`n"), $utf8NoBom)
+
+          # Verify every generated checksum against disk.
+          foreach ($line in $lines) {
+            $parts = $line -split '  ', 2
+            $expected = $parts[0]
+            $rel = $parts[1]
+            $actual = (Get-FileHash -Path (Join-Path $distDir ($rel -replace '/', '\')) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+              throw "SHA-256 verification failed for $rel"
+            }
+          }
+
+          Write-Host "Generated and verified SHA256SUMS.txt:"
+          Get-Content -Path $sumsPath
+
+      - name: Upload Windows x64 artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: minego-launcher-windows-amd64
+          path: dist/windows-amd64
+          if-no-files-found: error
+          retention-days: 30
