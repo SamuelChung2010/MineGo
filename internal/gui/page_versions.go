@@ -196,7 +196,7 @@ func (m *Model) selectVersionForLaunch(versionID string) {
 	found := false
 	for _, in := range m.instances.Peek() {
 		if in.VersionID == versionID {
-			m.selectedInstanceID.Set(in.ID)
+			m.selectInstance(in.ID)
 			found = true
 			break
 		}

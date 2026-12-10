@@ -67,7 +67,7 @@ func (m *Model) homePage() {
 
 				ui.Show(hasInstances, func() {
 					sel := ui.SelectBase(m.selectedInstanceID)
-					sel.Trigger.Label("选择实例").Style(selectTriggerStyle).Children(func() {
+					sel.Trigger.Label("选择实例").Disabled(func() bool { return m.creatingInstance.Get() }).Style(selectTriggerStyle).Children(func() {
 						ui.Text(func() string {
 							if lbl := m.selectedInstanceDisplayLabel(); lbl != "" {
 								return lbl

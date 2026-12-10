@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/settings"
+	"github.com/SamuelChung2010/MineGo/core/task"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
 	"github.com/egoist/mygo/ui"
 )
@@ -311,6 +314,208 @@ func TestInstalledVersionsGetInstances(t *testing.T) {
 	}
 	if !hasVersion("1.20.1") {
 		t.Error("no instance created for 1.20.1")
+	}
+	assertCleanTester(t, tt)
+}
+
+// gatedInstanceAPI holds Core for the PR #37 review tests: SaveInstance
+// waits while holdSave is open, Versions while holdVersions is, and once an
+// instance is saved, failList makes the instance list unreadable. It records
+// the instances it is asked to launch.
+type gatedInstanceAPI struct {
+	core.API
+	mu           sync.Mutex
+	holdSave     chan struct{}
+	holdVersions chan struct{}
+	failList     bool
+	saved        bool
+	launched     []string
+}
+
+func (g *gatedInstanceAPI) gate(ctx context.Context, hold *chan struct{}) error {
+	g.mu.Lock()
+	ch := *hold
+	g.mu.Unlock()
+	if ch == nil {
+		return nil
+	}
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (g *gatedInstanceAPI) SaveInstance(ctx context.Context, in instance.Instance) error {
+	if err := g.gate(ctx, &g.holdSave); err != nil {
+		return err
+	}
+	err := g.API.SaveInstance(ctx, in)
+	g.mu.Lock()
+	g.saved = g.saved || err == nil
+	g.mu.Unlock()
+	return err
+}
+
+func (g *gatedInstanceAPI) Versions(ctx context.Context) (*core.VersionList, error) {
+	if err := g.gate(ctx, &g.holdVersions); err != nil {
+		return nil, err
+	}
+	return g.API.Versions(ctx)
+}
+
+func (g *gatedInstanceAPI) Instances(ctx context.Context) ([]instance.Instance, error) {
+	g.mu.Lock()
+	fail := g.failList && g.saved
+	g.mu.Unlock()
+	if fail {
+		return nil, errors.New("open instances.json: Access is denied")
+	}
+	return g.API.Instances(ctx)
+}
+
+func (g *gatedInstanceAPI) Launch(instanceID string) task.ID {
+	g.mu.Lock()
+	g.launched = append(g.launched, instanceID)
+	g.mu.Unlock()
+	return g.API.Launch(instanceID)
+}
+
+func (g *gatedInstanceAPI) launches() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.launched)
+}
+
+// newGatedHarness is newWiredTestHarness on a gatedInstanceAPI, with
+// 1.21.4's instance (selected) only: 1.20.1 is installed without one.
+func newGatedHarness(t *testing.T) (*fakecore.FakeCore, *gatedInstanceAPI, *Model, *ui.Tester) {
+	t.Helper()
+	fc := fakecore.New(fakecore.Options{ManualStep: true, InitialInstances: []instance.Instance{
+		{ID: "inst-1.21.4", Name: "原版 1.21.4", VersionID: "1.21.4", Isolated: true},
+	}})
+	g := &gatedInstanceAPI{API: fc}
+	m := NewModel(g)
+	m.LoadSync(context.Background())
+	tt := ui.NewTester(m.View, 1040, 680)
+	ctx, cancel := context.WithCancel(context.Background())
+	sub := g.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
+	done := make(chan struct{})
+	go func() {
+		Pump(ctx, sub, m.Post, m.Apply)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		tt.Close()
+		fc.Close()
+	})
+	return fc, g, m, tt
+}
+
+// chooseVersion clicks 「启动 <ver>」 on the versions page.
+func chooseVersion(t *testing.T, tt *ui.Tester, ver string) {
+	t.Helper()
+	for _, label := range []string{"版本", "启动 " + ver} {
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+	}
+}
+
+// launchAndWait clicks 「启动游戏」 and returns the instances Core was asked
+// to launch.
+func launchAndWait(t *testing.T, g *gatedInstanceAPI, tt *ui.Tester) []string {
+	t.Helper()
+	if launchDisabled(t, tt) {
+		t.Fatalf("launch disabled: %q", tt.Texts())
+	}
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "a launch", func() bool { return len(g.launches()) > 0 })
+	return g.launches()
+}
+
+// pickerDisabled reports whether the home page's instance picker is off.
+func pickerDisabled(t *testing.T, tt *ui.Tester) bool {
+	t.Helper()
+	for _, role := range []ui.AccessRole{ui.RoleComboBox, ui.RolePopUpButton, ui.RoleButton} {
+		if a, ok := tt.AccessByRole(role, "选择实例"); ok {
+			return a.Disabled
+		}
+	}
+	t.Fatalf("no instance picker: %q", tt.Texts())
+	return false
+}
+
+// PR #37 review: choosing 1.20.1, which has no instance yet, and then
+// 1.21.4 launches 1.21.4, whether the new instance or the lists read after
+// it come back last.
+func TestLaterChoiceWinsOverNewInstance(t *testing.T) {
+	for _, held := range []string{"save", "refresh"} {
+		t.Run(held, func(t *testing.T) {
+			fc, g, m, tt := newGatedHarness(t)
+			release := make(chan struct{})
+			t.Cleanup(func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			})
+			g.mu.Lock()
+			if held == "save" {
+				g.holdSave = release
+			} else {
+				g.holdVersions = release
+			}
+			g.mu.Unlock()
+
+			chooseVersion(t, tt, "1.20.1")
+			if held == "save" {
+				// Until the instance exists, no pick can be replaced.
+				if !pickerDisabled(t, tt) || !launchDisabled(t, tt) {
+					t.Errorf("picker or launch enabled while 1.20.1's instance is created")
+				}
+			} else {
+				waitUntil(t, tt, "the lists read after 1.20.1's instance", func() bool {
+					insts, _ := fc.Instances(context.Background())
+					return hasInstance(insts, "1.20.1") && m.versionsLoading.Peek()
+				})
+			}
+			chooseVersion(t, tt, "1.21.4")
+			close(release)
+			waitUntil(t, tt, "1.20.1's instance listed", func() bool {
+				return hasInstance(m.instances.Peek(), "1.20.1") && !m.versionsLoading.Peek()
+			})
+			if got := launchAndWait(t, g, tt); !slices.Equal(got, []string{"inst-1.21.4"}) {
+				t.Errorf("launched %q, want the later choice inst-1.21.4", got)
+			}
+			assertCleanTester(t, tt)
+		})
+	}
+}
+
+// PR #37 review: when the instance list cannot be read after 1.20.1's new
+// instance was saved, launching starts that instance, not the one before.
+func TestNewInstanceSelectedWhenListUnreadable(t *testing.T) {
+	_, g, m, tt := newGatedHarness(t)
+	g.mu.Lock()
+	g.failList = true
+	g.mu.Unlock()
+
+	chooseVersion(t, tt, "1.20.1")
+	waitUntil(t, tt, "the lists read after 1.20.1's instance", func() bool {
+		g.mu.Lock()
+		saved := g.saved
+		g.mu.Unlock()
+		return saved && !m.creatingInstance.Peek() && !m.versionsLoading.Peek()
+	})
+	if got := launchAndWait(t, g, tt); !slices.Equal(got, []string{"1.20.1"}) {
+		t.Errorf("launched %q, want 1.20.1's new instance", got)
 	}
 	assertCleanTester(t, tt)
 }

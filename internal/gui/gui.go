@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -148,9 +149,10 @@ type Model struct {
 	// latest launch started; once set, the game, not the launch task, drives
 	// the launch card. Main thread only.
 	launchGameID string
-	// pendingSelectID is an instance created to be selected: the catalog
-	// read that follows selects it. Main thread only.
-	pendingSelectID string
+	// selectSeq counts the user's choices of an instance to launch (main
+	// thread only): an instance created for a choice is selected only if no
+	// later choice replaced it.
+	selectSeq uint64
 
 	page           *ui.Signal[string]
 	tasks          *ui.Store[[]TaskRow]
@@ -164,8 +166,9 @@ type Model struct {
 	selectedInstanceID *ui.Signal[string]
 	offlineName        *ui.Signal[string]
 	launchNotice       *ui.Signal[string]
-	// creatingInstance is set while an instance created to be selected is
-	// on its way: launching waits for it, not to start the previous one.
+	// creatingInstance is set while an instance chosen to launch is being
+	// created: launching and the instance picker wait for it, so that the
+	// previous instance does not start and no pick is replaced.
 	creatingInstance *ui.Signal[bool]
 	lastLaunchTaskID *ui.Signal[string]
 	launchState      *ui.Signal[string] // "idle", "running", "playing", "succeeded", "failed", "cancelled"
@@ -558,18 +561,8 @@ func (m *Model) applyRuntimeSnapshot(snap runtimeSnapshot) {
 
 func (m *Model) applyCatalogSnapshot(snap catalogSnapshot) {
 	m.versionsLoading.Set(false)
-	// The catalog read after an instance was created to be selected: select
-	// it if it is listed, and allow launching again either way.
-	pending := m.pendingSelectID
-	if pending != "" {
-		m.pendingSelectID = ""
-		m.creatingInstance.Set(false)
-	}
 	if snap.hasInstances {
 		m.instances.Set(snap.instances)
-		if pending != "" && hasInstance(snap.instances, pending) {
-			m.selectedInstanceID.Set(pending)
-		}
 		m.syncSelectedInstance(snap.instances, m.preferredInstanceID, false)
 	}
 	if snap.hasVersions && snap.versions != nil {
@@ -756,18 +749,18 @@ func hasInstance(insts []instance.Instance, id string) bool {
 	return false
 }
 
-// ensureInstance returns the ID of an instance of versionID, creating one
-// when there is none: named after the version, with its own game directory
-// (version isolation, as Fake Core's instances).
-func (m *Model) ensureInstance(ctx context.Context, versionID string) (string, error) {
+// ensureInstance returns an instance of versionID, creating one when there
+// is none: named after the version, with its own game directory (version
+// isolation, as Fake Core's instances).
+func (m *Model) ensureInstance(ctx context.Context, versionID string) (instance.Instance, error) {
 	insts, err := m.api.Instances(ctx)
 	if err != nil {
-		return "", err
+		return instance.Instance{}, err
 	}
 	taken := make(map[string]bool, len(insts))
 	for _, in := range insts {
 		if in.VersionID == versionID {
-			return in.ID, nil
+			return in, nil
 		}
 		taken[in.ID] = true
 	}
@@ -777,38 +770,56 @@ func (m *Model) ensureInstance(ctx context.Context, versionID string) (string, e
 	}
 	in := instance.Instance{ID: id, Name: versionID, VersionID: versionID, Isolated: true}
 	if err := m.api.SaveInstance(ctx, in); err != nil {
-		return "", err
+		return instance.Instance{}, err
 	}
-	return id, nil
+	return in, nil
+}
+
+// selectInstance is the user's choice of an instance to launch. It replaces
+// a choice whose instance is still being created (PR #37 review).
+func (m *Model) selectInstance(id string) {
+	m.selectSeq++
+	m.creatingInstance.Set(false)
+	m.selectedInstanceID.Set(id)
 }
 
 // ensureInstanceAsync runs ensureInstance off the main thread, then lists
-// the instances again; with selectIt the instance becomes the selected one.
-// A failure shows on the home page.
+// the instances again. With selectIt it is the user's choice of an instance
+// to launch: launching waits until the instance exists, and it is selected
+// then, not after the lists are read again, which may be slow or fail (PR
+// #37 review), unless a later choice replaced this one. A failure shows on
+// the home page.
 func (m *Model) ensureInstanceAsync(versionID string, selectIt bool) {
 	post := m.getPost()
 	if m.api == nil || post == nil || versionID == "" {
 		return
 	}
 	ctx := m.baseContext()
+	var seq uint64
 	if selectIt {
+		m.selectSeq++
+		seq = m.selectSeq
 		m.creatingInstance.Set(true)
 	}
 	go func() {
-		id, err := m.ensureInstance(ctx, versionID)
+		in, err := m.ensureInstance(ctx, versionID)
 		if ctx.Err() != nil {
 			return
 		}
 		post(func() {
+			chosen := selectIt && seq == m.selectSeq
+			if chosen {
+				m.creatingInstance.Set(false)
+			}
 			if err != nil {
-				if selectIt {
-					m.creatingInstance.Set(false)
-				}
 				m.launchNotice.Set("创建实例失败：" + err.Error())
 				return
 			}
-			if selectIt {
-				m.pendingSelectID = id
+			if chosen {
+				if cur := m.instances.Peek(); !hasInstance(cur, in.ID) {
+					m.instances.Set(append(slices.Clone(cur), in))
+				}
+				m.selectedInstanceID.Set(in.ID)
 			}
 			m.refreshVersionsAndInstancesAsync()
 		})
