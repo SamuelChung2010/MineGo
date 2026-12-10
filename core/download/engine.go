@@ -268,6 +268,10 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 
 func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 	f := j.file
+	// held tells whether this file holds a slot. A file taken over from
+	// another batch is checked and planned with the slot it is downloaded
+	// with; no slot is held while waiting on another batch.
+	held := false
 	for !j.owner {
 		other := j.current
 		select {
@@ -286,12 +290,15 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 		j.current, j.owner = e.claim(f)
 		if j.owner {
 			err := e.take(ctx)
+			held = err == nil
 			ok := false
-			if err == nil {
+			if held {
 				ok, err = e.cache.present(ctx, f)
-				e.give()
 			}
 			if ok || err != nil {
+				if held {
+					e.give()
+				}
 				j.current.result = Result{Path: f.Path, Skipped: ok, Err: err}
 				e.finish(j.current, ctx)
 				return j.current.result
@@ -302,8 +309,10 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 	}
 	defer e.finish(j.current, ctx)
 	r := &j.current.result
-	if r.Err = e.take(ctx); r.Err != nil {
-		return *r
+	if !held {
+		if r.Err = e.take(ctx); r.Err != nil {
+			return *r
+		}
 	}
 	defer e.give()
 	r.Source, r.Err = e.download(ctx, f, &meter{p: p, remaining: j.planned})

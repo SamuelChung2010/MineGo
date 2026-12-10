@@ -96,3 +96,53 @@ func TestSlotsReturnedAfterEachFile(t *testing.T) {
 		contents(t, f.Path, "ok")
 	}
 }
+
+// countingHandle counts the files added to the plan after the batch started:
+// the files it took over from another batch.
+type countingHandle struct {
+	task.Handle
+	added atomic.Int64
+}
+
+func (h *countingHandle) AddTotal(items, bytes int64) { h.added.Add(items) }
+
+// PR #37 review: a batch that takes over the files of a cancelled batch
+// checks and plans each one with the slot it downloads it with. While every
+// transfer waits on the network, only the files holding one of the 4 slots
+// have been planned.
+func TestTakeoverPlansWithSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})}
+		e := New(client, Options{Concurrency: 1})
+		files := spread(t.TempDir(), 12, "http://files.test")
+		first, cancelFirst := context.WithCancel(t.Context())
+		second, cancelSecond := context.WithCancel(t.Context())
+		defer cancelSecond()
+		h := &countingHandle{Handle: task.Nop(second)}
+		done := make(chan error, 2)
+		go func() {
+			_, err := e.Fetch(first, files, task.Nop(first))
+			done <- err
+		}()
+		synctest.Wait()
+		go func() {
+			_, err := e.Fetch(second, files, h)
+			done <- err
+		}()
+		synctest.Wait()
+		cancelFirst()
+		synctest.Wait()
+		if n := h.added.Load(); n != 4 {
+			t.Errorf("%d files taken over and planned while 4 slots are held; want 4", n)
+		}
+		cancelSecond()
+		for range 2 {
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Errorf("cancelled batch: %v", err)
+			}
+		}
+	})
+}
