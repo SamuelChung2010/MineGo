@@ -3,6 +3,7 @@
 package launch
 
 import (
+	"os/exec"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -53,6 +54,32 @@ func TestWindowsStructSizes(t *testing.T) {
 	}
 	if got := unsafe.Sizeof(threadEntry32{}); got != 28 {
 		t.Fatalf("sizeof(threadEntry32) = %d, want 28", got)
+	}
+}
+
+// TestConfigureProcessCmdShowsGameWindow guards #47: HideWindow passes SW_HIDE
+// to the game and hides LWJGL 2 windows; CREATE_NO_WINDOW alone keeps the
+// console away, and CREATE_SUSPENDED is needed for the Job Object.
+func TestConfigureProcessCmdShowsGameWindow(t *testing.T) {
+	cmd := &exec.Cmd{Path: "javaw.exe"}
+	configureProcessCmd(cmd)
+	attr := cmd.SysProcAttr
+	if attr == nil {
+		t.Fatal("configureProcessCmd left SysProcAttr nil")
+	}
+	if attr.HideWindow {
+		t.Error("HideWindow = true: it passes SW_HIDE to the game and hides LWJGL 2 windows (#47)")
+	}
+	for _, flag := range []struct {
+		name string
+		bit  uint32
+	}{
+		{"CREATE_NO_WINDOW", createNoWindow},
+		{"CREATE_SUSPENDED", createSuspended},
+	} {
+		if attr.CreationFlags&flag.bit == 0 {
+			t.Errorf("CreationFlags = %#x, missing %s", attr.CreationFlags, flag.name)
+		}
 	}
 }
 
