@@ -99,7 +99,7 @@ func TestNavigationAndDownloads(t *testing.T) {
 	if !tt.HasText("启动游戏") {
 		t.Fatalf("home page not shown: %q", tt.Texts())
 	}
-	if err := tt.Click("下载"); err != nil {
+	if err := tt.Click("任务"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("没有任务") {
@@ -112,7 +112,7 @@ func TestNavigationAndDownloads(t *testing.T) {
 		{Kind: event.TaskStarted, TaskID: "t1.1", ParentID: "t1", Name: "child, not listed"},
 	})
 	tt.Frame()
-	if !tt.HasText("安装 1.20.1 · assets · 25%") {
+	if !tt.HasText("安装 1.20.1") || !tt.HasText("assets") || !tt.HasText("25%") {
 		t.Errorf("progress not shown: %q", tt.Texts())
 	}
 	if !tt.HasText("2.0 MB/s") {
@@ -124,7 +124,7 @@ func TestNavigationAndDownloads(t *testing.T) {
 
 	m.Apply([]event.Event{{Kind: event.TaskFailed, TaskID: "t1", Err: &event.ErrorInfo{Code: "download.checksum", Message: "checksum mismatch"}}})
 	tt.Frame()
-	if !tt.HasText("失败：checksum mismatch") || !tt.HasText("失败原因：checksum mismatch") {
+	if !tt.HasText("✗") || !tt.HasText("失败原因：checksum mismatch") {
 		t.Errorf("failure not shown: %q", tt.Texts())
 	}
 
@@ -169,10 +169,10 @@ func TestHomePage(t *testing.T) {
 		return len(fc.Tasks()) > 0 && tt.HasText("启动中")
 	})
 
-	// Step 1: verify files.
+	// Step 1: verify/download game files.
 	fc.StepAll()
-	waitUntil(t, tt, "verify stage", func() bool {
-		return tt.HasText("校验游戏文件")
+	waitUntil(t, tt, "download stage", func() bool {
+		return tt.HasText("下载游戏文件")
 	})
 
 	// Step 2: game started + log line.
@@ -255,7 +255,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("安装 1.12.2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("下载"); err != nil {
+	if err := tt.Click("任务"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "install 1.12.2 started", func() bool {
@@ -264,13 +264,13 @@ func TestInstallOutcomes(t *testing.T) {
 
 	fc.StepAll()
 	waitUntil(t, tt, "install 1.12.2 progress and speed", func() bool {
-		return tt.HasText("下载版本文件") && tt.HasText("MB/s")
+		return tt.HasText("下载游戏文件") && tt.HasText("MB/s")
 	})
 
 	for fc.StepAll() > 0 {
 	}
 	waitUntil(t, tt, "install 1.12.2 completed", func() bool {
-		return tt.HasText("安装 Minecraft 1.12.2 · 校验并整理文件 · 完成")
+		return tt.HasText("安装 Minecraft 1.12.2") && tt.HasText("整理游戏文件") && tt.HasText("✓") && tt.HasText("完成")
 	})
 
 	// Switching back to Versions should show 1.12.2 as installed (async refresh).
@@ -289,7 +289,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("安装 25w13a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("下载"); err != nil {
+	if err := tt.Click("任务"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "install 25w13a started", func() bool {
@@ -308,7 +308,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("安装 25w14a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("下载"); err != nil {
+	if err := tt.Click("任务"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "install 25w14a started", func() bool {
@@ -316,7 +316,7 @@ func TestInstallOutcomes(t *testing.T) {
 	})
 	fc.StepAll()
 	waitUntil(t, tt, "install 25w14a running", func() bool {
-		return tt.HasText("安装 Minecraft 25w14a · 下载版本文件")
+		return tt.HasText("安装 Minecraft 25w14a") && tt.HasText("下载游戏文件") && tt.HasText("25%")
 	})
 
 	// Find the cancel button label for the 25w14a task.

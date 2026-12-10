@@ -49,17 +49,23 @@ func TestInstallSuccess(t *testing.T) {
 	t.Cleanup(sub.Close)
 
 	id := fc.Install("1.12.2")
+	if !fc.Step(id) {
+		t.Fatal("expected first install step to run")
+	}
+	if tasks := fc.Tasks(); len(tasks) != 1 || tasks[0].Stage != "download" {
+		t.Fatalf("stage after step 1 = %+v, want download", tasks)
+	}
 	for fc.Step(id) {
 	}
 
 	evs := collectUntil(t, sub, func(all []event.Event) bool {
 		return hasKind(all, event.TaskFinished)
 	})
-	if evs[0].Kind != event.TaskStarted {
-		t.Errorf("first event = %s, want task.started", evs[0].Kind)
+	if evs[0].Kind != event.TaskStarted || evs[0].Stage != "plan" {
+		t.Errorf("first event = %s (stage %q), want task.started (plan)", evs[0].Kind, evs[0].Stage)
 	}
-	if evs[len(evs)-1].Kind != event.TaskFinished {
-		t.Errorf("last event = %s, want task.finished", evs[len(evs)-1].Kind)
+	if evs[len(evs)-1].Kind != event.TaskFinished || evs[len(evs)-1].Stage != "post-process" {
+		t.Errorf("last event = %s (stage %q), want task.finished (post-process)", evs[len(evs)-1].Kind, evs[len(evs)-1].Stage)
 	}
 
 	var lastSeq uint64
@@ -185,14 +191,26 @@ func TestLaunchLifecycleAndFailure(t *testing.T) {
 	t.Cleanup(sub.Close)
 
 	okID := fc.Launch("inst-1.21.4")
+	if !fc.Step(okID) {
+		t.Fatal("expected first launch step to run")
+	}
+	if tasks := fc.Tasks(); len(tasks) != 1 || tasks[0].Stage != "download" {
+		t.Fatalf("launch stage after step 1 = %+v, want download", tasks)
+	}
 	for fc.Step(okID) {
 	}
 
 	evs := collectUntil(t, sub, func(all []event.Event) bool {
 		return hasKind(all, event.TaskFinished)
 	})
-	var sawStarted, sawLog, sawExited, sawFinished bool
+	var sawStarted, sawLog, sawExited, sawFinished, sawPlan, sawLaunch bool
 	for _, e := range evs {
+		switch e.Stage {
+		case "plan":
+			sawPlan = true
+		case "launch":
+			sawLaunch = true
+		}
 		switch e.Kind {
 		case event.GameStarted:
 			sawStarted = true
@@ -207,6 +225,9 @@ func TestLaunchLifecycleAndFailure(t *testing.T) {
 	if !sawStarted || !sawLog || !sawExited || !sawFinished {
 		t.Fatalf("missing launch lifecycle events: started=%v log=%v exited=%v finished=%v", sawStarted, sawLog, sawExited, sawFinished)
 	}
+	if !sawPlan || !sawLaunch {
+		t.Fatalf("missing launch stages: plan=%v launch=%v", sawPlan, sawLaunch)
+	}
 
 	failID := fc.Launch("inst-1.20.1")
 	for fc.Step(failID) {
@@ -215,8 +236,8 @@ func TestLaunchLifecycleAndFailure(t *testing.T) {
 		return hasKind(all, event.TaskFailed)
 	})
 	last := failEvs[len(failEvs)-1]
-	if last.Kind != event.TaskFailed || last.Err == nil || last.Err.Code != "java.unavailable" {
-		t.Fatalf("expected java.unavailable failure, got %+v", last)
+	if last.Kind != event.TaskFailed || last.Stage != "java" || last.Err == nil || last.Err.Code != "java.unavailable" {
+		t.Fatalf("expected java.unavailable failure at java stage, got %+v", last)
 	}
 }
 

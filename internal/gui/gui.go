@@ -47,8 +47,10 @@ const (
 type TaskRow struct {
 	ID          string
 	Name        string
+	Kind        string // "", "install", "launch"
 	Stage       string
-	State       string // "running", "succeeded", "failed", "cancelled"
+	Stages      []string // distinct stages seen so far, in order of first appearance
+	State       string   // "running", "succeeded", "failed", "cancelled"
 	Bytes       int64
 	BytesTotal  int64
 	BytesPerSec int64
@@ -56,6 +58,16 @@ type TaskRow struct {
 	ItemsTotal  int64
 	Err         string
 	ErrCode     string
+}
+
+func appendUniqueStage(stages []string, stage string) []string {
+	if stage == "" || slices.Contains(stages, stage) {
+		return stages
+	}
+	next := make([]string, len(stages)+1)
+	copy(next, stages)
+	next[len(stages)] = stage
+	return next
 }
 
 // Fraction is the task's progress from 0 to 1, or -1 when unknown.
@@ -540,18 +552,44 @@ func (m *Model) applyRuntimeSnapshot(snap runtimeSnapshot) {
 		m.javaRuntimes.Set(snap.javas)
 	}
 	if snap.hasTasks {
+		installingIDs := make(map[string]struct{})
+		for _, tid := range m.installingByVersion.Peek() {
+			installingIDs[tid] = struct{}{}
+		}
+		lastLaunchID := m.lastLaunchTaskID.Peek()
+
 		rows := make([]TaskRow, 0, len(snap.tasks))
 		doneIDs := make(map[string]struct{})
 		for _, info := range snap.tasks {
 			if info.ParentID != "" {
 				continue
 			}
-			rows = append(rows, taskInfoToRow(info))
+			row := taskInfoToRow(info)
+			if _, ok := installingIDs[row.ID]; ok {
+				row.Kind = taskKindInstall
+			} else if row.ID == lastLaunchID && lastLaunchID != "" {
+				row.Kind = taskKindLaunch
+			}
+			rows = append(rows, row)
 			if info.State.Done() {
 				doneIDs[string(info.ID)] = struct{}{}
 			}
 		}
 		m.tasks.Update(func(cur *[]TaskRow) {
+			existing := make(map[string]TaskRow, len(*cur))
+			for _, r := range *cur {
+				existing[r.ID] = r
+			}
+			for i := range rows {
+				if prev, ok := existing[rows[i].ID]; ok {
+					stages := slices.Clone(prev.Stages)
+					stages = appendUniqueStage(stages, rows[i].Stage)
+					rows[i].Stages = stages
+					if prev.Kind != "" {
+						rows[i].Kind = prev.Kind
+					}
+				}
+			}
 			ui.Reconcile(cur, rows, taskRowKey)
 		})
 		if len(doneIDs) > 0 {
@@ -869,6 +907,9 @@ func taskInfoToRow(info task.Info) TaskRow {
 		Items:       info.Progress.Items,
 		ItemsTotal:  info.Progress.ItemsTotal,
 	}
+	if info.Stage != "" {
+		r.Stages = []string{info.Stage}
+	}
 	if info.Err != nil {
 		r.Err = info.Err.Message
 		r.ErrCode = info.Err.Code
@@ -894,6 +935,11 @@ func (m *Model) Apply(batch []event.Event) {
 		(*set)[id] = struct{}{}
 	}
 
+	installingIDs := make(map[string]struct{})
+	for _, tid := range m.installingByVersion.Peek() {
+		installingIDs[tid] = struct{}{}
+	}
+
 	m.tasks.Update(func(rows *[]TaskRow) {
 		index := make(map[string]int, len(*rows))
 		for i, r := range *rows {
@@ -912,11 +958,19 @@ func (m *Model) Apply(batch []event.Event) {
 				index[e.TaskID] = i
 			}
 			r := &(*rows)[i]
+			if r.Kind == "" {
+				if _, isInstall := installingIDs[e.TaskID]; isInstall {
+					r.Kind = taskKindInstall
+				} else if e.TaskID == lastLaunchID && lastLaunchID != "" {
+					r.Kind = taskKindLaunch
+				}
+			}
 			if e.Name != "" {
 				r.Name = e.Name
 			}
 			if e.Stage != "" {
 				r.Stage = e.Stage
+				r.Stages = appendUniqueStage(r.Stages, e.Stage)
 			}
 			switch e.Kind {
 			case event.TaskStarted:
@@ -957,10 +1011,6 @@ func (m *Model) Apply(batch []event.Event) {
 
 	// Record per-task launch progress only for active/pending launch tasks (not
 	// install tasks) so launchRecords stays bounded even after many installs.
-	installingIDs := make(map[string]struct{})
-	for _, tid := range m.installingByVersion.Peek() {
-		installingIDs[tid] = struct{}{}
-	}
 	for _, e := range batch {
 		if isGameEvent(e.Kind) {
 			m.applyGameEvent(e)
@@ -1118,6 +1168,26 @@ func (m *Model) syncLaunchFromRecord(taskID string) {
 			delete(m.launchRecords, id)
 		}
 	}
+	if taskID == "" {
+		return
+	}
+	needsKind := false
+	for _, r := range m.tasks.Peek() {
+		if r.ID == taskID && r.Kind == "" {
+			needsKind = true
+			break
+		}
+	}
+	if needsKind {
+		m.tasks.Update(func(rows *[]TaskRow) {
+			for i := range *rows {
+				if (*rows)[i].ID == taskID && (*rows)[i].Kind == "" {
+					(*rows)[i].Kind = taskKindLaunch
+					break
+				}
+			}
+		})
+	}
 }
 
 func (m *Model) selectedInstanceDisplayLabel() string {
@@ -1163,7 +1233,7 @@ func (m *Model) View() {
 				ui.SidebarSection("导航", nil, func() {
 					ui.SidebarItem(PageHome, iconPlay, "启动")
 					ui.SidebarItem(PageVersions, iconLayers, "版本")
-					ui.SidebarItem(PageDownloads, iconDownload, "下载").Children(func() {
+					ui.SidebarItem(PageDownloads, iconDownload, "任务").Children(func() {
 						ui.Show(func() bool { return runningCount.Get() > 0 }, func() {
 							ui.Badge(func() string { return fmt.Sprint(runningCount.Get()) }).Style(badgeAccentStyle)
 						})
