@@ -119,6 +119,7 @@ func (m *Model) settingsPage() {
 	ui.Column().Style(cardStyle).Children(func() {
 		ui.Text("网络与代理").Style(cardTitleStyle)
 		ui.Text("控制版本清单与游戏文件下载时的网络代理").Style(captionStyle)
+		ui.Text("游戏文件下载源：BMCLAPI（bangbang93，bmclapidoc.bangbang93.com），失败时自动使用官方源").Style(captionStyle)
 
 		ui.Segmented(m.proxyMode, "跟随系统", "不使用代理", "手动代理").Label("代理模式")
 

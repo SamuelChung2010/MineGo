@@ -1382,3 +1382,17 @@ func TestLaunchRecordsBoundedAcrossInstalls(t *testing.T) {
 
 	assertCleanTester(t, tt)
 }
+
+func TestSettingsShowsBMCLAPIAttribution(t *testing.T) {
+	_, _, tt := newWiredTestHarness(t, fakecore.Options{})
+
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	const want = "游戏文件下载源：BMCLAPI（bangbang93，bmclapidoc.bangbang93.com），失败时自动使用官方源"
+	if !tt.HasText(want) {
+		t.Errorf("settings page missing BMCLAPI attribution %q; texts=%q", want, tt.Texts())
+	}
+
+	assertCleanTester(t, tt)
+}

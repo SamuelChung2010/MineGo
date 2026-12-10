@@ -136,6 +136,7 @@ func newService(deps Deps) (*service, error) {
 		Root:     cfg.GameRoot,
 		CacheDir: deps.Paths.Cache,
 		HTTP:     client,
+		Mirror:   netx.BMCLAPI,
 		Now:      clock.Now,
 	})
 	if err != nil {
@@ -149,6 +150,7 @@ func newService(deps Deps) (*service, error) {
 	mojangJava, err := java.NewMojangProvider(java.MojangConfig{
 		HTTP:      client,
 		Downloads: downloads,
+		Mirror:    netx.BMCLAPI,
 		CacheDir:  javaCache,
 		Now:       clock.Now,
 	})
@@ -184,7 +186,7 @@ func newService(deps Deps) (*service, error) {
 		gameRoot:           cfg.GameRoot,
 		pendingSettingsErr: pendingErr,
 	}
-	svc.installer = install.New(dynamicVersionRepo{s: svc}, downloads, client, nil)
+	svc.installer = install.New(dynamicVersionRepo{s: svc}, downloads, client, netx.BMCLAPI)
 	return svc, nil
 }
 
@@ -284,6 +286,7 @@ func (s *service) versionRepoForRoot(root string) (meta.Repository, error) {
 		Root:     clean,
 		CacheDir: s.cacheDir,
 		HTTP:     s.client,
+		Mirror:   netx.BMCLAPI,
 		Now:      s.clock.Now,
 	})
 }
@@ -331,6 +334,7 @@ func (s *service) SaveSettings(cfg settings.Settings) error {
 			Root:     newRoot,
 			CacheDir: s.cacheDir,
 			HTTP:     s.client,
+			Mirror:   netx.BMCLAPI,
 			Now:      s.clock.Now,
 		})
 		if err != nil {

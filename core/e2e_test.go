@@ -18,8 +18,10 @@ import (
 
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/install"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
@@ -681,4 +683,219 @@ func TestIntegrationFakeMojang(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a missing file: %s, want 404", resp.Status)
 	}
+}
+
+// TestIntegrationBMCLAPIMirrorAndFallback verifies that Core prefers BMCLAPI
+// for metadata and game files and falls back to official Mojang endpoints on
+// HTTP errors (404/500), checksum mismatches, or complete mirror outages.
+func TestIntegrationBMCLAPIMirrorAndFallback(t *testing.T) {
+	const bmclHost = "bmclapi2.bangbang93.com"
+	officialHosts := []string{
+		"launchermeta.mojang.com",
+		"piston-meta.mojang.com",
+		"piston-data.mojang.com",
+		"libraries.minecraft.net",
+		"resources.download.minecraft.net",
+	}
+
+	t.Run("mirror_healthy", func(t *testing.T) {
+		e := newE2E(t)
+		e.settings(t)
+		v := e.w.release
+		ctx := t.Context()
+
+		if _, err := e.s.Versions(ctx); err != nil {
+			t.Fatalf("Versions: %v", err)
+		}
+		evs := e.runTask(t, e.s.Install(v.ID))
+		if end := evs[len(evs)-1]; end.Kind != event.TaskFinished {
+			t.Fatalf("Install ended with %s: %+v", end.Kind, end.Err)
+		}
+		checkFiles(t, e.root, v.files(e.plat))
+
+		if got := e.w.requestsForHost(bmclHost); got == 0 {
+			t.Fatalf("expected requests to %s, got 0", bmclHost)
+		}
+		for _, h := range officialHosts {
+			if got := e.w.requestsForHost(h); got != 0 {
+				t.Errorf("healthy mirror: official host %s received %d requests, want 0", h, got)
+			}
+		}
+
+		// Verify Result.Source for every planned file points to BMCLAPI.
+		freshRoot := filepath.Join(t.TempDir(), ".minecraft")
+		plan, err := e.s.installer.Plan(ctx, install.Request{
+			VersionID: v.ID,
+			Root:      freshRoot,
+			Platform:  e.plat,
+		})
+		if err != nil {
+			t.Fatalf("Plan: %v", err)
+		}
+		report, err := e.s.downloads.Fetch(ctx, plan.Files, task.Nop(ctx))
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		for _, r := range report.Results {
+			if r.Skipped || r.Err != nil {
+				t.Errorf("%s: skipped=%v err=%v", r.Path, r.Skipped, r.Err)
+				continue
+			}
+			if !strings.HasPrefix(r.Source, netx.DefaultBMCLAPIBase+"/") {
+				t.Errorf("%s: Source = %q, want prefix %q", r.Path, r.Source, netx.DefaultBMCLAPIBase+"/")
+			}
+		}
+
+		// Changing GameRoot via SaveSettings must keep using BMCLAPI.
+		cfg, err := e.s.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.GameRoot = freshRoot
+		if err := e.s.SaveSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+		// Force a fresh manifest fetch by removing the disk cache and rebuilding via SaveSettings.
+		_ = os.RemoveAll(filepath.Join(e.deps.Paths.Cache, "meta"))
+		cfg.GameRoot = filepath.Join(t.TempDir(), ".minecraft-2")
+		if err := e.s.SaveSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+		beforeBMCL := e.w.requestsForHost(bmclHost)
+		if _, err := e.s.Versions(ctx); err != nil {
+			t.Fatalf("Versions after GameRoot change: %v", err)
+		}
+		if e.w.requestsForHost(bmclHost) <= beforeBMCL {
+			t.Errorf("Versions after GameRoot change did not hit %s", bmclHost)
+		}
+		if got := e.w.requestsForHost("launchermeta.mojang.com"); got != 0 {
+			t.Errorf("Versions after GameRoot change hit official host %d times", got)
+		}
+	})
+
+	t.Run("mirror_partial_failures_fallback", func(t *testing.T) {
+		e := newE2E(t)
+		e.settings(t)
+		v := e.w.release
+		ctx := t.Context()
+
+		// Inject 404 on version JSON mirror, 500 on a library mirror, and
+		// corrupt payload (SHA-1 mismatch) on client jar + an asset object mirror.
+		mirrorJSON := netx.BMCLAPI.Candidates(v.JSON.URL)[0]
+		e.w.setStatus(t, mirrorJSON, http.StatusNotFound)
+
+		var libFile, assetFile fakeFile
+		for _, f := range v.files(e.plat) {
+			if libFile.URL == "" && strings.HasPrefix(f.Path, "libraries/") {
+				libFile = f
+			}
+			if assetFile.URL == "" && strings.HasPrefix(f.Path, "assets/objects/") {
+				assetFile = f
+			}
+		}
+		if libFile.URL == "" || assetFile.URL == "" {
+			t.Fatalf("missing test library or asset in fakeWorld")
+		}
+		mirrorLib := netx.BMCLAPI.Candidates(libFile.URL)[0]
+		mirrorAsset := netx.BMCLAPI.Candidates(assetFile.URL)[0]
+		mirrorClient := netx.BMCLAPI.Candidates(v.Client.URL)[0]
+
+		e.w.setStatus(t, mirrorLib, http.StatusInternalServerError)
+		e.w.corruptURL(t, mirrorAsset, []byte("corrupted-asset-bytes"))
+		e.w.corruptURL(t, mirrorClient, []byte("corrupted-client-jar"))
+
+		evs := e.runTask(t, e.s.Install(v.ID))
+		if end := evs[len(evs)-1]; end.Kind != event.TaskFinished {
+			t.Fatalf("Install with partial mirror failures ended with %s: %+v", end.Kind, end.Err)
+		}
+		checkFiles(t, e.root, v.files(e.plat))
+
+		// Verify Result.Source directly: broken mirror files fell back to
+		// official URLs while healthy files still came from BMCLAPI.
+		freshRoot := filepath.Join(t.TempDir(), ".minecraft")
+		plan, err := e.s.installer.Plan(ctx, install.Request{
+			VersionID: v.ID,
+			Root:      freshRoot,
+			Platform:  e.plat,
+		})
+		if err != nil {
+			t.Fatalf("Plan: %v", err)
+		}
+		report, err := e.s.downloads.Fetch(ctx, plan.Files, task.Nop(ctx))
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		expectOfficial := map[string]string{
+			filepath.Join(freshRoot, filepath.FromSlash(libFile.Path)):   libFile.URL,
+			filepath.Join(freshRoot, filepath.FromSlash(assetFile.Path)): assetFile.URL,
+			filepath.Join(freshRoot, filepath.FromSlash(v.Client.Path)):  v.Client.URL,
+		}
+		sawMirror := 0
+		sawOfficial := 0
+		for _, r := range report.Results {
+			if r.Skipped || r.Err != nil {
+				t.Errorf("%s: skipped=%v err=%v", r.Path, r.Skipped, r.Err)
+				continue
+			}
+			if wantURL, fallback := expectOfficial[r.Path]; fallback {
+				if r.Source != wantURL {
+					t.Errorf("%s: fallback Source = %q, want official %q", r.Path, r.Source, wantURL)
+				}
+				sawOfficial++
+			} else {
+				if !strings.HasPrefix(r.Source, netx.DefaultBMCLAPIBase+"/") {
+					t.Errorf("%s: healthy Source = %q, want BMCLAPI", r.Path, r.Source)
+				}
+				sawMirror++
+			}
+		}
+		if sawOfficial != len(expectOfficial) || sawMirror == 0 {
+			t.Errorf("sawOfficial=%d (want %d), sawMirror=%d (want >0)", sawOfficial, len(expectOfficial), sawMirror)
+		}
+	})
+
+	t.Run("mirror_completely_down_fallback", func(t *testing.T) {
+		e := newE2E(t)
+		e.settings(t)
+		v := e.w.release
+		ctx := t.Context()
+
+		e.w.setHostDown(bmclHost, true)
+
+		if _, err := e.s.Versions(ctx); err != nil {
+			t.Fatalf("Versions with mirror down: %v", err)
+		}
+		evs := e.runTask(t, e.s.Install(v.ID))
+		if end := evs[len(evs)-1]; end.Kind != event.TaskFinished {
+			t.Fatalf("Install with mirror down ended with %s: %+v", end.Kind, end.Err)
+		}
+		checkFiles(t, e.root, v.files(e.plat))
+
+		if got := e.w.requestsForHost(bmclHost); got == 0 {
+			t.Errorf("expected mirror attempts to %s even while down, got 0", bmclHost)
+		}
+
+		freshRoot := filepath.Join(t.TempDir(), ".minecraft")
+		plan, err := e.s.installer.Plan(ctx, install.Request{
+			VersionID: v.ID,
+			Root:      freshRoot,
+			Platform:  e.plat,
+		})
+		if err != nil {
+			t.Fatalf("Plan: %v", err)
+		}
+		report, err := e.s.downloads.Fetch(ctx, plan.Files, task.Nop(ctx))
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		for _, r := range report.Results {
+			if r.Skipped || r.Err != nil {
+				t.Errorf("%s: skipped=%v err=%v", r.Path, r.Skipped, r.Err)
+				continue
+			}
+			if strings.HasPrefix(r.Source, netx.DefaultBMCLAPIBase+"/") {
+				t.Errorf("%s: Source = %q while mirror is down", r.Path, r.Source)
+			}
+		}
+	})
 }

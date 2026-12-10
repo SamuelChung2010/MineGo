@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/SamuelChung2010/MineGo/core/download"
+	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 )
 
@@ -41,9 +43,11 @@ type fakeWorld struct {
 	// release and snapshot are the latest versions of the manifest.
 	release, snapshot fakeVersion
 
-	mu       sync.Mutex
-	requests map[string]int // "host/path" → requests answered
-	failures map[string]int // "host/path" → requests still to fail
+	mu              sync.Mutex
+	requests        map[string]int // "host/path" → requests answered
+	failures        map[string]int // "host/path" → requests still to fail
+	statusOverrides map[string]int // "host/path" → forced HTTP status
+	downHosts       map[string]bool
 }
 
 // fakeVersion is a version the fake Mojang serves.
@@ -86,9 +90,11 @@ const manifestPath = "/mc/game/version_manifest_v2.json"
 func newFakeWorld(t testing.TB) *fakeWorld {
 	t.Helper()
 	w := &fakeWorld{
-		www:      t.TempDir(),
-		requests: make(map[string]int),
-		failures: make(map[string]int),
+		www:             t.TempDir(),
+		requests:        make(map[string]int),
+		failures:        make(map[string]int),
+		statusOverrides: make(map[string]int),
+		downHosts:       make(map[string]bool),
 	}
 	w.server = httptest.NewServer(http.HandlerFunc(w.serve))
 	t.Cleanup(w.server.Close)
@@ -96,7 +102,7 @@ func newFakeWorld(t testing.TB) *fakeWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.client = &http.Client{Transport: routeAll{target: target, next: w.server.Client().Transport}}
+	w.client = &http.Client{Transport: routeAll{world: w, target: target, next: w.server.Client().Transport}}
 
 	// Shared by both versions: a library, a native library per OS (modern
 	// style: one entry per OS, chosen by rules), two assets and the log
@@ -209,8 +215,8 @@ func newFakeWorld(t testing.TB) *fakeWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Both manifest hosts and names Mojang has used; v2 adds fields to v1.
-	for _, host := range []string{"piston-meta.mojang.com", "launchermeta.mojang.com"} {
+	// Both manifest hosts and names Mojang has used, plus the BMCLAPI mirror host.
+	for _, host := range []string{"piston-meta.mojang.com", "launchermeta.mojang.com", "bmclapi2.bangbang93.com"} {
 		for _, p := range []string{manifestPath, "/mc/game/version_manifest.json"} {
 			w.write(t, host, p, manifest)
 		}
@@ -218,14 +224,17 @@ func newFakeWorld(t testing.TB) *fakeWorld {
 	return w
 }
 
-// add serves data at rawURL and describes it as the file rel of a game root.
+// add serves data at rawURL (and its BMCLAPI mirror URL, when applicable) and
+// describes it as the file rel of a game root.
 func (w *fakeWorld) add(t testing.TB, rel, rawURL string, data []byte) fakeFile {
 	t.Helper()
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		t.Fatal(err)
+	for _, cand := range netx.BMCLAPI.Candidates(rawURL) {
+		u, err := url.Parse(cand)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.write(t, u.Host, u.Path, data)
 	}
-	w.write(t, u.Host, u.Path, data)
 	return fakeFile{Path: rel, URL: rawURL, SHA1: sha1Hex(data), Size: int64(len(data))}
 }
 
@@ -254,12 +263,16 @@ func (w *fakeWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	key := r.Host + r.URL.Path
 	w.mu.Lock()
 	w.requests[key]++
+	statusOverride := w.statusOverrides[key]
 	fail := w.failures[key] > 0
 	if fail {
 		w.failures[key]--
 	}
 	w.mu.Unlock()
 	switch {
+	case statusOverride != 0:
+		http.Error(rw, fmt.Sprintf("injected status %d", statusOverride), statusOverride)
+		return
 	case fail:
 		http.Error(rw, "injected failure", http.StatusServiceUnavailable)
 		return
@@ -287,15 +300,74 @@ func (w *fakeWorld) failNext(t testing.TB, rawURL string, n int) {
 	w.failures[w.key(t, rawURL)] += n
 }
 
-// requestsFor returns how many requests the fake Mojang answered for the
-// files' URLs.
+// setStatus forces rawURL to respond with the given HTTP status (0 clears it).
+func (w *fakeWorld) setStatus(t testing.TB, rawURL string, status int) {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if status == 0 {
+		delete(w.statusOverrides, w.key(t, rawURL))
+		return
+	}
+	w.statusOverrides[w.key(t, rawURL)] = status
+}
+
+// corruptURL replaces the payload served at rawURL with data, triggering
+// checksum verification failure on that specific host/path.
+func (w *fakeWorld) corruptURL(t testing.TB, rawURL string, data []byte) {
+	t.Helper()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.write(t, u.Host, u.Path, data)
+}
+
+// setHostDown simulates a completely unreachable host: requests to host are
+// counted and immediately fail with a network error.
+func (w *fakeWorld) setHostDown(host string, down bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if down {
+		w.downHosts[host] = true
+		return
+	}
+	delete(w.downHosts, host)
+}
+
+// requestsFor returns how many requests the fake world answered for the
+// files' official and mirror URLs.
 func (w *fakeWorld) requestsFor(t testing.TB, files ...fakeFile) int {
 	t.Helper()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	n := 0
 	for _, f := range files {
-		n += w.requests[w.key(t, f.URL)]
+		for _, cand := range netx.BMCLAPI.Candidates(f.URL) {
+			n += w.requests[w.key(t, cand)]
+		}
+	}
+	return n
+}
+
+// requestsForURL returns how many requests the fake world saw for rawURL.
+func (w *fakeWorld) requestsForURL(t testing.TB, rawURL string) int {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.requests[w.key(t, rawURL)]
+}
+
+// requestsForHost returns how many requests the fake world saw for host.
+func (w *fakeWorld) requestsForHost(host string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	prefix := host + "/"
+	n := 0
+	for k, c := range w.requests {
+		if strings.HasPrefix(k, prefix) {
+			n += c
+		}
 	}
 	return n
 }
@@ -321,13 +393,29 @@ func (w *fakeWorld) key(t testing.TB, rawURL string) string {
 }
 
 // routeAll sends every request to target, keeping its original host in the
-// Host header.
+// Host header. Hosts marked down in world fail with a network error.
 type routeAll struct {
+	world  *fakeWorld
 	target *url.URL
 	next   http.RoundTripper
 }
 
 func (r routeAll) RoundTrip(req *http.Request) (*http.Response, error) {
+	host := req.Host
+	if host == "" {
+		host = req.URL.Host
+	}
+	if r.world != nil {
+		r.world.mu.Lock()
+		down := r.world.downHosts[host]
+		if down {
+			r.world.requests[host+req.URL.Path]++
+		}
+		r.world.mu.Unlock()
+		if down {
+			return nil, errors.New("fakeWorld: host down: " + host)
+		}
+	}
 	out := req.Clone(req.Context())
 	if out.Host == "" {
 		out.Host = req.URL.Host
