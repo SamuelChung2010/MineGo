@@ -184,6 +184,12 @@ func TestMergeExpectedStages(t *testing.T) {
 			want: []string{"resolve", "plan", "download", "post-process"},
 		},
 		{
+			name: "install with coalesced post-process keeps java after post-process",
+			seen: []string{"resolve", "plan", "download", "java", "java-runtime"},
+			kind: taskKindInstall,
+			want: []string{"resolve", "plan", "download", "post-process", "java", "java-runtime"},
+		},
+		{
 			name: "launch with optional resolve and java-runtime",
 			seen: []string{"resolve", "plan", "download", "post-process", "java", "java-runtime"},
 			kind: taskKindLaunch,

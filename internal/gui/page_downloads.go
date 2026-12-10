@@ -349,6 +349,16 @@ func taskSeenStages(r TaskRow) []string {
 	return appendUniqueStage(r.Stages, r.Stage)
 }
 
+var canonicalStageOrder = map[string]int{
+	"resolve":      0,
+	"plan":         1,
+	"download":     2,
+	"post-process": 3,
+	"java":         4,
+	"java-runtime": 5,
+	"launch":       6,
+}
+
 func mergeExpectedStages(seen []string, kind string) []string {
 	expected := expectedTaskStages[kind]
 	if len(expected) == 0 {
@@ -364,6 +374,20 @@ func mergeExpectedStages(seen []string, kind string) []string {
 	for _, st := range seen {
 		if expectedSet[st] {
 			lastExpected = st
+			continue
+		}
+		if ord, ok := canonicalStageOrder[st]; ok {
+			anchor := ""
+			for _, exp := range expected {
+				if expOrd, ok := canonicalStageOrder[exp]; ok && expOrd < ord {
+					anchor = exp
+				}
+			}
+			if anchor == "" {
+				leading = append(leading, st)
+			} else {
+				after[anchor] = append(after[anchor], st)
+			}
 			continue
 		}
 		if lastExpected == "" {
