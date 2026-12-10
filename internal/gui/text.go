@@ -9,6 +9,19 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/event"
 )
 
+const (
+	taskKindInstall = "install"
+	taskKindLaunch  = "launch"
+)
+
+// expectedTaskStages lists the normal stages of each task kind in order.
+// Optional stages ("resolve", "java-runtime") are omitted here and shown only
+// once Core reports them.
+var expectedTaskStages = map[string][]string{
+	taskKindInstall: {"plan", "download", "post-process"},
+	taskKindLaunch:  {"plan", "download", "post-process", "java", "launch"},
+}
+
 // stageLabels names Core's task stages as users read them. A stage that is
 // not listed (Fake Core's, or a new one) shows as Core names it.
 var stageLabels = map[string]string{

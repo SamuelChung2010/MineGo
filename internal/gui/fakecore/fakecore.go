@@ -310,7 +310,7 @@ func (f *FakeCore) Install(versionID string) task.ID {
 		info: task.Info{
 			ID:      id,
 			Name:    "安装 Minecraft " + versionID,
-			Stage:   "准备安装计划",
+			Stage:   "plan",
 			State:   task.Running,
 			Started: time.Now(),
 			Progress: event.Progress{
@@ -359,7 +359,7 @@ func (f *FakeCore) Launch(instanceID string) task.ID {
 		info: task.Info{
 			ID:      id,
 			Name:    "启动 " + instName,
-			Stage:   "准备 Java 运行时",
+			Stage:   "plan",
 			State:   task.Running,
 			Started: time.Now(),
 			Progress: event.Progress{
@@ -452,7 +452,7 @@ func (f *FakeCore) stepInstallLocked(t *simTask) {
 	const totalBytes = 120 * 1024 * 1024
 	switch t.step {
 	case 1:
-		t.info.Stage = "下载版本文件"
+		t.info.Stage = "download"
 		t.info.Progress = event.Progress{
 			Items:       1,
 			ItemsTotal:  4,
@@ -470,7 +470,7 @@ func (f *FakeCore) stepInstallLocked(t *simTask) {
 	case 2:
 		if errInfo, fail := f.failVersions[t.targetID]; fail {
 			cp := *errInfo
-			t.info.Stage = "校验文件"
+			t.info.Stage = "download"
 			t.info.State = task.Failed
 			t.info.Ended = time.Now()
 			t.info.Err = &cp
@@ -485,7 +485,7 @@ func (f *FakeCore) stepInstallLocked(t *simTask) {
 			})
 			return
 		}
-		t.info.Stage = "下载运行库"
+		t.info.Stage = "download"
 		t.info.Progress = event.Progress{
 			Items:       2,
 			ItemsTotal:  4,
@@ -501,7 +501,7 @@ func (f *FakeCore) stepInstallLocked(t *simTask) {
 			Progress: t.info.Progress,
 		})
 	case 3:
-		t.info.Stage = "下载资源文件"
+		t.info.Stage = "download"
 		t.info.Progress = event.Progress{
 			Items:       3,
 			ItemsTotal:  4,
@@ -517,7 +517,7 @@ func (f *FakeCore) stepInstallLocked(t *simTask) {
 			Progress: t.info.Progress,
 		})
 	default:
-		t.info.Stage = "校验并整理文件"
+		t.info.Stage = "post-process"
 		t.info.Progress = event.Progress{
 			Items:       4,
 			ItemsTotal:  4,
@@ -611,6 +611,7 @@ func (f *FakeCore) stepLaunchLocked(t *simTask) {
 				Code:    "instance.not-found",
 				Message: "找不到实例：" + t.targetID,
 			}
+			t.info.Stage = "java"
 			t.info.State = task.Failed
 			t.info.Ended = time.Now()
 			t.info.Err = errInfo
@@ -626,6 +627,7 @@ func (f *FakeCore) stepLaunchLocked(t *simTask) {
 		}
 		if errInfo, fail := f.failInsts[t.targetID]; fail {
 			cp := *errInfo
+			t.info.Stage = "java"
 			t.info.State = task.Failed
 			t.info.Ended = time.Now()
 			t.info.Err = &cp
@@ -639,7 +641,7 @@ func (f *FakeCore) stepLaunchLocked(t *simTask) {
 			})
 			return
 		}
-		t.info.Stage = "校验游戏文件"
+		t.info.Stage = "download"
 		t.info.Progress = event.Progress{
 			Items:       1,
 			ItemsTotal:  3,
@@ -655,7 +657,7 @@ func (f *FakeCore) stepLaunchLocked(t *simTask) {
 			Progress: t.info.Progress,
 		})
 	case 2:
-		t.info.Stage = "游戏运行中"
+		t.info.Stage = "launch"
 		t.info.Progress = event.Progress{
 			Items:       2,
 			ItemsTotal:  3,
@@ -694,7 +696,7 @@ func (f *FakeCore) stepLaunchLocked(t *simTask) {
 			},
 		)
 	default:
-		t.info.Stage = "游戏已退出"
+		t.info.Stage = "launch"
 		t.info.Progress = event.Progress{
 			Items:       3,
 			ItemsTotal:  3,

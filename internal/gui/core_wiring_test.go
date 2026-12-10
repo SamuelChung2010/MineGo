@@ -670,11 +670,11 @@ func TestFailuresExplained(t *testing.T) {
 		{Kind: event.TaskStarted, TaskID: "t1", Name: "安装 26.4"},
 		{Kind: event.TaskFailed, TaskID: "t1", Stage: "download", Err: &event.ErrorInfo{Code: "download.network", Message: "dial tcp: i/o timeout"}},
 	})
-	if err := tt.Click("下载"); err != nil {
+	if err := tt.Click("任务"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("网络连接失败，请检查网络或代理设置") || !tt.HasText("失败原因：dial tcp: i/o timeout（download.network）") ||
-		!tt.HasText("安装 26.4 · 下载游戏文件 · 失败") {
+		!tt.HasText("安装 26.4") || !tt.HasText("下载游戏文件") || !tt.HasText("✗") || !tt.HasText("失败") {
 		t.Errorf("install failure: %q", tt.Texts())
 	}
 

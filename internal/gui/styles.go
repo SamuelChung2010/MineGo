@@ -206,4 +206,104 @@ var (
 		s.Focused(s.Background(s.Palette.SurfaceHover)),
 		s.Checked(s.Background(s.Palette.Selection)),
 	)
+
+	taskManagerBodyStyle = s.Of(
+		s.Width(s.Fill),
+		s.Align(s.Start),
+		s.Gap(16),
+	)
+
+	taskSummaryColStyle = s.Of(
+		s.Basis(200),
+		s.MinWidth(140),
+		s.MaxWidth(210),
+		s.Shrink(1),
+		s.Padding(18),
+		s.Gap(16),
+		s.Radius(10),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.06)}),
+	)
+
+	taskMetricBlockStyle = s.Of(
+		s.Width(s.Fill),
+		s.Gap(6),
+	)
+
+	taskMetricTitleStyle = s.Of(
+		s.FontSize(13),
+		s.FontWeight(s.Semibold),
+		s.TextColor(s.Palette.TextMuted),
+	)
+
+	taskMetricValueStyle = s.Of(
+		s.FontSize(24),
+		s.FontWeight(s.Bold),
+		s.TextColor(s.Palette.Text),
+		s.SingleLine(true),
+	)
+
+	taskCardsColStyle = s.Of(
+		s.Grow(1),
+		s.Basis(340),
+		s.MinWidth(280),
+		s.Shrink(1),
+		s.Gap(12),
+	)
+
+	taskStepListStyle = s.Of(
+		s.Width(s.Fill),
+		s.Gap(6),
+	)
+
+	taskStepRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Gap(8),
+	)
+
+	taskStepStatusBaseStyle = s.Of(
+		s.Width(48),
+		s.NoShrink(true),
+		s.FontSize(12),
+		s.FontWeight(s.Semibold),
+		s.SingleLine(true),
+	)
+
+	taskStepDoneStyle = s.Of(
+		taskStepStatusBaseStyle,
+		s.TextColor(s.Palette.Success),
+	)
+
+	taskStepActiveStyle = s.Of(
+		taskStepStatusBaseStyle,
+		s.TextColor(s.Palette.Accent),
+	)
+
+	taskStepQueuedStyle = s.Of(
+		taskStepStatusBaseStyle,
+		s.TextColor(s.Palette.TextMuted),
+	)
+
+	taskStepFailedStyle = s.Of(
+		taskStepStatusBaseStyle,
+		s.TextColor(s.Palette.Danger),
+	)
+
+	taskStepLabelStyle = s.Of(
+		s.FontSize(13),
+		s.TextColor(s.Palette.Text),
+	)
+
+	taskStepLabelActiveStyle = s.Of(
+		taskStepLabelStyle,
+		strongStyle,
+	)
+
+	taskStepLabelMutedStyle = s.Of(
+		s.FontSize(13),
+		s.TextColor(s.Palette.TextMuted),
+	)
 )
