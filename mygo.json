@@ -2,8 +2,15 @@
   "name": "MineGo Launcher",
   "slug": "minego-launcher",
   "identifier": "io.github.samuelchung2010.minego",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
+  "license": "MIT",
+  "copyright": "Copyright (c) 2026 MineGo Launcher contributors",
+  "publisher": "MineGo Launcher contributors",
   "main": "./cmd/minego",
   "out": "build",
+  "resources": [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "linux": { "webview": false }
 }
