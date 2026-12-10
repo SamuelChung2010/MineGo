@@ -18,8 +18,10 @@ import (
 // Options configures one shared Engine. Limits apply across all its Fetch calls.
 type Options struct {
 	// Concurrency defaults to 8. PerHost defaults to 4. At most
-	// 4×Concurrency files are worked on at once, counting the disk work
-	// around each transfer; the rest wait their turn.
+	// 4×Concurrency files are worked on at once: transfers with the disk
+	// work around them, and re-checks of files taken over from a cancelled
+	// Fetch; the rest wait their turn. Not counted: each Fetch first checks
+	// its own files one at a time, outside the limit.
 	Concurrency, PerHost int
 	// Retries is the number of additional rounds over the ordered sources.
 	// Zero tries each source once. Backoff defaults to 250 ms and doubles up to 30 s.
@@ -105,9 +107,11 @@ func (e *engine) claim(f File) (*flight, bool) {
 }
 
 // take waits for one of the engine's slots unless ctx ends first. An owner
-// takes a slot before it touches the disk for its file. A goroutine holds at
-// most one slot and never waits for another flight while holding it, so
-// waiting here cannot deadlock.
+// takes a slot before it downloads its file, or re-checks a file it took
+// over. The first pass of each Fetch takes none: it checks the files one at
+// a time, and waiting here would queue it behind every transfer. A
+// goroutine holds at most one slot and never waits for another flight
+// while holding it, so waiting here cannot deadlock.
 func (e *engine) take(ctx context.Context) error {
 	select {
 	case e.slots <- struct{}{}:
