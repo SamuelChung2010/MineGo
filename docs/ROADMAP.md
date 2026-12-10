@@ -16,8 +16,7 @@ P0（缺一项就不发布）：
 
 P1（来不及就砍）：Fabric 与 Quilt。
 
-不在 Alpha：微软登录（等 Azure 应用审批）、Forge/NeoForge、整合包与 Modrinth/CurseForge、BMCLAPI 等镜像
-（等条款确认）、Temurin 提供者、macOS/Linux/ARM64 实机验证、自动更新。
+不在 Alpha：微软登录（等 Azure 应用审批）、Forge/NeoForge、整合包与 Modrinth/CurseForge、Temurin 提供者、macOS/Linux/ARM64 实机验证、自动更新。
 
 ## 2. 时间线
 
@@ -95,7 +94,7 @@ P1（来不及就砍）：Fabric 与 Quilt。
 | 事项 | 影响 | 需要谁做什么 |
 |---|---|---|
 | 微软登录 | 正版账户（不在 Alpha） | 项目负责人注册 Azure 应用并申请 Minecraft API 权限 |
-| BMCLAPI 等镜像 | 国内下载速度（不在 Alpha） | 项目负责人确认使用条款与署名要求 |
+| BMCLAPI 等镜像 | 已定：游戏本体、依赖库与加载器默认使用 BMCLAPI 并回退官方源（2026-12-10，#40）；模组与整合包后续用 MCIM | — |
 | 开源许可证 | 已定：自有代码 MIT（2026-12-09，#14） | — |
 | 仓库可见性 | 私有仓库 + GitHub Free：没有分支保护，Actions 分钟有限 | 项目负责人倾向公开：#14 完成公开前检查后由项目负责人批准公开，随后启用 main 规则集（WORKFLOW §8） |
 | m2 与各 Agent 额度 | 派单 | 在 [MACHINES.md](MACHINES.md) 登记 |
@@ -104,6 +103,6 @@ P1（来不及就砍）：Fabric 与 Quilt。
 
 - 微软登录（B9、C4、T07/T08），凭据存 `mygo.Secrets`。
 - Forge/NeoForge（安装器处理器、T16 相对路径、T19/T20 年份版本号）。
-- 镜像与下载源（`netx.Mirror`）、整合包（.mrpack）、Modrinth、CurseForge（需 API Key）。
+- 镜像与下载源（`netx.Mirror`）：模组、光影、材质与整合包接入 MCIM（`mcimirror.top`，接入前先在 `mcmod-info-mirror/mcim-rust-api` #12 登记启动器名称与 User-Agent，回退官方源）；整合包（.mrpack）、Modrinth、CurseForge（需 API Key）。
 - Temurin 提供者；macOS、Linux、ARM64 实机验证（F01–F03）。
 - 自动更新、单实例、托盘。

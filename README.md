@@ -9,7 +9,7 @@ v1.0.0-beta.8 原生 UI，Core（`core/...`）独立于界面框架。
 
 - Alpha 只有**离线账户**，用于本地开发与测试；还**没有**微软账户登录（计划在 Alpha 之后，见 ROADMAP §7）。
 - 离线账户不验证游戏所有权：不能进入开启正版验证的服务器和 Realms，也没有正版皮肤。
-- 请使用已购买的 Minecraft: Java Edition。MineGo 不分发游戏文件，游戏文件只从 Mojang 官方服务器下载。
+- 请使用已购买的 Minecraft: Java Edition。MineGo 不分发游戏文件，游戏本体、依赖库、资源文件与 Mojang Java 运行时默认优先通过 [BMCLAPI](https://bmclapidoc.bangbang93.com)（bangbang93）下载，失败时自动回退至 Mojang 官方服务器。
 
 ## 构建与运行
 
