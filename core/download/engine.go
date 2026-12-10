@@ -17,7 +17,9 @@ import (
 
 // Options configures one shared Engine. Limits apply across all its Fetch calls.
 type Options struct {
-	// Concurrency defaults to 8. PerHost defaults to 4.
+	// Concurrency defaults to 8. PerHost defaults to 4. At most
+	// 4×Concurrency files are worked on at once, counting the disk work
+	// around each transfer; the rest wait their turn.
 	Concurrency, PerHost int
 	// Retries is the number of additional rounds over the ordered sources.
 	// Zero tries each source once. Backoff defaults to 250 ms and doubles up to 30 s.
@@ -36,6 +38,12 @@ type engine struct {
 	client *http.Client
 	opts   Options
 	cache  *hashCache
+	// slots bounds the files worked on across all Fetch calls (see take).
+	// Fetch starts a goroutine for each file; unbounded, thousands of them
+	// blocked in file-system calls would each hold an OS thread (about
+	// 4,000 for one Minecraft version on Windows, where Go stops the
+	// program at 10,000).
+	slots  chan struct{}
 	mu     sync.Mutex
 	active map[string]*flight
 }
@@ -58,7 +66,13 @@ func New(client *http.Client, opts Options) Engine {
 	}
 	copyClient := *client
 	copyClient.Transport = newTransport(client.Transport, opts)
-	return &engine{client: &copyClient, opts: opts, cache: newCache(opts.HashCachePath), active: make(map[string]*flight)}
+	return &engine{
+		client: &copyClient,
+		opts:   opts,
+		cache:  newCache(opts.HashCachePath),
+		slots:  make(chan struct{}, 4*opts.Concurrency),
+		active: make(map[string]*flight),
+	}
 }
 
 type failure struct {
@@ -89,6 +103,22 @@ func (e *engine) claim(f File) (*flight, bool) {
 	e.active[f.Path] = current
 	return current, true
 }
+
+// take waits for one of the engine's slots unless ctx ends first. An owner
+// takes a slot before it touches the disk for its file. A goroutine holds at
+// most one slot and never waits for another flight while holding it, so
+// waiting here cannot deadlock.
+func (e *engine) take(ctx context.Context) error {
+	select {
+	case e.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// give returns a slot obtained from take.
+func (e *engine) give() { <-e.slots }
 
 func (e *engine) finish(p *flight, ctx context.Context) {
 	e.mu.Lock()
@@ -255,7 +285,12 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 		// An independent caller may outlive the owner or require extra checks.
 		j.current, j.owner = e.claim(f)
 		if j.owner {
-			ok, err := e.cache.present(ctx, f)
+			err := e.take(ctx)
+			ok := false
+			if err == nil {
+				ok, err = e.cache.present(ctx, f)
+				e.give()
+			}
 			if ok || err != nil {
 				j.current.result = Result{Path: f.Path, Skipped: ok, Err: err}
 				e.finish(j.current, ctx)
@@ -267,6 +302,10 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 	}
 	defer e.finish(j.current, ctx)
 	r := &j.current.result
+	if r.Err = e.take(ctx); r.Err != nil {
+		return *r
+	}
+	defer e.give()
 	r.Source, r.Err = e.download(ctx, f, &meter{p: p, remaining: j.planned})
 	if r.Err == nil {
 		p.Add(1, 0)
