@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
@@ -598,6 +599,7 @@ func TestInstallKeepsRootLockAcrossGameRootSwitch(t *testing.T) {
 	rootA := filepath.Join(t.TempDir(), "root-a")
 	rootB := filepath.Join(t.TempDir(), "root-b")
 
+	javaPath := newFakeRuntime(t, "21.0.8").Java
 	setRoot := func(root string) {
 		t.Helper()
 		cfg, err := s.Settings()
@@ -605,6 +607,7 @@ func TestInstallKeepsRootLockAcrossGameRootSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.GameRoot = root
+		cfg.JavaPath = javaPath
 		if err := s.SaveSettings(cfg); err != nil {
 			t.Fatal(err)
 		}
@@ -715,6 +718,7 @@ func TestQueuedInstallUsesBoundRootRepoAfterGameRootSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	javaPath := newFakeRuntime(t, "21.0.8").Java
 	setRoot := func(root string) {
 		t.Helper()
 		cfg, err := s.Settings()
@@ -722,6 +726,7 @@ func TestQueuedInstallUsesBoundRootRepoAfterGameRootSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.GameRoot = root
+		cfg.JavaPath = javaPath
 		if err := s.SaveSettings(cfg); err != nil {
 			t.Fatal(err)
 		}
@@ -818,33 +823,20 @@ func TestNewAppliesSavedProxyConfig(t *testing.T) {
 	}
 }
 
-// Install and Launch return a task ID at once, so "not implemented" reaches
-// front ends the way every failure does: a failed task with a stable code.
-func TestInstallAndLaunchFailAsNotImplemented(t *testing.T) {
-	for _, tc := range []struct {
-		method string
-		start  func(API) task.ID
-	}{
-		{"Launch", func(api API) task.ID { return api.Launch("inst-1.20.1") }},
-	} {
-		t.Run(tc.method, func(t *testing.T) {
-			s := newTestService(t)
-			rec := record(t, s)
-			id := tc.start(s)
-			end := rec.waitEnd(t, id)
-			last := end[len(end)-1]
-			if last.Kind != event.TaskFailed || last.Err == nil {
-				t.Fatalf("task ended with %+v, want TaskFailed with an error", last)
-			}
-			if last.Err.Code != CodeNotImplemented || last.Err.Retryable || !strings.Contains(last.Err.Message, tc.method+" is not implemented") {
-				t.Errorf("ErrorInfo %+v", *last.Err)
-			}
-			if info := findTask(t, s, id); info.State != task.Failed || info.Err == nil || info.Err.Code != CodeNotImplemented {
-				t.Errorf("Tasks() shows %+v", info)
-			}
-			if err := s.tasks.Wait(t.Context(), id); !errors.Is(err, ErrNotImplemented) {
-				t.Errorf("the task's error %v does not wrap ErrNotImplemented", err)
-			}
-		})
+// Launch reports validation failures through both the event stream and Wait.
+func TestLaunchReportsInvalidPlayer(t *testing.T) {
+	s := newTestService(t)
+	rec := record(t, s)
+	id := s.Launch("inst-1.20.1")
+	end := rec.waitEnd(t, id)
+	last := end[len(end)-1]
+	if last.Kind != event.TaskFailed || last.Err == nil || !strings.Contains(last.Err.Message, "offline player") {
+		t.Fatalf("launch ended with %+v", last)
+	}
+	if info := findTask(t, s, id); info.State != task.Failed || info.Err == nil || info.Err.Message != last.Err.Message {
+		t.Errorf("Tasks() shows %+v", info)
+	}
+	if err := s.tasks.Wait(t.Context(), id); !errors.Is(err, account.ErrInvalidName) {
+		t.Errorf("Wait: %v, want invalid player name", err)
 	}
 }
