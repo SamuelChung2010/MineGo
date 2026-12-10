@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core/event"
-	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/platform"
+	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
 
@@ -36,21 +36,42 @@ func TestRuntimeRequirement(t *testing.T) {
 	}
 }
 
-func TestCancelQueuedJava(t *testing.T) {
-	s := newTestService(t)
-	s.javaSlot <- struct{}{}
-	defer func() { <-s.javaSlot }()
-	rec := record(t, s)
-	id := s.tasks.Start("wait for Java", func(h task.Handle) error {
-		_, err := s.ensureJava(h, java.Requirement{}, "")
-		return err
-	})
-	rec.waitFor(t, "Java stage", func(e event.Event) bool { return e.TaskID == string(id) && e.Stage == "java" })
-	s.Cancel(id)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second*5)
-	defer cancel()
-	if err := s.tasks.Wait(ctx, id); !errors.Is(err, context.Canceled) {
-		t.Fatalf("waiting for Java: %v", err)
+// Simulate another automatic Ensure holding the slot. Both public entry
+// points must return from cancellation while that installation is still busy.
+func TestIntegrationCancelQueuedJava(t *testing.T) {
+	e := newE2E(t)
+	cfg := settings.Defaults()
+	cfg.GameRoot = e.root
+	cfg.OfflineName = e.player
+	if err := e.s.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	e.s.javaSlot <- struct{}{}
+	defer func() { <-e.s.javaSlot }()
+	for _, op := range []struct {
+		name  string
+		start func(string) task.ID
+	}{
+		{"install", e.s.Install}, {"launch", e.s.Launch},
+	} {
+		t.Run(op.name, func(t *testing.T) {
+			id := op.start(e.w.release.ID)
+			defer e.s.Cancel(id)
+			e.rec.waitFor(t, "top-level Java stage", func(ev event.Event) bool {
+				return ev.TaskID == string(id) && ev.Kind == event.TaskProgress && ev.Stage == "java"
+			})
+			if !e.s.Cancel(id) {
+				t.Fatal("task ended before cancellation")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if err := e.s.tasks.Wait(ctx, id); !errors.Is(err, context.Canceled) {
+				t.Fatalf("waiting for Java: %v", err)
+			}
+			if info := findTask(t, e.s, id); info.State != task.Cancelled {
+				t.Fatalf("task: %+v", info)
+			}
+		})
 	}
 }
 
