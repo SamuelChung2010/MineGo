@@ -4,7 +4,7 @@
 //	minego-cli [flags] versions             installable and installed versions
 //	minego-cli [flags] java                 Java runtimes on this machine
 //	minego-cli [flags] install <version>    install a version
-//	minego-cli [flags] launch <instance>    start an instance, show the game's output
+//	minego-cli [flags] launch <instance>    start an instance or version, show the game's output
 //
 // Flags may come before or after the command:
 //
@@ -52,7 +52,7 @@ Commands:
   versions             list installable and installed versions
   java                 list the Java runtimes on this machine
   install <version>    install a version
-  launch <instance>    start an instance and show the game's output
+  launch <instance>    start an instance or version and show the game's output
 
 Flags, before or after the command:
   --data DIR    MineGo's data directory (default <user config dir>/MineGo)
