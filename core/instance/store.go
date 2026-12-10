@@ -411,7 +411,7 @@ func cloneInstances(list []Instance) []Instance {
 
 func backupCorruptFile(path string, data []byte) (string, error) {
 	backupPath := path + ".bak"
-	if err := os.Rename(path, backupPath); err == nil {
+	if err := fsutil.Rename(path, backupPath); err == nil {
 		return backupPath, nil
 	}
 	if err := fsutil.WriteFileAtomic(backupPath, data, 0o600); err != nil {

@@ -29,6 +29,42 @@ func TestWriteFileAtomic(t *testing.T) {
 	}
 }
 
+func TestRename(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.txt")
+	dst := filepath.Join(dir, "dst.txt")
+
+	if err := os.WriteFile(src, []byte("first"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rename(src, dst); err != nil {
+		t.Fatalf("Rename to new target: %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != "first" {
+		t.Fatalf("dst = %q, err=%v; want %q", got, err, "first")
+	}
+	if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("src still exists after Rename: err=%v", err)
+	}
+
+	// Replace an existing destination file.
+	if err := os.WriteFile(src, []byte("second"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rename(src, dst); err != nil {
+		t.Fatalf("Rename replacing existing target: %v", err)
+	}
+	got, err = os.ReadFile(dst)
+	if err != nil || string(got) != "second" {
+		t.Fatalf("replaced dst = %q, err=%v; want %q", got, err, "second")
+	}
+
+	if err := Rename(filepath.Join(dir, "missing"), dst); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Rename missing source = %v, want os.ErrNotExist", err)
+	}
+}
+
 func TestWithin(t *testing.T) {
 	base := filepath.FromSlash("/games/.minecraft")
 	if runtime.GOOS == "windows" {

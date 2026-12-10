@@ -18,6 +18,10 @@ import (
 // directory and a rename, so readers see the old content or the new, never a
 // partial file. The directory must exist.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return writeFileAtomic(path, data, perm, Rename)
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode, renameFn func(string, string) error) error {
 	dir, base := filepath.Split(path)
 	f, err := os.CreateTemp(dir, "."+base+".tmp-*")
 	if err != nil {
@@ -39,7 +43,7 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.Chmod(tmp, perm); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return renameFn(tmp, path)
 }
 
 // ErrOutside is returned when a path escapes the directory it must stay in.
