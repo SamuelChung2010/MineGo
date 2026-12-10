@@ -44,6 +44,9 @@ func (m *Model) versionsPage() {
 				rel := m.latestRelease.Get()
 				snap := m.latestSnapshot.Get()
 				if rel == "" && snap == "" {
+					if m.versionsLoading.Get() {
+						return "正在获取版本列表…"
+					}
 					return "浏览并安装 Minecraft 正式版与快照"
 				}
 				return fmt.Sprintf("最新正式版：%s · 最新快照：%s", rel, snap)
@@ -174,12 +177,19 @@ func (m *Model) startInstall(versionID string) {
 	m.installingByVersion.Set(next)
 }
 
+// selectVersionForLaunch selects an instance of versionID on the home page,
+// creating one when the version has none (installed by another launcher).
 func (m *Model) selectVersionForLaunch(versionID string) {
+	found := false
 	for _, in := range m.instances.Peek() {
 		if in.VersionID == versionID {
 			m.selectedInstanceID.Set(in.ID)
+			found = true
 			break
 		}
+	}
+	if !found {
+		m.ensureInstanceAsync(versionID, true)
 	}
 	m.page.Set(PageHome)
 }

@@ -15,10 +15,12 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/event"
@@ -121,6 +123,13 @@ type Model struct {
 	launchSeq       uint64
 	launchCancelled bool
 
+	// defaultGameRoot fills an empty GameRoot when the settings load
+	// (SetDefaultGameRoot). Set before loading; read on the main thread.
+	defaultGameRoot string
+	// versionsTimeout bounds one Versions call, so a hung network shows an
+	// error instead of an endless wait. Set before loading.
+	versionsTimeout time.Duration
+
 	// Main-thread-only cached full settings so saving preserves unedited fields.
 	baseSettings        settings.Settings
 	settingsLoadedOnce  bool
@@ -130,10 +139,20 @@ type Model struct {
 	// not missed.
 	launchPending bool
 	launchRecords map[string]launchRecord
+	// launchGameID is the game session (event TaskID of game.*) that the
+	// latest launch started; once set, the game, not the launch task, drives
+	// the launch card. Main thread only.
+	launchGameID string
+	// pendingSelectID is an instance to select once a catalog refresh lists
+	// it (a created instance). Main thread only.
+	pendingSelectID string
 
 	page           *ui.Signal[string]
 	tasks          *ui.Store[[]TaskRow]
 	settingsLoaded *ui.Signal[bool]
+	// settingsError says why the settings could not be read (or that a
+	// corrupt file was replaced by defaults); empty when they loaded.
+	settingsError *ui.Signal[string]
 
 	// Home page state.
 	instances          *ui.Signal[[]instance.Instance]
@@ -154,6 +173,7 @@ type Model struct {
 	versionFilter       *ui.Signal[int]               // 0: all, 1: release, 2: snapshot
 	versionSearch       *ui.Signal[string]
 	versionsError       *ui.Signal[string]
+	versionsLoading     *ui.Signal[bool]
 
 	// Settings page state.
 	gameRoot            *ui.Signal[string]
@@ -172,12 +192,14 @@ type Model struct {
 // that only exercise Apply.
 func NewModel(api core.API) *Model {
 	return &Model{
-		api:            api,
-		baseSettings:   settings.Settings{Schema: settings.SchemaVersion, DownloadSource: "official"},
-		launchRecords:  make(map[string]launchRecord),
-		page:           ui.NewSignal(PageHome),
-		tasks:          ui.NewStore([]TaskRow(nil)),
-		settingsLoaded: ui.NewSignal(api == nil),
+		api:             api,
+		versionsTimeout: 60 * time.Second,
+		baseSettings:    settings.Settings{Schema: settings.SchemaVersion, DownloadSource: "official"},
+		launchRecords:   make(map[string]launchRecord),
+		page:            ui.NewSignal(PageHome),
+		tasks:           ui.NewStore([]TaskRow(nil)),
+		settingsLoaded:  ui.NewSignal(api == nil),
+		settingsError:   ui.NewSignal(""),
 
 		instances:          ui.NewSignalFunc([]instance.Instance(nil), nil),
 		selectedInstanceID: ui.NewSignal(""),
@@ -196,6 +218,7 @@ func NewModel(api core.API) *Model {
 		versionFilter:       ui.NewSignal(0),
 		versionSearch:       ui.NewSignal(""),
 		versionsError:       ui.NewSignal(""),
+		versionsLoading:     ui.NewSignal(false),
 
 		gameRoot:            ui.NewSignal(""),
 		javaMode:            ui.NewSignal(0),
@@ -208,6 +231,14 @@ func NewModel(api core.API) *Model {
 		settingsNotice:      ui.NewSignal(""),
 		settingsNoticeError: ui.NewSignal(false),
 	}
+}
+
+// SetDefaultGameRoot sets the game directory used when the settings name
+// none, as on a first run: the model fills it in and saves it, because
+// Install and Launch need an absolute game directory. Call it before
+// LoadSync or RefreshAsync.
+func (m *Model) SetDefaultGameRoot(dir string) {
+	m.defaultGameRoot = dir
 }
 
 // SetPage switches the active sidebar page. Must run on the main thread.
@@ -357,8 +388,8 @@ func (m *Model) LoadSync(ctx context.Context) {
 	catSeq, catCtx, catCancel := m.beginCatalogRefresh(ctx)
 	defer catCancel()
 
-	if st, err := m.api.Settings(); err == nil && !m.isStaleSettings(setSeq) {
-		m.applySettingsToSignals(st)
+	if st, err := m.api.Settings(); !m.isStaleSettings(setSeq) {
+		m.applySettingsResult(st, err, nil)
 	}
 	rtSnap := m.fetchRuntimeSnapshot(rtCtx)
 	if !m.isStaleRuntime(rtSeq) {
@@ -381,20 +412,7 @@ func (m *Model) RefreshAsync(ctx context.Context, post func(func())) {
 	}
 	m.setBaseContext(ctx)
 
-	setSeq, setCtx, setCancel := m.beginSettingsOp(ctx)
-	go func() {
-		defer setCancel()
-		st, err := m.api.Settings()
-		if err != nil || setCtx.Err() != nil || m.isStaleSettings(setSeq) {
-			return
-		}
-		post(func() {
-			if m.isStaleSettings(setSeq) {
-				return
-			}
-			m.applySettingsToSignals(st)
-		})
-	}()
+	m.loadSettingsAsync(ctx, post, nil)
 
 	rtSeq, rtCtx, rtCancel := m.beginRuntimeRefresh(ctx)
 	go func() {
@@ -412,6 +430,7 @@ func (m *Model) RefreshAsync(ctx context.Context, post func(func())) {
 	}()
 
 	catSeq, catCtx, catCancel := m.beginCatalogRefresh(ctx)
+	m.versionsLoading.Set(true)
 	go func() {
 		defer catCancel()
 		snap := m.fetchCatalogSnapshot(catCtx)
@@ -440,6 +459,7 @@ func (m *Model) refreshVersionsAndInstancesAsync() {
 		return
 	}
 	seq, reqCtx, cancel := m.beginCatalogRefresh(m.baseContext())
+	m.versionsLoading.Set(true)
 	go func() {
 		defer cancel()
 		snap := m.fetchCatalogSnapshot(reqCtx)
@@ -472,11 +492,14 @@ func (m *Model) fetchCatalogSnapshot(ctx context.Context) catalogSnapshot {
 		snap.hasInstances = true
 		snap.instances = insts
 	}
-	if vl, err := m.api.Versions(ctx); err == nil {
+	// A fallback timeout (PR #27 review): Versions may fetch the manifest.
+	vctx, cancel := context.WithTimeout(ctx, m.versionsTimeout)
+	defer cancel()
+	if vl, err := m.api.Versions(vctx); err == nil {
 		snap.hasVersions = true
 		snap.versions = vl
 	} else if ctx.Err() == nil {
-		snap.versionsErr = err.Error()
+		snap.versionsErr = describeVersionsError(err)
 	}
 	return snap
 }
@@ -507,8 +530,13 @@ func (m *Model) applyRuntimeSnapshot(snap runtimeSnapshot) {
 }
 
 func (m *Model) applyCatalogSnapshot(snap catalogSnapshot) {
+	m.versionsLoading.Set(false)
 	if snap.hasInstances {
 		m.instances.Set(snap.instances)
+		if id := m.pendingSelectID; id != "" && hasInstance(snap.instances, id) {
+			m.pendingSelectID = ""
+			m.selectedInstanceID.Set(id)
+		}
 		m.syncSelectedInstance(snap.instances, m.preferredInstanceID, false)
 	}
 	if snap.hasVersions && snap.versions != nil {
@@ -539,6 +567,112 @@ func (m *Model) pruneInstallingTasks(doneIDs map[string]struct{}) {
 	if next != nil {
 		m.installingByVersion.Set(next)
 	}
+}
+
+// loadSettingsAsync reads the settings off the main thread and applies them
+// with applySettingsResult; after, when set, runs on the main thread once
+// they loaded. A newer settings operation discards the result.
+func (m *Model) loadSettingsAsync(parent context.Context, post func(func()), after func()) {
+	seq, ctx, cancel := m.beginSettingsOp(parent)
+	go func() {
+		defer cancel()
+		st, err := m.api.Settings()
+		if ctx.Err() != nil || m.isStaleSettings(seq) {
+			return
+		}
+		post(func() {
+			if m.isStaleSettings(seq) {
+				return
+			}
+			if m.applySettingsResult(st, err, post) && after != nil {
+				after()
+			}
+		})
+	}()
+}
+
+// loadSettingsSync is loadSettingsAsync for when no window can post yet.
+func (m *Model) loadSettingsSync() bool {
+	seq, _, cancel := m.beginSettingsOp(nil)
+	defer cancel()
+	st, err := m.api.Settings()
+	if m.isStaleSettings(seq) {
+		return false
+	}
+	return m.applySettingsResult(st, err, nil)
+}
+
+// applySettingsResult folds what api.Settings returned into the model, on
+// the main thread, and reports whether settings were loaded.
+//
+// Settings that could not be read change nothing (before a first load,
+// launching and saving stay disabled) and settingsError says why; the user
+// can retry. Core replaces a corrupt file with defaults, which load, and
+// settingsError says so. An empty game directory is filled with the default
+// one and saved; with post nil the save runs before this returns.
+func (m *Model) applySettingsResult(st settings.Settings, err error, post func(func())) bool {
+	if err != nil && st.Schema == 0 {
+		m.settingsError.Set("读取设置失败：" + err.Error())
+		return false
+	}
+	switch {
+	case err == nil:
+		m.settingsError.Set("")
+	case errors.Is(err, settings.ErrCorrupt):
+		m.settingsError.Set("设置文件已损坏，已恢复默认设置（原文件已备份）：" + err.Error())
+	default:
+		m.settingsError.Set("读取设置时出现问题：" + err.Error())
+	}
+	fill := strings.TrimSpace(st.GameRoot) == "" && m.defaultGameRoot != ""
+	if fill {
+		st.GameRoot = m.defaultGameRoot
+	}
+	m.applySettingsToSignals(st)
+	if fill {
+		m.saveDefaultGameRoot(st, post)
+	}
+	return true
+}
+
+// saveDefaultGameRoot saves settings whose empty game directory was filled
+// with the default: Install reads the game directory from the saved
+// settings. With post nil it saves before returning.
+func (m *Model) saveDefaultGameRoot(st settings.Settings, post func(func())) {
+	seq, _, cancel := m.beginSettingsOp(nil)
+	done := func(err error) {
+		if m.isStaleSettings(seq) {
+			return
+		}
+		if err != nil {
+			m.settingsError.Set("无法保存默认游戏目录：" + err.Error())
+			return
+		}
+		// The version list reads the game directory: list the new one.
+		m.refreshVersionsAndInstancesAsync()
+	}
+	if post == nil {
+		defer cancel()
+		done(m.api.SaveSettings(st))
+		return
+	}
+	go func() {
+		defer cancel()
+		err := m.api.SaveSettings(st)
+		post(func() { done(err) })
+	}()
+}
+
+// retrySettings reads the settings again after reading them failed.
+func (m *Model) retrySettings() {
+	if m.api == nil {
+		return
+	}
+	m.settingsError.Set("正在重新读取设置…")
+	if post := m.getPost(); post != nil {
+		m.loadSettingsAsync(nil, post, nil)
+		return
+	}
+	m.loadSettingsSync()
 }
 
 func (m *Model) applySettingsToSignals(st settings.Settings) {
@@ -578,6 +712,68 @@ func (m *Model) applySettingsToSignals(st settings.Settings) {
 			m.syncSelectedInstance(insts, st.SelectedInstance, true)
 		}
 	}
+}
+
+func hasInstance(insts []instance.Instance, id string) bool {
+	for _, in := range insts {
+		if in.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureInstance returns the ID of an instance of versionID, creating one
+// when there is none: named after the version, with its own game directory
+// (version isolation, as Fake Core's instances).
+func (m *Model) ensureInstance(ctx context.Context, versionID string) (string, error) {
+	insts, err := m.api.Instances(ctx)
+	if err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool, len(insts))
+	for _, in := range insts {
+		if in.VersionID == versionID {
+			return in.ID, nil
+		}
+		taken[in.ID] = true
+	}
+	id := versionID
+	for n := 2; taken[id]; n++ {
+		id = fmt.Sprintf("%s-%d", versionID, n)
+	}
+	in := instance.Instance{ID: id, Name: versionID, VersionID: versionID, Isolated: true}
+	if err := m.api.SaveInstance(ctx, in); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// ensureInstanceAsync runs ensureInstance off the main thread, then lists
+// the instances again; with selectIt the instance becomes the selected one.
+// A failure shows on the home page.
+func (m *Model) ensureInstanceAsync(versionID string, selectIt bool) {
+	post := m.getPost()
+	if m.api == nil || post == nil || versionID == "" {
+		return
+	}
+	ctx := m.baseContext()
+	go func() {
+		id, err := m.ensureInstance(ctx, versionID)
+		if ctx.Err() != nil {
+			return
+		}
+		post(func() {
+			if err != nil {
+				m.launchNotice.Set("创建实例失败：" + err.Error())
+				return
+			}
+			if selectIt {
+				m.pendingSelectID = id
+			}
+			m.refreshVersionsAndInstancesAsync()
+		})
+	}()
 }
 
 func (m *Model) syncSelectedInstance(insts []instance.Instance, preferredID string, forcePreferred bool) {
@@ -636,7 +832,13 @@ func (m *Model) Apply(batch []event.Event) {
 	}
 	lastLaunchID := m.lastLaunchTaskID.Peek()
 	shouldRefreshCatalog := false
-	var finishedTaskIDs map[string]struct{}
+	var finishedTaskIDs, succeededTaskIDs map[string]struct{}
+	mark := func(set *map[string]struct{}, id string) {
+		if *set == nil {
+			*set = make(map[string]struct{})
+		}
+		(*set)[id] = struct{}{}
+	}
 
 	m.tasks.Update(func(rows *[]TaskRow) {
 		index := make(map[string]int, len(*rows))
@@ -644,8 +846,10 @@ func (m *Model) Apply(batch []event.Event) {
 			index[r.ID] = i
 		}
 		for _, e := range batch {
-			if e.TaskID == "" || e.ParentID != "" {
-				continue // the downloads page lists top-level tasks only
+			// The downloads page lists top-level tasks only. Game events
+			// carry a game session's ID, not a task's.
+			if e.TaskID == "" || e.ParentID != "" || isGameEvent(e.Kind) {
+				continue
 			}
 			i, ok := index[e.TaskID]
 			if !ok {
@@ -676,10 +880,8 @@ func (m *Model) Apply(batch []event.Event) {
 			case event.TaskFinished:
 				r.State = "succeeded"
 				r.BytesPerSec = 0
-				if finishedTaskIDs == nil {
-					finishedTaskIDs = make(map[string]struct{})
-				}
-				finishedTaskIDs[e.TaskID] = struct{}{}
+				mark(&finishedTaskIDs, e.TaskID)
+				mark(&succeededTaskIDs, e.TaskID)
 				if e.TaskID != lastLaunchID {
 					shouldRefreshCatalog = true
 				}
@@ -690,17 +892,11 @@ func (m *Model) Apply(batch []event.Event) {
 					r.Err = e.Err.Message
 					r.ErrCode = e.Err.Code
 				}
-				if finishedTaskIDs == nil {
-					finishedTaskIDs = make(map[string]struct{})
-				}
-				finishedTaskIDs[e.TaskID] = struct{}{}
+				mark(&finishedTaskIDs, e.TaskID)
 			case event.TaskCancelled:
 				r.State = "cancelled"
 				r.BytesPerSec = 0
-				if finishedTaskIDs == nil {
-					finishedTaskIDs = make(map[string]struct{})
-				}
-				finishedTaskIDs[e.TaskID] = struct{}{}
+				mark(&finishedTaskIDs, e.TaskID)
 			}
 		}
 	})
@@ -712,14 +908,17 @@ func (m *Model) Apply(batch []event.Event) {
 		installingIDs[tid] = struct{}{}
 	}
 	for _, e := range batch {
+		if isGameEvent(e.Kind) {
+			m.applyGameEvent(e)
+			continue
+		}
 		if e.TaskID == "" || e.ParentID != "" {
 			continue
 		}
 		if _, isInstall := installingIDs[e.TaskID]; isInstall {
 			continue
 		}
-		isGameEvent := e.Kind == event.GameStarted || e.Kind == event.GameLog || e.Kind == event.GameExited
-		if e.TaskID != lastLaunchID && !m.launchPending && !isGameEvent {
+		if e.TaskID != lastLaunchID && !m.launchPending {
 			if e.Kind == event.TaskFinished || e.Kind == event.TaskFailed || e.Kind == event.TaskCancelled {
 				delete(m.launchRecords, e.TaskID)
 			}
@@ -729,47 +928,31 @@ func (m *Model) Apply(batch []event.Event) {
 		switch e.Kind {
 		case event.TaskStarted:
 			rec.state = "running"
-			stage := e.Stage
+			stage := stageLabel(e.Stage)
 			if stage == "" {
 				stage = "准备启动"
 			}
 			rec.status = "正在启动：" + stage
 		case event.TaskProgress:
-			if rec.state != "playing" && e.Stage != "" {
+			if e.Stage != "" {
 				rec.state = "running"
-				rec.status = "正在启动：" + e.Stage
-			}
-		case event.GameStarted:
-			rec.state = "playing"
-			msg := e.Message
-			if msg == "" {
-				msg = "游戏运行中"
-			}
-			rec.status = msg
-		case event.GameLog:
-			if e.Log != nil && e.Log.Text != "" {
-				rec.detail = e.Log.Text
-			}
-		case event.GameExited:
-			if e.Message != "" {
-				rec.detail = e.Message
+				rec.status = "正在启动：" + stageLabel(e.Stage)
 			}
 		case event.TaskFinished:
 			rec.state = "succeeded"
-			if rec.detail != "" {
-				rec.status = "最近一次启动：" + rec.detail
-			} else {
-				rec.status = "最近一次启动：已完成"
-			}
+			rec.status = "最近一次启动：已完成"
 		case event.TaskFailed:
 			rec.state = "failed"
-			msg := "未知错误"
-			if e.Err != nil && e.Err.Message != "" {
-				msg = e.Err.Message
+			code, msg := "", ""
+			if e.Err != nil {
+				code, msg = e.Err.Code, e.Err.Message
 			}
-			rec.status = "启动失败：" + msg
-			if e.Err != nil && e.Err.Code != "" {
-				rec.detail = "错误码：" + e.Err.Code
+			rec.status = "启动失败：" + describeFailure(code, msg)
+			switch {
+			case code != "" && msg != "":
+				rec.detail = msg + "（错误码：" + code + "）"
+			case msg != "":
+				rec.detail = msg
 			}
 		case event.TaskCancelled:
 			rec.state = "cancelled"
@@ -789,6 +972,15 @@ func (m *Model) Apply(batch []event.Event) {
 		}
 	}
 
+	// An installed version gets an instance, so the home page can launch it.
+	if len(succeededTaskIDs) > 0 {
+		for ver, tid := range m.installingByVersion.Peek() {
+			if _, ok := succeededTaskIDs[tid]; ok {
+				m.ensureInstanceAsync(ver, false)
+			}
+		}
+	}
+
 	if len(finishedTaskIDs) > 0 {
 		m.pruneInstallingTasks(finishedTaskIDs)
 	}
@@ -798,7 +990,58 @@ func (m *Model) Apply(batch []event.Event) {
 	}
 }
 
+// applyGameEvent follows the game the latest launch started. Core reports a
+// game under its own session ID, not the launch task's, and publishes
+// game.started before the launch task finishes: the first game.started
+// while a launch is under way is that launch's game. From then on the game,
+// not the launch task, drives the launch card.
+func (m *Model) applyGameEvent(e event.Event) {
+	switch e.Kind {
+	case event.GameStarted:
+		if m.launchGameID != "" || m.launchState.Peek() != "running" {
+			return
+		}
+		m.launchGameID = e.TaskID
+		msg := e.Message
+		if msg == "" {
+			msg = "游戏运行中"
+		}
+		m.launchState.Set("playing")
+		m.launchStatus.Set(msg)
+		m.launchDetail.Set("")
+	case event.GameLog:
+		if m.launchGameID != "" && e.TaskID == m.launchGameID && e.Log != nil && e.Log.Text != "" {
+			m.launchDetail.Set(e.Log.Text)
+		}
+	case event.GameExited:
+		if m.launchGameID == "" || e.TaskID != m.launchGameID {
+			return
+		}
+		if exitedCleanly(e) {
+			m.launchState.Set("succeeded")
+			m.launchStatus.Set("最近一次启动：游戏已正常退出")
+			m.launchDetail.Set(e.Message)
+			return
+		}
+		reason := "游戏异常退出"
+		if e.Err != nil {
+			if h := errorHint(e.Err.Code); h != "" {
+				reason = h
+			}
+		}
+		if e.Message != "" {
+			reason += "（" + e.Message + "）"
+		}
+		// launchDetail keeps the game's last log line: often the cause.
+		m.launchState.Set("crashed")
+		m.launchStatus.Set(reason)
+	}
+}
+
 func (m *Model) applyLaunchRecord(rec launchRecord) {
+	if m.launchGameID != "" {
+		return // the game drives the card now
+	}
 	if rec.state != "" {
 		m.launchState.Set(rec.state)
 	}

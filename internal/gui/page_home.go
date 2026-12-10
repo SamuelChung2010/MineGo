@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -47,11 +48,15 @@ func (m *Model) homePage() {
 		return -1
 	})
 
+	hasInstances := ui.NewMemo(func() bool { return len(m.instances.Get()) > 0 })
+
 	// Page header.
 	ui.Column().Style(s.Gap(4)).Children(func() {
 		ui.Text("启动游戏").Style(pageTitleStyle)
 		ui.Text("选择实例与离线账户，一键启动 Minecraft").Style(mutedStyle)
 	})
+
+	m.settingsErrorBanner()
 
 	// Hero launch card.
 	ui.Column().Style(heroCardStyle).Children(func() {
@@ -60,39 +65,63 @@ func (m *Model) homePage() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(240), s.Gap(6)).Children(func() {
 				ui.Text("游戏实例").Style(cardTitleStyle)
 
-				sel := ui.SelectBase(m.selectedInstanceID)
-				sel.Trigger.Label("选择实例").Style(selectTriggerStyle).Children(func() {
-					ui.Text(func() string {
-						if lbl := m.selectedInstanceDisplayLabel(); lbl != "" {
-							return lbl
+				ui.Show(hasInstances, func() {
+					sel := ui.SelectBase(m.selectedInstanceID)
+					sel.Trigger.Label("选择实例").Style(selectTriggerStyle).Children(func() {
+						ui.Text(func() string {
+							if lbl := m.selectedInstanceDisplayLabel(); lbl != "" {
+								return lbl
+							}
+							return "暂无实例"
+						}).Style(s.SingleLine(true))
+						ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
+					})
+					sel.Popup(func(panel ui.Element) {
+						panel.Style(selectPopupStyle)
+						insts := m.instances.Peek()
+						labels, _ := instanceOptionLabels(insts)
+						for i, in := range insts {
+							instID := in.ID
+							lbl := labels[i]
+							sel.Item(instID).Label(lbl).Style(selectItemStyle).Children(func() {
+								ui.Text(func() string {
+									if m.selectedInstanceID.Get() == instID {
+										return "✓"
+									}
+									return ""
+								}).Style(s.Width(14), s.NoShrink(true))
+								ui.Text(lbl)
+							})
 						}
-						return "暂无实例"
-					}).Style(s.SingleLine(true))
-					ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
+					})
 				})
-				sel.Popup(func(panel ui.Element) {
-					panel.Style(selectPopupStyle)
-					insts := m.instances.Peek()
-					labels, _ := instanceOptionLabels(insts)
-					for i, in := range insts {
-						instID := in.ID
-						lbl := labels[i]
-						sel.Item(instID).Label(lbl).Style(selectItemStyle).Children(func() {
-							ui.Text(func() string {
-								if m.selectedInstanceID.Get() == instID {
-									return "✓"
-								}
-								return ""
-							}).Style(s.Width(14), s.NoShrink(true))
-							ui.Text(lbl)
+
+				// No instance yet (a first run): offer the latest release.
+				// Launching installs whatever the instance is missing.
+				ui.Show(func() bool { return !hasInstances.Get() }, func() {
+					ui.PrimaryButton(func() string {
+						if rel := m.latestRelease.Get(); rel != "" {
+							return "创建 " + rel + " 实例"
+						}
+						if m.versionsError.Get() != "" {
+							return "无法获取最新版本"
+						}
+						return "正在获取最新版本…"
+					}).
+						Label("创建最新正式版实例").
+						Disabled(func() bool { return m.latestRelease.Get() == "" }).
+						OnClick(func() {
+							m.ensureInstanceAsync(m.latestRelease.Peek(), true)
 						})
-					}
 				})
 
 				ui.Text(func() string {
 					inst := selectedInst.Get()
 					if inst == nil {
-						return "暂无已安装实例，请前往「版本」页面安装"
+						if m.versionsError.Get() != "" {
+							return "获取版本列表失败，请检查网络后在「版本」页面点「刷新列表」"
+						}
+						return "还没有游戏实例：创建后点「启动游戏」，缺少的游戏文件会自动下载"
 					}
 					iso := "共享目录"
 					if inst.Isolated {
@@ -141,7 +170,9 @@ func (m *Model) homePage() {
 				}).
 				OnClick(m.startLaunch)
 
-			ui.Show(isLaunching, func() {
+			// Once the game runs, the launch is over: quitting the game is
+			// how to stop it.
+			ui.Show(func() bool { return m.launchState.Get() == "running" }, func() {
 				ui.Button("取消启动").OnClick(m.cancelLaunch)
 			})
 
@@ -171,6 +202,8 @@ func (m *Model) homePage() {
 					return "已完成"
 				case "failed":
 					return "启动失败"
+				case "crashed":
+					return "异常退出"
 				case "cancelled":
 					return "已取消"
 				default:
@@ -182,7 +215,7 @@ func (m *Model) homePage() {
 					return badgeAccentStyle
 				case "succeeded":
 					return badgeSuccessStyle
-				case "failed":
+				case "failed", "crashed":
 					return badgeDangerStyle
 				default:
 					return badgeMutedStyle
@@ -212,6 +245,10 @@ func (m *Model) startLaunch() {
 		m.launchNotice.Set("请输入离线玩家名后再启动")
 		return
 	}
+	if account.ValidateOfflineName(name) != nil {
+		m.launchNotice.Set("离线玩家名需为 3–16 个英文字母、数字或下划线")
+		return
+	}
 	inst, ok := m.selectedInstancePeek()
 	if !ok {
 		m.launchNotice.Set("当前没有可启动的实例，请先安装游戏版本")
@@ -222,6 +259,7 @@ func (m *Model) startLaunch() {
 		delete(m.launchRecords, prev)
 	}
 	m.launchPending = true
+	m.launchGameID = ""
 	m.launchNotice.Set("")
 	m.launchDetail.Set("")
 	m.lastLaunchTaskID.Set("")

@@ -117,7 +117,11 @@ func (m *Model) downloadsPage() {
 			})
 
 			ui.Show(isFailed, func() {
-				ui.Row().Style(errorBannerStyle).Children(func() {
+				ui.Column().Style(errorBannerStyle, s.Gap(4)).Children(func() {
+					hint := row.Select(func(r *TaskRow) string { return errorHint(r.ErrCode) })
+					ui.Show(func() bool { return hint.Get() != "" }, func() {
+						ui.Text(hint).Style(errorTextStyle, strongStyle)
+					})
 					ui.Text(row.Select(func(r *TaskRow) string {
 						if r.ErrCode != "" {
 							return fmt.Sprintf("失败原因：%s（%s）", r.Err, r.ErrCode)
@@ -145,7 +149,7 @@ func (m *Model) clearFinishedTasks() {
 func rowText(r TaskRow) string {
 	text := r.Name
 	if r.Stage != "" {
-		text += " · " + r.Stage
+		text += " · " + stageLabel(r.Stage)
 	}
 	switch r.State {
 	case "succeeded":
