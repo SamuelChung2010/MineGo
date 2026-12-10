@@ -18,7 +18,7 @@ ADR 0001 把 MyGo 锁定在 v1.0.0-beta.8，Alpha 发布前不再升级。Alpha 
 
 ## 理由
 
-- 兼容：beta.8 → beta.10 没有删除导出 API，只新增了 `PresentSheet`（项目协调会话比较两版源码；`PresentSheet` 在本机模块缓存中核对过）。
+- 兼容：对比 beta.8 和 beta.10，未发现 MineGo 使用的 API 有不兼容变化；新增接口包括 `PresentSheet`、`SheetOptions`/`Sheet`、`(*ui.Tester).SurfaceScrollsAt` 等（项目协调会话与 Codex 审查对比过两版源码；这几个新增接口在本机模块缓存中核对过）。
   两版 MyGo 的 `LICENSE` 与 `go.mod` 逐字节相同，依赖集合不变；`go mod tidy` 后 MineGo 的 `go.mod`/`go.sum` 只有 MyGo 自己的行变化。
 - 修复（Windows）：首帧白闪（egoist/mygo#3234）、精确式触摸板滚动（egoist/mygo#3209）、Windows 10 隐藏标题栏时的窗口边缘
   （[发布说明](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.10)）。
