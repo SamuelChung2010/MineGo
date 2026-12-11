@@ -660,6 +660,9 @@ func (m *Model) contentListPage(t content.ProjectType) {
 			ui.Text(t.Name()).Style(pageTitleStyle)
 			ui.Text(projectTypeSubtitle(t)).Style(mutedStyle)
 		})
+		if t == content.Modpack && m.modpackInstallEnabled {
+			ui.Button("从本地文件导入").Label("从本地文件导入整合包").OnClick(func() { m.importLocalModpack(t) })
+		}
 		ui.Text(func() string {
 			if st.loading.Get() {
 				return "搜索中…"

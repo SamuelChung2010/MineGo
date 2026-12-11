@@ -12,13 +12,14 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // modpackInstallReady controls whether the Modpack "安装" button is enabled.
-// Set to true once task #54 (Core InstallModpack implementation) is merged.
-const modpackInstallReady = false
+// Core implements InstallModpack since task #54.
+const modpackInstallReady = true
 
 type contentFileGroup struct {
 	Key   string
@@ -507,6 +508,36 @@ func (m *Model) installModpackFile(t content.ProjectType, p content.Project, f c
 		InstanceName: strings.TrimSpace(st.modpackInstanceName.Peek()),
 	})
 	m.page.Set(PageDownloads)
+}
+
+// importLocalModpack asks for a local .mrpack or CurseForge zip, then
+// installs it as a new instance (core.API InstallModpack with Path). The
+// native dialog blocks, so it runs off the UI thread; its result is posted
+// back.
+func (m *Model) importLocalModpack(t content.ProjectType) {
+	st := m.contentState(t)
+	post := m.getPost()
+	if st == nil || m.api == nil || post == nil || !m.modpackInstallEnabled {
+		return
+	}
+	api := m.api
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Title:   "选择整合包文件",
+			Filters: []mygo.FileFilter{{Name: "整合包 (.mrpack, .zip)", Extensions: []string{"mrpack", "zip"}}},
+		})
+		post(func() {
+			if err != nil {
+				st.detailNotice.Set("无法打开文件选择窗口：" + err.Error())
+				return
+			}
+			if len(paths) == 0 {
+				return
+			}
+			api.InstallModpack(core.ModpackRequest{Path: paths[0]})
+			m.page.Set(PageDownloads)
+		})
+	}()
 }
 
 func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {

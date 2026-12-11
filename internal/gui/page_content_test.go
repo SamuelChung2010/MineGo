@@ -704,7 +704,8 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 		t.Fatalf("datapack InstallContent req = %+v", reqs)
 	}
 
-	// 3. Modpack detail -> disabled "即将推出" until task #54 merges (must not call InstallModpack).
+	// 3. Modpack detail -> an enabled "安装" button (task #54), and the list
+	// page offers a local import.
 	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -714,19 +715,21 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 	waitUntil(t, tt, "modpack list ready", func() bool {
 		return tt.HasText("极致优化")
 	})
+	if b, ok := tt.AccessByRole(ui.RoleButton, "从本地文件导入整合包"); !ok || b.Disabled {
+		t.Errorf("expected local import button, got ok=%v info=%+v", ok, b)
+	}
 	if err := tt.Click("极致优化 Fabulously Optimized"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "modpack files loaded", func() bool {
-		return len(m.contentState(content.Modpack).files.Peek()) > 0 && tt.HasText("即将推出")
+		return len(m.contentState(content.Modpack).files.Peek()) > 0
 	})
 	mpFiles := m.contentState(content.Modpack).files.Peek()
-	mpBtn, ok := tt.AccessByRole(ui.RoleButton, "即将推出 "+mpFiles[0].ID)
-	if !ok || !mpBtn.Disabled {
-		t.Errorf("expected disabled modpack coming-soon button, got ok=%v info=%+v", ok, mpBtn)
+	if mpBtn, ok := tt.AccessByRole(ui.RoleButton, "安装 "+mpFiles[0].ID); !ok || mpBtn.Disabled {
+		t.Errorf("expected enabled modpack install button, got ok=%v info=%+v", ok, mpBtn)
 	}
 	if len(rec.ModpackReqs()) != 0 {
-		t.Fatalf("unexpected InstallModpack call while disabled: %+v", rec.ModpackReqs())
+		t.Fatalf("unexpected InstallModpack call without a click: %+v", rec.ModpackReqs())
 	}
 
 	// 4. Shader with no download URL (chocapic13-shaders) -> disabled button.
