@@ -3,11 +3,16 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/SamuelChung2010/MineGo/core/content"
@@ -18,54 +23,127 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
 
-// Until their tasks wire them, the methods task #49 added answer
-// ErrNotImplemented, and the ones that start work start a task that fails
-// with CodeNotImplemented, so front ends can already call them.
-func TestContractMethodsNotImplementedYet(t *testing.T) {
-	s := newTestService(t)
+// The content methods (task #51) reach package content: categories come from
+// its tables, worlds from the instance's game directory, and an install
+// downloads into that directory, reading the game version and loader from
+// the version JSONs on disk.
+func TestIntegrationContentAPI(t *testing.T) {
+	jar := []byte("not really a jar")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(jar) }))
+	t.Cleanup(srv.Close)
+	deps := testDeps(t)
+	deps.HTTP = srv.Client()
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rec := record(t, s)
 	ctx := context.Background()
-	for name, call := range map[string]func() error{
-		"Worlds": func() error {
-			_, err := s.Worlds(ctx, "inst-1.20.1")
-			return err
-		},
-		"SearchContent": func() error {
-			_, err := s.SearchContent(ctx, content.Query{Type: content.Mod})
-			return err
-		},
-		"ContentCategories": func() error {
-			_, err := s.ContentCategories(ctx, content.Mod)
-			return err
-		},
-		"ContentFiles": func() error {
-			_, err := s.ContentFiles(ctx, content.Modrinth, content.Mod, "AANobbMI", "1.21.1", modloader.Fabric)
-			return err
-		},
-		"Image": func() error {
-			_, err := s.Image(ctx, "https://cdn.modrinth.com/data/AANobbMI/icon.png")
-			return err
-		},
+
+	if cats, err := s.ContentCategories(ctx, content.Shader); err != nil || len(cats) == 0 {
+		t.Errorf("ContentCategories(shader) = %d, %v", len(cats), err)
+	}
+	if _, err := s.ContentCategories(ctx, "plugin"); err == nil {
+		t.Error("ContentCategories(plugin): no error")
+	}
+
+	cfg, err := s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GameRoot = filepath.Join(t.TempDir(), ".minecraft")
+	if err := s.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"versions/1.21.1/1.21.1.json":               `{"id":"1.21.1","libraries":[{"name":"org.ow2.asm:asm:9.6"}]}`,
+		"versions/fabric-1.21.1/fabric-1.21.1.json": `{"id":"fabric-1.21.1","inheritsFrom":"1.21.1","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.10"}]}`,
+		"saves/新世界/level.dat":                       "level",
 	} {
-		if err := call(); !errors.Is(err, ErrNotImplemented) {
-			t.Errorf("%s = %v, want ErrNotImplemented", name, err)
+		path := filepath.Join(cfg.GameRoot, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if worlds, err := s.Worlds(ctx, "fabric-1.21.1"); err != nil || !slices.Equal(worlds, []string{"新世界"}) {
+		t.Errorf("Worlds = %q, %v", worlds, err)
+	}
+
+	sum := sha1.Sum(jar)
+	id := s.InstallContent(ContentRequest{InstanceID: "fabric-1.21.1", Type: content.Mod, File: content.File{
+		Source: content.Modrinth, DisplayName: "Sodium 0.6.5", FileName: "sodium.jar",
+		URL: srv.URL + "/sodium.jar", Size: int64(len(jar)), SHA1: hex.EncodeToString(sum[:]),
+	}})
+	end := rec.waitEnd(t, id)
+	if last := end[len(end)-1]; last.Kind != event.TaskFinished {
+		t.Fatalf("install ended with %+v", last)
+	}
+	if got, err := os.ReadFile(filepath.Join(cfg.GameRoot, "mods", "sodium.jar")); err != nil || string(got) != string(jar) {
+		t.Errorf("mods/sodium.jar = %q, %v", got, err)
+	}
+	if info := findTask(t, s, id); info.Name != "安装 Sodium 0.6.5" {
+		t.Errorf("task name %q", info.Name)
+	}
+}
+
+func TestWorldsExcludesRemovedInstance(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	cfg, err := s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GameRoot = filepath.Join(t.TempDir(), ".minecraft")
+	if err := s.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"versions/fabric-1.21.1/fabric-1.21.1.json": `{"id":"fabric-1.21.1"}`,
+		"saves/Shared/level.dat":                    "level",
+	} {
+		path := filepath.Join(cfg.GameRoot, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 
-	for _, c := range []struct {
-		name string
-		id   task.ID
-	}{
-		{"安装 Sodium 0.6.5", s.InstallContent(ContentRequest{InstanceID: "inst-1.20.1", Type: content.Mod, File: content.File{DisplayName: "Sodium 0.6.5"}})},
-		{"安装整合包 我的包", s.InstallModpack(ModpackRequest{Source: content.Modrinth, ProjectID: "1KVo5zza", FileID: "f1", InstanceName: "我的包"})},
-	} {
-		end := rec.waitEnd(t, c.id)
-		if last := end[len(end)-1]; last.Kind != event.TaskFailed || last.Err == nil || last.Err.Code != CodeNotImplemented {
-			t.Errorf("task %q ended with %+v, want %s", c.name, last, CodeNotImplemented)
+	// An installed version without a saved profile still lists shared worlds.
+	if worlds, err := s.Worlds(ctx, "fabric-1.21.1"); err != nil || !slices.Equal(worlds, []string{"Shared"}) {
+		t.Fatalf("Worlds(fabric-1.21.1) = %q, %v; want [Shared]", worlds, err)
+	}
+
+	// A deleted or nonexistent instance must not list shared worlds.
+	if err := s.SaveInstance(ctx, instance.Instance{ID: "deleted-inst", Name: "Deleted", VersionID: "deleted-inst"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.instances.Delete(ctx, "deleted-inst"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"removed-instance", "deleted-inst"} {
+		if worlds, err := s.Worlds(ctx, id); !errors.Is(err, instance.ErrNotFound) {
+			t.Errorf("Worlds(%q) = %q, %v; want instance.ErrNotFound", id, worlds, err)
 		}
-		if info := findTask(t, s, c.id); info.Name != c.name {
-			t.Errorf("task name %q, want %q", info.Name, c.name)
-		}
+	}
+}
+
+// InstallModpack still reports the task that will implement it.
+func TestInstallModpackNotImplementedYet(t *testing.T) {
+	s := newTestService(t)
+	rec := record(t, s)
+	id := s.InstallModpack(ModpackRequest{Path: "pack.mrpack", InstanceName: "我的包"})
+	end := rec.waitEnd(t, id)
+	if last := end[len(end)-1]; last.Kind != event.TaskFailed || last.Err == nil || last.Err.Code != CodeNotImplemented {
+		t.Errorf("InstallModpack ended with %+v, want %s", last, CodeNotImplemented)
+	}
+	if info := findTask(t, s, id); info.Name != "安装整合包 我的包" {
+		t.Errorf("task name %q", info.Name)
 	}
 }
 
