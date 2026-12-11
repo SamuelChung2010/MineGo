@@ -1,9 +1,14 @@
 package gui
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +17,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
+	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/task"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
 	"github.com/egoist/mygo/ui"
@@ -720,6 +726,131 @@ func TestCommunityAsyncIconLoadAndPlaceholder(t *testing.T) {
 			}
 		}
 		return false
+	})
+
+	assertCleanTester(t, tt)
+}
+
+// minimal1x1WebP is a valid 1×1 lossless VP8L WebP image (34 bytes).
+var minimal1x1WebP = []byte{
+	'R', 'I', 'F', 'F', 0x1a, 0x00, 0x00, 0x00,
+	'W', 'E', 'B', 'P', 'V', 'P', '8', 'L',
+	0x0d, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00,
+	0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xfe,
+	0x07, 0x00,
+}
+
+type webpImageAPI struct {
+	core.API
+}
+
+func (w *webpImageAPI) Image(_ context.Context, _ string) ([]byte, error) {
+	return slices.Clone(minimal1x1WebP), nil
+}
+
+func TestCommunityWebPIconDecoding(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	t.Cleanup(fc.Close)
+
+	m := NewModel(&webpImageAPI{API: fc})
+	m.LoadSync(context.Background())
+
+	tt := ui.NewTester(m.View, 1080, 720)
+	t.Cleanup(tt.Close)
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "WebP icon decoded", func() bool {
+		m.iconMu.Lock()
+		defer m.iconMu.Unlock()
+		for _, ent := range m.iconCache {
+			if ent.src.Peek() != nil {
+				return true
+			}
+		}
+		return false
+	})
+
+	assertCleanTester(t, tt)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCommunityPagesWiredToRealCore(t *testing.T) {
+	tmp := t.TempDir()
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			u := req.URL.String()
+			switch {
+			case strings.Contains(u, "/modrinth/v2/search") || strings.Contains(u, "api.modrinth.com/v2/search"):
+				body := `{"hits":[{"project_id":"AANobbMI","project_type":"mod","slug":"sodium","author":"jellysquid3","title":"Sodium","description":"High-performance rendering engine","categories":["fabric","optimization"],"versions":["1.21.4","1.21.1"],"downloads":262699935,"icon_url":"https://cdn.modrinth.com/data/AANobbMI/icon.webp","date_created":"2021-01-03T00:53:34Z","date_modified":"2026-12-08T17:00:43Z"}],"offset":0,"limit":20,"total_hits":1}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			case strings.Contains(u, "/curseforge/v1/mods/search"):
+				body := `{"data":[],"pagination":{"index":0,"pageSize":20,"resultCount":0,"totalCount":0}}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			case strings.HasSuffix(u, ".webp"):
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/webp"}},
+					Body:       io.NopCloser(bytes.NewReader(minimal1x1WebP)),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("not found")),
+				}, nil
+			}
+		}),
+	}
+
+	api, err := core.New(core.Deps{
+		Platform: platform.Current(),
+		Paths: core.Paths{
+			Data:  filepath.Join(tmp, "data"),
+			Cache: filepath.Join(tmp, "cache"),
+		},
+		HTTP:            client,
+		LauncherVersion: "0.1.0-test",
+	})
+	if err != nil {
+		t.Fatalf("core.New: %v", err)
+	}
+
+	m := NewModel(api)
+	m.nowFn = func() time.Time { return time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC) }
+
+	tt := ui.NewTester(m.View, 1080, 720)
+	t.Cleanup(tt.Close)
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "real core search results and categories loaded", func() bool {
+		return tt.HasText("Sodium") && tt.HasText("性能优化") && tt.HasText("数据来源：MCIM")
+	})
+	waitUntil(t, tt, "real core WebP icon decoded", func() bool {
+		m.iconMu.Lock()
+		defer m.iconMu.Unlock()
+		ent := m.iconCache["https://cdn.modrinth.com/data/AANobbMI/icon.webp"]
+		return ent != nil && ent.src.Peek() != nil
 	})
 
 	assertCleanTester(t, tt)

@@ -14,6 +14,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/modloader"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	_ "golang.org/x/image/webp" // register WebP decoder for ui.DecodeBitmapScaled / ui.DecodeImage (Modrinth/CurseForge icons)
 )
 
 // contentRowHeight is the estimated height (in DIPs) of a community project
