@@ -742,31 +742,29 @@ func TestMergeSameTarget(t *testing.T) {
 	}
 }
 
-// Without hard links, publishing creates the final name exclusively: an
-// existing file is kept, and a cancelled copy leaves nothing.
-func TestCopyExclusive(t *testing.T) {
+// Two installs of one Service publishing the same name: one file wins whole,
+// the other is reported as already present, nothing is overwritten.
+func TestInstallConcurrentSameName(t *testing.T) {
+	f := newFake(t)
+	s := f.service("")
 	game := t.TempDir()
-	root, err := os.OpenRoot(game)
-	if err != nil {
-		t.Fatal(err)
+	a := serveFile(f, "A", "a-src.jar", []byte("build A"))
+	b := serveFile(f, "B", "b-src.jar", []byte("build B"))
+	a.FileName, b.FileName = "same.jar", "same.jar"
+	errs := make(chan error, 2)
+	for _, file := range []File{a, b} {
+		go func() { errs <- install(s, InstallRequest{GameDir: game, Type: Mod, File: file}) }()
 	}
-	defer root.Close()
-	if err := os.WriteFile(filepath.Join(game, "a.jar"), []byte("first"), 0o644); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
 	}
-	skipped, err := copyExclusive(context.Background(), root, stagedFile(t, "second"), game, "a.jar")
-	if err != nil || !skipped || mustRead(t, filepath.Join(game, "a.jar")) != "first" {
-		t.Fatalf("existing file: skipped=%v err=%v content=%q", skipped, err, mustRead(t, filepath.Join(game, "a.jar")))
+	got := mustRead(t, filepath.Join(game, "mods", "same.jar"))
+	if got != "build A" && got != "build B" {
+		t.Errorf("same.jar = %q", got)
 	}
-	if _, err := copyExclusive(context.Background(), root, stagedFile(t, "new"), game, "b.jar"); err != nil || mustRead(t, filepath.Join(game, "b.jar")) != "new" {
-		t.Fatalf("new file: %v", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := copyExclusive(ctx, root, stagedFile(t, "late"), game, "c.jar"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled copy = %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(game, "c.jar")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("cancelled copy left c.jar: %v", err)
+	if entries, _ := os.ReadDir(filepath.Join(game, "mods")); len(entries) != 1 {
+		t.Errorf("mods/ = %v, want only same.jar", entries)
 	}
 }

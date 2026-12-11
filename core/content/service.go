@@ -50,6 +50,10 @@ type Service struct {
 	files      netx.Mirror
 	icons      *iconCache
 
+	// publishMu serializes publishing finished files into instances, so two
+	// installs of this Service never replace each other's file of one name.
+	publishMu sync.Mutex
+
 	mu sync.Mutex
 	// projects caches the identity of projects that installs look up
 	// (dependencies), keyed by source and ID.

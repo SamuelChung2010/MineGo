@@ -136,7 +136,9 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		s.publishMu.Lock()
 		skipped, err := commitStagedFile(ctx, baseRoot, item.df.Path, item.plan.dir, item.plan.relDir, item.plan.file.FileName)
+		s.publishMu.Unlock()
 		if err != nil {
 			return err
 		}
@@ -544,7 +546,8 @@ func (s *Service) prepareDownload(realBase string, p planned) (df download.File,
 // through a unique temporary file, confined to baseRoot. Publishing never
 // replaces a file that appeared meanwhile (another install of the same
 // name): that counts as already present, like a file found before the
-// download. Cancelling ctx stops the copy and leaves nothing behind.
+// download. Callers hold Service.publishMu. Cancelling ctx stops the copy and
+// leaves nothing behind.
 func commitStagedFile(ctx context.Context, baseRoot *os.Root, stagePath, displayDir, relDir, fileName string) (skipped bool, err error) {
 	if err := baseRoot.MkdirAll(relDir, 0o755); err != nil {
 		return false, wrapRootErr(displayDir, err)
@@ -608,63 +611,17 @@ func commitStagedFile(ctx context.Context, baseRoot *os.Root, stagePath, display
 	} else if errors.Is(err, fs.ErrExist) {
 		return existingFile(dirRoot, displayDir, fileName)
 	}
-	// No hard links on this volume: create the final name exclusively, so a
-	// file published meanwhile is never replaced, and copy into it. A failed
-	// or cancelled copy removes the partial file it created.
-	return copyExclusive(ctx, dirRoot, stagePath, displayDir, fileName)
-}
-
-func copyExclusive(ctx context.Context, dirRoot *os.Root, stagePath, displayDir, fileName string) (skipped bool, err error) {
-	src, err := os.Open(stagePath)
-	if err != nil {
-		return false, fmt.Errorf("content: open staged file: %w", err)
-	}
-	defer src.Close()
-	dst, err := dirRoot.OpenFile(fileName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if errors.Is(err, fs.ErrExist) {
+	// No hard links on this volume (FAT, exFAT): check and rename. The
+	// caller holds Service.publishMu, so no other install of this launcher
+	// publishes in between; the final name only ever holds a complete file.
+	if _, err := dirRoot.Lstat(fileName); err == nil {
 		return existingFile(dirRoot, displayDir, fileName)
 	}
-	if err != nil {
+	if err := dirRoot.Rename(tmpName, fileName); err != nil {
 		return false, wrapRootErr(displayDir, err)
 	}
-	_, err = io.Copy(dst, ctxReader{ctx, src})
-	if err == nil {
-		err = dst.Sync()
-	}
-	if cerr := dst.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = dirRoot.Remove(fileName)
-		return false, fmt.Errorf("content: write %s: %w", fileName, err)
-	}
+	keep = true
 	return false, nil
-}
-
-// existingFile is the outcome when fileName appeared while publishing: a
-// regular file is kept as it is; anything else is an error.
-func existingFile(dirRoot *os.Root, displayDir, fileName string) (bool, error) {
-	info, err := dirRoot.Lstat(fileName)
-	if err != nil {
-		return false, fmt.Errorf("content: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("content: existing destination %q is not a regular file", filepath.Join(displayDir, fileName))
-	}
-	return true, nil
-}
-
-// ctxReader stops reading once ctx is done.
-type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c ctxReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
 }
 
 func wrapRootErr(dir string, err error) error {
@@ -728,4 +685,30 @@ func Worlds(gameDir string) ([]string, error) {
 		names[i] = w.name
 	}
 	return names, nil
+}
+
+// ctxReader stops reading once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// existingFile is the outcome when fileName appeared while publishing: a
+// regular file is kept as it is; anything else is an error.
+func existingFile(dirRoot *os.Root, displayDir, fileName string) (bool, error) {
+	info, err := dirRoot.Lstat(fileName)
+	if err != nil {
+		return false, fmt.Errorf("content: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("content: existing destination %q is not a regular file", filepath.Join(displayDir, fileName))
+	}
+	return true, nil
 }
