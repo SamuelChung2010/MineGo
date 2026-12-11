@@ -10,12 +10,22 @@
 //
 //  1. install vanilla GameVersion (core/install), once;
 //  2. ask the Provider for its Result;
-//  3. write Result.VersionJSON to versions/<VersionID>/<VersionID>.json;
-//  4. download Result.Files and the merged version's libraries through the
+//  3. create versions/<VersionID>/ and an ".incomplete" marker in it,
+//     before anything else is written there;
+//  4. write Result.VersionJSON to versions/<VersionID>/<VersionID>.json;
+//  5. download Result.Files and the merged version's libraries through the
 //     one download engine (core/download), with progress;
-//  5. run Result.Processors in order with the Java runtime core/java chose
+//  6. run Result.Processors in order with the Java runtime core/java chose
 //     for GameVersion;
-//  6. create an instance for VersionID.
+//  7. remove the marker, now that every file is present and every
+//     processor has succeeded;
+//  8. create an instance for VersionID.
+//
+// A failed or cancelled install keeps the marker, so core/meta lists the
+// version as incomplete (meta.InstalledVersion.Complete is false) until an
+// install of it succeeds. The pipeline may write the version JSON last
+// instead, just before removing the marker, as core/install does for
+// vanilla; either way the marker comes first and goes last.
 //
 // Providers get their HTTP client, mirror (netx.Mirror) and download engine
 // injected when they are built, like every Core module.
@@ -118,9 +128,13 @@ type Provider interface {
 	// failures such as the network or malformed metadata.
 	Versions(ctx context.Context, gameVersion string) ([]Version, error)
 	// Plan prepares installing req.LoaderVersion on req.GameVersion. It may
-	// download into req.TempDir (an installer jar) and unpack files an
-	// installer carries into <Root>/libraries (Forge's maven/ entries); it
-	// writes nothing else and never fetches vanilla files.
+	// download into req.TempDir (an installer jar), extract what an
+	// installer carries for its processors into TempDir (Forge's
+	// /data/client.lzma, which {BINPATCH} names), and unpack the libraries
+	// an installer carries into <Root>/libraries (Forge's maven/ entries).
+	// Every path taken from an installer is checked to stay inside the
+	// directory it is extracted to. Plan writes nothing else and never
+	// fetches vanilla files.
 	Plan(ctx context.Context, req PlanRequest) (*Result, error)
 }
 
@@ -137,8 +151,9 @@ type PlanRequest struct {
 	// VersionID(GameVersion, Version{...}). Result.VersionJSON carries it as
 	// "id".
 	VersionID string
-	// TempDir is an empty directory for this install only; the pipeline
-	// removes it when the task ends.
+	// TempDir is an empty directory for this install only. What Plan puts
+	// there lasts until the Processors have run: the pipeline removes it
+	// when the task ends, however it ends.
 	TempDir string
 }
 
@@ -151,6 +166,13 @@ type Result struct {
 	// versions/<VersionID>/<VersionID>.json: its "id" is VersionID and its
 	// "inheritsFrom" the game version. It stays raw bytes so fields
 	// core/meta does not model survive unchanged.
+	//
+	// Every library in it carries downloads.artifact (path, url, sha1,
+	// size): core/meta and the pipeline read a library's checksum and size
+	// only from there. Fabric's profiles give sha1 and size at the top level
+	// of a library, Quilt's only a Maven repository; NormalizeLibrary builds
+	// the artifact from those, keeping every checksum and size the loader
+	// gives.
 	VersionJSON []byte
 	// Files must be present before Processors run, besides the libraries
 	// the merged version JSON lists: for Forge and NeoForge the install
@@ -166,7 +188,9 @@ type Result struct {
 // Processor is one step of a Forge or NeoForge installer with every
 // placeholder already resolved: {MINECRAFT_JAR}, {SIDE}, {ROOT},
 // {LIBRARY_DIR}, {INSTALLER}, the install profile's data entries and
-// [maven:coordinate] references are absolute paths or literal values.
+// [maven:coordinate] references are absolute paths or literal values. A data
+// entry naming a file inside the installer (Forge's /data/client.lzma) is
+// the path Plan extracted it to under TempDir.
 //
 // The pipeline runs the Main-Class of Jar's manifest with the class path
 // Jar + Classpath and the arguments Args, with no console window, cancellable,

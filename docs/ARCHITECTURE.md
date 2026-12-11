@@ -78,7 +78,7 @@ cmd/minego-cli（无界面命令行，供集成测试与实机验收）      too
    `download` → `task`、`fsutil`；`meta` → `platform`（远程获取通过注入的 `*http.Client` 与 `netx.Mirror`）；
    `install` → `meta`、`download`、`task`、`platform`、`fsutil`；`java` → `platform`、`task`、`download`；
    `launch` → `meta`、`platform`、`java`、`account`、`event`；`account`、`instance`、`settings` 不依赖下载与安装；
-   `modloader` → `download`；`content` → `modloader`。
+   `modloader` → `download`、`meta`；`content` → `modloader`。
 4. `internal/gui` 依赖 `core` 的门面与 `event`/`task` 类型，以及 MyGo；不依赖其余 Core 包的实现细节。
 
 ## 5. 关键契约

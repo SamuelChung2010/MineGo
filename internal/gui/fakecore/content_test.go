@@ -197,29 +197,32 @@ func TestInstallGameFailures(t *testing.T) {
 
 func TestSearchContent(t *testing.T) {
 	fc := newManual(t, Options{})
+	// Fabric API is on both platforms: Total counts it twice, the page shows
+	// Modrinth's only.
 	all := search(t, fc, content.Query{Type: content.Mod})
-	if all.Total != len(demoMods) || len(all.Projects) != len(demoMods) || len(all.Failed) != 0 {
-		t.Fatalf("all mods: total %d, %d projects, failed %v", all.Total, len(all.Projects), all.Failed)
+	if all.Total != len(demoMods) || len(all.Projects) != len(demoMods)-1 || len(all.Failed) != 0 || all.HasMore {
+		t.Fatalf("all mods: total %d, %d projects, more %v, failed %v", all.Total, len(all.Projects), all.HasMore, all.Failed)
 	}
-	if all.Projects[0].Slug != "jei" {
-		t.Errorf("first mod by relevance without text = %s, want the most downloaded (jei)", all.Projects[0].Slug)
+	if got := slugs(all.Projects[:2]); !slices.Equal(got, []string{"fabric-api", "jei"}) || all.Projects[0].Source != content.Modrinth {
+		t.Errorf("first mods by relevance without text = %v (%s), want the most downloaded of Modrinth (fabric-api), then of CurseForge (jei)", got, all.Projects[0].Source)
 	}
 
 	for _, c := range []struct {
 		q     content.Query
 		want  []string // slugs, in order
 		total int      // 0 means len(want)
+		more  bool
 	}{
 		{q: content.Query{Type: content.Mod, Text: "钠"}, want: []string{"sodium"}},
 		{q: content.Query{Type: content.Mod, Text: "SODIUM"}, want: []string{"sodium", "iris"}},
 		// A top-level category matches its children too.
-		{q: content.Query{Type: content.Mod, Category: "worldgen"}, want: []string{"the-twilight-forest", "terralith"}},
+		{q: content.Query{Type: content.Mod, Category: "worldgen"}, want: []string{"terralith", "the-twilight-forest"}},
 		{q: content.Query{Type: content.Mod, Category: "dimensions"}, want: []string{"the-twilight-forest"}},
 		{q: content.Query{Type: content.Mod, Category: "biomes"}, want: []string{"terralith"}},
 		{q: content.Query{Type: content.Mod, Category: "biomes", Source: content.CurseForge}, want: nil},
 		{q: content.Query{Type: content.ResourcePack, Category: "resolution", GameVersion: "1.12.2"}, want: []string{"faithful-32x", "sphax-purebdcraft", "john-smith-legacy"}},
 		{q: content.Query{Type: content.Mod, GameVersion: "1.12.2", Loader: modloader.Fabric}, want: []string{"jei", "xaeros-minimap"}},
-		{q: content.Query{Type: content.Mod, Source: content.CurseForge, Loader: modloader.NeoForge, Sort: content.SortUpdated, Limit: 2}, want: []string{"jei", "waystones"}, total: 7},
+		{q: content.Query{Type: content.Mod, Source: content.CurseForge, Loader: modloader.NeoForge, Sort: content.SortUpdated, Limit: 2}, want: []string{"jei", "waystones"}, total: 7, more: true},
 		{q: content.Query{Type: content.Datapack, Category: "adventure"}, want: []string{"dungeons-and-taverns"}},
 		{q: content.Query{Type: content.Shader, Text: "光影", Source: content.CurseForge}, want: []string{"sildurs-vibrant-shaders", "chocapic13-shaders"}},
 	} {
@@ -228,17 +231,20 @@ func TestSearchContent(t *testing.T) {
 		if total == 0 {
 			total = len(c.want)
 		}
-		if got := slugs(res.Projects); !slices.Equal(got, c.want) || res.Total != total {
-			t.Errorf("SearchContent(%+v) = %v (total %d), want %v (total %d)", c.q, got, res.Total, c.want, total)
+		if got := slugs(res.Projects); !slices.Equal(got, c.want) || res.Total != total || res.HasMore != c.more {
+			t.Errorf("SearchContent(%+v) = %v (total %d, more %v), want %v (total %d, more %v)", c.q, got, res.Total, res.HasMore, c.want, total, c.more)
 		}
 	}
 
+	// Each source's page is sorted; the pages are interleaved.
 	newest := search(t, fc, content.Query{Type: content.Modpack, Sort: content.SortNewest})
-	for i := 1; i < len(newest.Projects); i++ {
-		a, b := fc.findProject(newest.Projects[i-1].Source, newest.Projects[i-1].ID), fc.findProject(newest.Projects[i].Source, newest.Projects[i].ID)
-		if a.created.Before(b.created) {
-			t.Errorf("SortNewest: %s before %s", a.Slug, b.Slug)
+	last := map[content.Source]time.Time{}
+	for _, p := range newest.Projects {
+		created := fc.findProject(p.Source, p.ID).created
+		if prev, ok := last[p.Source]; ok && created.After(prev) {
+			t.Errorf("SortNewest: %s/%s is newer than the project before it", p.Source, p.Slug)
 		}
+		last[p.Source] = created
 	}
 
 	res := search(t, fc, content.Query{Type: content.Mod})
@@ -266,16 +272,21 @@ func TestSearchContentPagingAndFailedSource(t *testing.T) {
 	if len(first.Failed) != 1 || first.Failed[0].Source != content.CurseForge || first.Failed[0].Message == "" {
 		t.Fatalf("Failed = %+v, want CurseForge with a message", first.Failed)
 	}
-	mrTotal := first.Total
-	if mrTotal != 4+500 || len(first.Projects) != content.DefaultLimit {
-		t.Fatalf("Modrinth resource packs: total %d, page %d", mrTotal, len(first.Projects))
+	mrTotal := 500 // every other generated project
+	for _, e := range demoResourcePacks {
+		if e.src == content.Modrinth {
+			mrTotal++
+		}
+	}
+	if first.Total != mrTotal || len(first.Projects) != content.DefaultLimit || !first.HasMore {
+		t.Fatalf("Modrinth resource packs: total %d (want %d), page %d, more %v", first.Total, mrTotal, len(first.Projects), first.HasMore)
 	}
 	seen := map[string]bool{}
 	for off := 0; off < mrTotal; off += content.MaxLimit {
 		q.Offset, q.Limit = off, 1000
 		page := search(t, fc, q)
-		if want := min(content.MaxLimit, mrTotal-off); len(page.Projects) != want {
-			t.Fatalf("page at %d has %d projects, want %d", off, len(page.Projects), want)
+		if want, more := min(content.MaxLimit, mrTotal-off), off+content.MaxLimit < mrTotal; len(page.Projects) != want || page.HasMore != more {
+			t.Fatalf("page at %d has %d projects (more %v), want %d (more %v)", off, len(page.Projects), page.HasMore, want, more)
 		}
 		for _, p := range page.Projects {
 			if p.Source != content.Modrinth || seen[p.ID] {
@@ -285,11 +296,68 @@ func TestSearchContentPagingAndFailedSource(t *testing.T) {
 		}
 	}
 	q.Offset = mrTotal + 10
-	if past := search(t, fc, q); len(past.Projects) != 0 || past.Total != mrTotal {
-		t.Errorf("past the end: %d projects, total %d", len(past.Projects), past.Total)
+	if past := search(t, fc, q); len(past.Projects) != 0 || past.Total != mrTotal || past.HasMore {
+		t.Errorf("past the end: %d projects, total %d, more %v", len(past.Projects), past.Total, past.HasMore)
 	}
 	if _, err := fc.SearchContent(context.Background(), content.Query{Type: content.Mod, Source: content.CurseForge}); err == nil {
 		t.Error("searching only a failed source succeeded")
+	}
+}
+
+func TestSearchContentMergesSources(t *testing.T) {
+	fc := newManual(t, Options{})
+	// Fabric API is listed on both platforms: a search of both shows it
+	// once, as Modrinth's, and Total counts both.
+	res := search(t, fc, content.Query{Type: content.Mod, Text: "fabric api"})
+	if len(res.Projects) != 1 || res.Projects[0].Slug != "fabric-api" || res.Projects[0].Source != content.Modrinth || res.Total != 2 || res.HasMore {
+		t.Fatalf("both sources: %+v (total %d, more %v), want Modrinth's Fabric API only (total 2)", res.Projects, res.Total, res.HasMore)
+	}
+	if cf := search(t, fc, content.Query{Type: content.Mod, Text: "fabric api", Source: content.CurseForge}); len(cf.Projects) != 1 || cf.Projects[0].Source != content.CurseForge {
+		t.Errorf("CurseForge only: %+v, want its Fabric API", cf.Projects)
+	}
+
+	// Paging on HasMore, Offset+Limit at a time, reaches every project once,
+	// though a page holds up to Limit from each source and Total overcounts.
+	q := content.Query{Type: content.Mod, Limit: 5}
+	var got []content.Project
+	for pages := 1; ; pages++ {
+		if pages > 10 {
+			t.Fatal("HasMore never became false")
+		}
+		page := search(t, fc, q)
+		if page.Total != len(demoMods) || len(page.Projects) > 2*q.Limit {
+			t.Fatalf("page at %d: %d projects, total %d", q.Offset, len(page.Projects), page.Total)
+		}
+		got = append(got, page.Projects...)
+		if !page.HasMore {
+			break
+		}
+		q.Offset += q.Limit
+	}
+	seen := map[string]bool{}
+	for _, p := range got {
+		if seen[p.Slug] {
+			t.Errorf("%s/%s shown again", p.Source, p.Slug)
+		}
+		if p.Slug == "fabric-api" && p.Source != content.Modrinth {
+			t.Errorf("Fabric API shown as CurseForge's")
+		}
+		seen[p.Slug] = true
+	}
+	if len(got) != len(demoMods)-1 {
+		t.Errorf("paged through %d mods, want %d", len(got), len(demoMods)-1)
+	}
+}
+
+// The GUI's lists need enough to scroll and page through without
+// Options.ExtraProjects.
+func TestDefaultDemoData(t *testing.T) {
+	fc := newManual(t, Options{})
+	for _, typ := range content.ProjectTypes() {
+		res := search(t, fc, content.Query{Type: typ, Limit: content.MaxLimit})
+		if len(res.Projects) < 10 || res.HasMore {
+			t.Errorf("default %s: %d projects (more %v), want at least 10 on one page", typ, len(res.Projects), res.HasMore)
+		}
 	}
 }
 

@@ -64,6 +64,8 @@ var demoMods = []demoEntry{
 	{cf, "waystones", "Waystones", "传送石碑", "BlayTheNinth", "在激活过的石碑之间传送", ss("transportation"), ls(frg, neo, fab), gvWide, 81_200_000, 8, ss("balm")},
 	{cf, "balm", "Balm", "Balm", "BlayTheNinth", "BlayTheNinth 各模组共用的跨加载器支持库", ss("library"), ls(frg, neo, fab), gvWide, 74_900_000, 8, nil},
 	{cf, "xaeros-minimap", "Xaero's Minimap", "Xaero 的小地图", "xaero96", "原版风格的小地图、路径点与实体雷达", ss("information"), ls(frg, neo, fab), gvAll, 90_300_000, 12, nil},
+	// Listed on both platforms: a search of both shows Modrinth's only.
+	{cf, "fabric-api", "Fabric API", "Fabric API", "modmuss50", "大多数 Fabric 模组都需要的核心支持库", ss("library"), ls(fab), gvWide, 160_000_000, 3, nil},
 }
 
 var demoModpacks = []demoEntry{
@@ -75,6 +77,8 @@ var demoModpacks = []demoEntry{
 	{cf, "better-mc-fabric", "Better MC [FABRIC] - BMC4", "更好的 MC [Fabric]", "SharkieFPS", "增强原版的冒险、探索与生物群系", ss("adventure", "exploration"), ls(fab), ss("1.21.1", "1.20.1"), 7_800_000, 19, nil},
 	{cf, "prominence-2", "Prominence II RPG", "Prominence II 角色扮演", "LunaPixelStudios", "以职业、任务与 Boss 战为核心的 RPG 整合包", ss("adventure", "magic", "quests"), ls(fab), ss("1.20.1"), 5_500_000, 33, nil},
 	{cf, "skyfactory-4", "SkyFactory 4", "天空工厂 4", "Darkosto", "从一棵树开始的空岛科技整合包", ss("skyblock", "technology"), ls(frg), ss("1.12.2"), 11_900_000, 400, nil},
+	{cf, "all-the-mods-10", "All the Mods 10", "ATM10", "ATMTeam", "NeoForge 上的大型综合整合包，终局目标依旧是 ATM 之星", ss("kitchen-sink", "quests"), ls(neo), ss("1.21.1"), 6_200_000, 2, nil},
+	{cf, "better-mc-forge", "Better MC [FORGE] - BMC4", "更好的 MC [Forge]", "SharkieFPS", "增强原版的冒险、探索与生物群系（Forge 版）", ss("adventure", "exploration"), ls(frg), ss("1.20.1"), 10_400_000, 9, nil},
 }
 
 var demoDatapacks = []demoEntry{
@@ -82,7 +86,12 @@ var demoDatapacks = []demoEntry{
 	{mr, "nullscape", "Nullscape", "末地重塑", "Stardust Labs", "为末地带来壮观的新地形", ss("worldgen"), nil, gvNew, 2_100_000, 31, nil},
 	{mr, "tectonic", "Tectonic", "构造地形", "Apollo", "更宏大的山脉、峡谷与海岸", ss("worldgen"), nil, gvNew, 4_700_000, 7, nil},
 	{mr, "dungeons-and-taverns", "Dungeons and Taverns", "地牢与酒馆", "nholy", "在世界中加入新的地牢、酒馆与村庄变体", ss("worldgen", "adventure"), nil, gvNew, 3_000_000, 15, nil},
+	{mr, "structory", "Structory", "Structory 结构", "Stardust Labs", "在世界各处加入与地形融为一体的废墟与小型建筑", ss("worldgen", "structures"), nil, gvNew, 2_600_000, 22, nil},
+	{mr, "structory-towers", "Structory: Towers", "Structory：高塔", "Stardust Labs", "在世界中加入多种风格的高塔", ss("structures"), nil, gvNew, 1_200_000, 40, nil},
 	{cf, "blazeandcaves-advancements-pack", "BlazeandCave's Advancements Pack", "BlazeandCave 进度包", "BlazeandCave", "新增上千个进度，记录你的每一项成就", nil, nil, gvAll, 890_000, 48, nil},
+	{cf, "william-wythers-overhauled-overworld", "William Wythers' Overhauled Overworld", "威廉·威瑟斯的主世界大修", "William_Wythers", "重塑主世界的生物群系、地形与树木", ss("worldgen", "biomes"), nil, gvNew, 2_900_000, 28, nil},
+	{cf, "hopo-better-mineshafts", "Hopo Better Mineshafts", "更好的废弃矿井", "Hopo", "让废弃矿井更丰富、也更危险", ss("structures"), nil, gvWide, 1_500_000, 55, nil},
+	{cf, "hopo-better-ruined-portals", "Hopo Better Ruined Portals", "更好的废弃传送门", "Hopo", "为废弃传送门加入更多样式与战利品", ss("structures"), nil, gvWide, 1_100_000, 63, nil},
 }
 
 var demoResourcePacks = []demoEntry{
@@ -90,10 +99,12 @@ var demoResourcePacks = []demoEntry{
 	{mr, "default-dark-mode", "Default Dark Mode", "默认深色模式", "nebulr", "把游戏界面换成深色主题", ss("gui"), nil, gvWide, 2_900_000, 12, nil},
 	{mr, "better-leaves", "Better Leaves", "更好的树叶", "Motschen", "更茂密、更立体的树叶", ss("tweaks", "16x"), nil, gvWide, 2_400_000, 17, nil},
 	{mr, "xalis-enchanted-books", "Xali's Enchanted Books", "Xali 的附魔书", "Xali", "按附魔种类区分附魔书的外观", ss("tweaks"), nil, gvNew, 1_900_000, 37, nil},
+	{mr, "faithful-64x", "Faithful 64x", "Faithful 64x", "Faithful Resource Pack", "Faithful 32x 的 64x 版本，细节更丰富", ss("vanilla-like", "64x"), nil, gvWide, 3_100_000, 10, nil},
 	{cf, "fresh-animations", "Fresh Animations", "新鲜动画", "FreshLX", "为生物加入流畅自然的动画", ss("animated", "vanilla-like"), nil, gvNew, 8_100_000, 6, nil},
 	{cf, "bare-bones", "Bare Bones", "极简骨架", "RobotPants", "简洁扁平、色彩明快的材质", ss("simplistic", "16x"), nil, gvWide, 3_800_000, 52, nil},
 	{cf, "sphax-purebdcraft", "Sphax PureBDCraft", "Sphax 漫画风", "BDcraft", "漫画风格的高分辨率材质", ss("64x", "128x"), nil, gvAll, 6_600_000, 60, nil},
 	{cf, "john-smith-legacy", "John Smith Legacy", "约翰·史密斯传承", "JSL Team", "中世纪风格的 32x 材质", ss("medieval", "32x"), nil, gvAll, 4_200_000, 75, nil},
+	{cf, "mizunos-16-craft", "Mizuno's 16 Craft", "Mizuno 的 16 Craft", "Mizuno", "柔和细腻的 16x 材质，配有全新的界面与天空", ss("themed", "16x"), nil, gvWide, 3_500_000, 47, nil},
 }
 
 var demoShaders = []demoEntry{
@@ -104,6 +115,7 @@ var demoShaders = []demoEntry{
 	{mr, "photon-shader", "Photon Shader", "Photon 光影", "SixthSurge", "注重真实光照与大气散射的光影", ss("realistic", "high", "atmosphere", "reflections", "pbr"), nil, gvWide, 3_900_000, 29, nil},
 	{mr, "rethinking-voxels", "Rethinking Voxels", "体素重想", "gri573", "基于体素的彩色光照与阴影", ss("fantasy", "high", "colored-lighting"), nil, gvWide, 1_700_000, 34, nil},
 	{mr, "solas-shader", "Solas Shader", "Solas 光影", "Septonious", "梦幻的天空与体积云", ss("fantasy", "medium", "atmosphere", "bloom"), nil, gvWide, 2_600_000, 41, nil},
+	{mr, "bliss-shader", "Bliss Shader", "Bliss 光影", "X0nk", "电影般的色调与体积光", ss("realistic", "high", "atmosphere", "bloom"), nil, gvWide, 4_400_000, 13, nil},
 	{cf, "sildurs-vibrant-shaders", "Sildur's Vibrant Shaders", "Sildur 鲜艳光影", "Sildurs", "色彩鲜艳、支持版本齐全的老牌光影", ss("realistic"), nil, gvAll, 7_400_000, 90, nil},
 	{cf, "chocapic13-shaders", "Chocapic13's Shaders", "Chocapic13 光影", "Chocapic13", "性能与画质兼顾的老牌光影", ss("realistic"), nil, gvAll, 6_100_000, 150, nil},
 }

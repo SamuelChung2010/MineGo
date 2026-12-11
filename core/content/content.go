@@ -105,15 +105,20 @@ type Query struct {
 	// Loader keeps mods and modpacks for that loader; Vanilla means any.
 	Loader modloader.Kind `json:"loader,omitempty"`
 	// Source limits the search to one platform. AllSources searches both and
-	// merges the results, Modrinth's first for a project on both.
+	// merges their pages: interleaved, Modrinth's first, and a project both
+	// list on the page (the same title or slug, ignoring case, spaces and
+	// punctuation) shown once, as Modrinth's.
 	Source Source `json:"source,omitempty"`
 	// Category is a category ID from core.API's ContentCategories(Type);
 	// empty means any. A top-level category also matches its children.
 	Category string `json:"category,omitempty"`
 	Sort     Sort   `json:"sort,omitempty"`
-	// Offset and Limit page through the results. Limit 0 means
-	// DefaultLimit, and it is at most MaxLimit. CurseForge serves only the
-	// first 10,000 results of a search.
+	// Offset and Limit page through the matches of each source searched,
+	// so with AllSources a page holds up to Limit projects from each. Limit
+	// 0 means DefaultLimit, and it is at most MaxLimit. The next page is at
+	// Offset+Limit, however many projects this one held; front ends ask for
+	// it while SearchResult.HasMore. CurseForge serves only the first 10,000
+	// results of a search.
 	Offset int `json:"offset,omitempty"`
 	Limit  int `json:"limit,omitempty"`
 }
@@ -153,12 +158,17 @@ type Project struct {
 // SearchResult is one page of a search.
 type SearchResult struct {
 	Projects []Project `json:"projects"`
-	// Total counts every match of the query, for paging; with AllSources,
-	// the sum over the sources that answered.
+	// Total estimates how many projects match, for showing a count: with
+	// AllSources it is the sum over the sources that answered, so a project
+	// on both counts twice. Front ends page on HasMore, never on Total.
 	Total int `json:"total"`
-	// Failed lists the sources that could not be searched, and why; Projects
-	// and Total then come from the other source only. A search fails as a
-	// whole, with an error, only when every source it asked failed.
+	// HasMore reports that a source that answered has matches after this
+	// page: front ends stop asking for pages when it is false.
+	HasMore bool `json:"hasMore"`
+	// Failed lists the sources that could not be searched, and why;
+	// Projects, Total and HasMore then come from the other source only. A
+	// search fails as a whole, with an error, only when every source it
+	// asked failed.
 	Failed []SourceError `json:"failed,omitempty"`
 }
 

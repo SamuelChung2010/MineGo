@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/content"
@@ -28,7 +29,9 @@ import (
 
 // SearchContent searches the demo projects (Options.ExtraProjects adds
 // generated ones). Filters, sorting and paging follow content.Query, with the
-// demo category trees; a source in Options.FailSources fails.
+// demo category trees: each source is paged on its own and the pages merged
+// as core merges them, so Total counts a project on both sources twice. A
+// source in Options.FailSources fails.
 func (f *FakeCore) SearchContent(ctx context.Context, q content.Query) (*content.SearchResult, error) {
 	if err := f.wait(ctx); err != nil {
 		return nil, err
@@ -51,36 +54,84 @@ func (f *FakeCore) SearchContent(ctx context.Context, q content.Query) (*content
 		sources = []content.Source{q.Source}
 	}
 	res := &content.SearchResult{Projects: []content.Project{}}
-	var asked []content.Source
-	for _, src := range sources {
-		if slices.Contains(failing, src) {
-			res.Failed = append(res.Failed, content.SourceError{Source: src, Message: "连接超时（模拟故障）"})
-		} else {
-			asked = append(asked, src)
-		}
-	}
-	if len(asked) == 0 {
-		return nil, fmt.Errorf("无法连接 %s（模拟故障）", sources[0].Name())
-	}
-
-	var hits []*fakeProject
-	for _, p := range f.projects {
-		if slices.Contains(asked, p.Source) && p.matches(q) {
-			hits = append(hits, p)
-		}
-	}
-	sortProjects(hits, q)
-	res.Total = len(hits)
 	limit := q.Limit
 	if limit <= 0 {
 		limit = content.DefaultLimit
 	}
 	limit = min(limit, content.MaxLimit)
-	start := min(max(q.Offset, 0), len(hits))
-	for _, p := range hits[start:min(start+limit, len(hits))] {
+	offset := max(q.Offset, 0)
+	var pages [][]*fakeProject // in the order of content.Sources: Modrinth's first
+	for _, src := range sources {
+		if slices.Contains(failing, src) {
+			res.Failed = append(res.Failed, content.SourceError{Source: src, Message: "连接超时（模拟故障）"})
+			continue
+		}
+		var hits []*fakeProject
+		for _, p := range f.projects {
+			if p.Source == src && p.matches(q) {
+				hits = append(hits, p)
+			}
+		}
+		sortProjects(hits, q)
+		res.Total += len(hits)
+		start := min(offset, len(hits))
+		end := min(start+limit, len(hits))
+		res.HasMore = res.HasMore || end < len(hits)
+		pages = append(pages, hits[start:end])
+	}
+	if len(pages) == 0 {
+		return nil, fmt.Errorf("无法连接 %s（模拟故障）", sources[0].Name())
+	}
+	for _, p := range mergePages(pages) {
 		res.Projects = append(res.Projects, p.clone())
 	}
 	return res, nil
+}
+
+// mergePages interleaves the sources' pages, the first's first; a project of
+// a later page named like one already kept (title or slug) is left out.
+func mergePages(pages [][]*fakeProject) []*fakeProject {
+	seen := map[string]bool{}
+	keys := func(p *fakeProject) []string { return []string{"t:" + nameKey(p.Title), "s:" + nameKey(p.Slug)} }
+	for _, p := range pages[0] {
+		for _, k := range keys(p) {
+			seen[k] = true
+		}
+	}
+	var out []*fakeProject
+	for i := 0; ; i++ {
+		more := false
+		for n, page := range pages {
+			if i >= len(page) {
+				continue
+			}
+			more = true
+			p := page[i]
+			if n > 0 {
+				if slices.ContainsFunc(keys(p), func(k string) bool { return seen[k] }) {
+					continue
+				}
+				for _, k := range keys(p) {
+					seen[k] = true
+				}
+			}
+			out = append(out, p)
+		}
+		if !more {
+			return out
+		}
+	}
+}
+
+// nameKey folds a title or slug for spotting a project on both sources:
+// letters and digits only, lower case.
+func nameKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
 }
 
 // ContentCategories returns the demo category tree of t.
