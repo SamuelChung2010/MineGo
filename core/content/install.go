@@ -154,42 +154,60 @@ type stagedItem struct {
 }
 
 // mergeSameTarget keeps one item per final destination (directory and file
-// name). Two items for the same destination are the same file when their
-// hashes agree; otherwise the install fails, rather than silently keeping
-// whichever is published first.
+// name). Names are compared without case, as on Windows and macOS volumes;
+// on a case-sensitive volume two names differing only in case are treated
+// the same way, which no real mod relies on. Two items for one destination
+// must be the same file: their known sizes and same-algorithm hashes agree
+// and at least one hash matches. The kept item carries every expectation of
+// both, so the download verifies all of them. Otherwise the install fails
+// rather than silently keeping whichever is published first.
 func mergeSameTarget(items []stagedItem) ([]stagedItem, error) {
 	out := items[:0:0]
 	byTarget := map[string]int{}
 	for _, it := range items {
-		key := filepath.Join(it.plan.relDir, it.plan.file.FileName)
+		key := strings.ToLower(filepath.Join(it.plan.relDir, it.plan.file.FileName))
 		i, ok := byTarget[key]
 		if !ok {
 			byTarget[key] = len(out)
 			out = append(out, it)
 			continue
 		}
-		if !sameContent(out[i].df.Hash, it.df.Hash) {
+		merged, ok := mergeExpectations(out[i].df, it.df)
+		if !ok {
 			return nil, fmt.Errorf("content: %s and %s both install %s with different contents",
-				out[i].plan.file.DisplayName, it.plan.file.DisplayName, filepath.Join(it.plan.dir, it.plan.file.FileName))
+				cmp.Or(out[i].plan.file.DisplayName, out[i].plan.file.FileName),
+				cmp.Or(it.plan.file.DisplayName, it.plan.file.FileName),
+				filepath.Join(it.plan.dir, it.plan.file.FileName))
 		}
+		out[i].df = merged
 	}
 	return out, nil
 }
 
-// sameContent reports whether two expected hashes name the same file: some
-// hash they both carry is equal, and none they both carry differs.
-func sameContent(a, b download.Hash) bool {
-	match := false
-	for _, pair := range [][2]string{{a.SHA1, b.SHA1}, {a.SHA512, b.SHA512}} {
-		if pair[0] == "" || pair[1] == "" {
-			continue
-		}
-		if pair[0] != pair[1] {
-			return false
-		}
-		match = true
+// mergeExpectations combines what two download descriptions expect of the
+// same file. ok is false when they contradict each other or share no hash.
+func mergeExpectations(a, b download.File) (download.File, bool) {
+	if a.Size > 0 && b.Size > 0 && a.Size != b.Size {
+		return a, false
 	}
-	return match
+	a.Size = max(a.Size, b.Size)
+	match := false
+	for _, h := range []struct{ x, y *string }{
+		{&a.Hash.SHA1, &b.Hash.SHA1},
+		{&a.Hash.SHA256, &b.Hash.SHA256},
+		{&a.Hash.SHA512, &b.Hash.SHA512},
+	} {
+		switch {
+		case *h.y == "":
+		case *h.x == "":
+			*h.x = *h.y
+		case !strings.EqualFold(*h.x, *h.y):
+			return a, false
+		default:
+			match = true
+		}
+	}
+	return a, match
 }
 
 // dependencies resolves the required dependencies of req.File, breadth
@@ -590,13 +608,36 @@ func commitStagedFile(ctx context.Context, baseRoot *os.Root, stagePath, display
 	} else if errors.Is(err, fs.ErrExist) {
 		return existingFile(dirRoot, displayDir, fileName)
 	}
-	if _, err := dirRoot.Lstat(fileName); err == nil {
+	// No hard links on this volume: create the final name exclusively, so a
+	// file published meanwhile is never replaced, and copy into it. A failed
+	// or cancelled copy removes the partial file it created.
+	return copyExclusive(ctx, dirRoot, stagePath, displayDir, fileName)
+}
+
+func copyExclusive(ctx context.Context, dirRoot *os.Root, stagePath, displayDir, fileName string) (skipped bool, err error) {
+	src, err := os.Open(stagePath)
+	if err != nil {
+		return false, fmt.Errorf("content: open staged file: %w", err)
+	}
+	defer src.Close()
+	dst, err := dirRoot.OpenFile(fileName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, fs.ErrExist) {
 		return existingFile(dirRoot, displayDir, fileName)
 	}
-	if err := dirRoot.Rename(tmpName, fileName); err != nil {
+	if err != nil {
 		return false, wrapRootErr(displayDir, err)
 	}
-	keep = true
+	_, err = io.Copy(dst, ctxReader{ctx, src})
+	if err == nil {
+		err = dst.Sync()
+	}
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = dirRoot.Remove(fileName)
+		return false, fmt.Errorf("content: write %s: %w", fileName, err)
+	}
 	return false, nil
 }
 

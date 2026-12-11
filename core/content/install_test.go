@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/internal/fsutil"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -702,5 +703,70 @@ func TestCommitStagedFileKeepsConcurrentFile(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(mods); len(entries) != 1 {
 		t.Errorf("mods/ = %v, want only a.jar", entries)
+	}
+}
+
+func TestMergeSameTarget(t *testing.T) {
+	item := func(name string, size int64, sha1, sha512 string) stagedItem {
+		return stagedItem{
+			plan: planned{file: File{FileName: name}, dir: "mods", relDir: "mods"},
+			df:   download.File{Size: size, Hash: download.Hash{SHA1: sha1, SHA512: sha512}},
+		}
+	}
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	x, y := strings.Repeat("1", 128), strings.Repeat("2", 128)
+	tests := []struct {
+		name  string
+		items []stagedItem
+		ok    bool
+		want  download.File
+	}{
+		{"different hashes", []stagedItem{item("m.jar", 5, a, ""), item("m.jar", 5, b, "")}, false, download.File{}},
+		{"case differs, contents differ", []stagedItem{item("sample.jar", 5, a, ""), item("SAMPLE.jar", 5, b, "")}, false, download.File{}},
+		{"same SHA-1, different size", []stagedItem{item("m.jar", 5, a, ""), item("m.jar", 6, a, "")}, false, download.File{}},
+		{"same SHA-1, different SHA-512", []stagedItem{item("m.jar", 5, a, x), item("m.jar", 5, a, y)}, false, download.File{}},
+		{"no shared hash", []stagedItem{item("m.jar", 5, a, ""), item("m.jar", 5, "", x)}, false, download.File{}},
+		{"same file, expectations combined", []stagedItem{item("m.jar", 0, a, ""), item("M.JAR", 5, a, x)}, true,
+			download.File{Size: 5, Hash: download.Hash{SHA1: a, SHA512: x}}},
+		{"different names kept", []stagedItem{item("m.jar", 5, a, ""), item("n.jar", 5, b, "")}, true, download.File{Size: 5, Hash: download.Hash{SHA1: a}}},
+	}
+	for _, tt := range tests {
+		got, err := mergeSameTarget(tt.items)
+		if (err == nil) != tt.ok {
+			t.Errorf("%s: err = %v, want ok=%v", tt.name, err, tt.ok)
+			continue
+		}
+		if tt.ok && (got[0].df.Size != tt.want.Size || got[0].df.Hash != tt.want.Hash) {
+			t.Errorf("%s: merged = %+v, want %+v", tt.name, got[0].df, tt.want)
+		}
+	}
+}
+
+// Without hard links, publishing creates the final name exclusively: an
+// existing file is kept, and a cancelled copy leaves nothing.
+func TestCopyExclusive(t *testing.T) {
+	game := t.TempDir()
+	root, err := os.OpenRoot(game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := os.WriteFile(filepath.Join(game, "a.jar"), []byte("first"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skipped, err := copyExclusive(context.Background(), root, stagedFile(t, "second"), game, "a.jar")
+	if err != nil || !skipped || mustRead(t, filepath.Join(game, "a.jar")) != "first" {
+		t.Fatalf("existing file: skipped=%v err=%v content=%q", skipped, err, mustRead(t, filepath.Join(game, "a.jar")))
+	}
+	if _, err := copyExclusive(context.Background(), root, stagedFile(t, "new"), game, "b.jar"); err != nil || mustRead(t, filepath.Join(game, "b.jar")) != "new" {
+		t.Fatalf("new file: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := copyExclusive(ctx, root, stagedFile(t, "late"), game, "c.jar"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled copy = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(game, "c.jar")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("cancelled copy left c.jar: %v", err)
 	}
 }
