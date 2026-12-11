@@ -253,6 +253,15 @@ type Model struct {
 	installSeq          uint64
 	loaderSeq           map[modloader.Kind]uint64
 	loaderCancel        map[modloader.Kind]context.CancelFunc
+
+	// Task #53: community content pages state and bounded async icon cache.
+	contentPages          map[content.ProjectType]*contentPageState
+	modpackInstallEnabled bool
+	nowFn                 func() time.Time
+	iconMu                sync.Mutex
+	iconCache             map[string]*iconCacheEntry
+	iconOrder             []string
+	iconSem               chan struct{}
 }
 
 // NewModel returns the initial GUI state wired to api. api may be nil in tests
@@ -264,6 +273,10 @@ func NewModel(api core.API) *Model {
 	for _, k := range kinds {
 		installExpanded[k] = ui.NewSignal(false)
 		installLoaderStates[k] = ui.NewSignalFunc(loaderVersionsState{}, nil)
+	}
+	contentPages := make(map[content.ProjectType]*contentPageState, len(content.ProjectTypes()))
+	for _, pt := range content.ProjectTypes() {
+		contentPages[pt] = newContentPageState(pt)
 	}
 	return &Model{
 		api:             api,
@@ -317,6 +330,11 @@ func NewModel(api core.API) *Model {
 		installLoaderStates: installLoaderStates,
 		loaderSeq:           make(map[modloader.Kind]uint64, len(kinds)),
 		loaderCancel:        make(map[modloader.Kind]context.CancelFunc, len(kinds)),
+
+		contentPages:          contentPages,
+		modpackInstallEnabled: modpackInstallReady,
+		iconCache:             make(map[string]*iconCacheEntry),
+		iconSem:               make(chan struct{}, 6),
 	}
 }
 
@@ -665,6 +683,7 @@ func (m *Model) applyCatalogSnapshot(snap catalogSnapshot) {
 	if snap.hasInstances {
 		m.instances.Set(snap.instances)
 		m.syncSelectedInstance(snap.instances, m.preferredInstanceID, false)
+		m.syncContentTargetInstances(snap.instances)
 	}
 	if snap.hasVersions && snap.versions != nil {
 		m.versionsError.Set("")
@@ -1439,6 +1458,12 @@ func (m *Model) buildSettingsFromSignals() settings.Settings {
 // downloadHubPage renders the PCL-style download workspace with a left
 // navigation sidebar ("游戏" and "社区资源") and a scrollable right content pane.
 func (m *Model) downloadHubPage() {
+	ui.Watch(m.downloadTab.Get, func(tab, _ string) {
+		if pt, ok := downloadTabProjectType(tab); ok {
+			m.ensureContentPageLoaded(pt)
+		}
+	})
+
 	ui.Row().Style(downloadHubRowStyle).Children(func() {
 		ui.Column().Style(downloadSubSidebarStyle).Children(func() {
 			ui.Sidebar(m.downloadTab, func() {
@@ -1471,31 +1496,20 @@ func (m *Model) downloadHubPage() {
 							m.versionsPage()
 						})
 					case DownloadTabMod:
-						m.communityPlaceholderPage(content.Mod)
+						m.communityPage(content.Mod)
 					case DownloadTabModpack:
-						m.communityPlaceholderPage(content.Modpack)
+						m.communityPage(content.Modpack)
 					case DownloadTabDatapack:
-						m.communityPlaceholderPage(content.Datapack)
+						m.communityPage(content.Datapack)
 					case DownloadTabResourcePack:
-						m.communityPlaceholderPage(content.ResourcePack)
+						m.communityPage(content.ResourcePack)
 					case DownloadTabShader:
-						m.communityPlaceholderPage(content.Shader)
+						m.communityPage(content.Shader)
 					default:
 						m.versionsPage()
 					}
 				})
 			})
 		})
-	})
-}
-
-func (m *Model) communityPlaceholderPage(t content.ProjectType) {
-	ui.Column().Style(s.Gap(4)).Children(func() {
-		ui.Text(t.Name()).Style(pageTitleStyle)
-		ui.Text("社区资源").Style(mutedStyle)
-	})
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Text("即将推出").Style(cardTitleStyle)
-		ui.Text(fmt.Sprintf("%s 浏览与下载功能正在开发中，敬请期待。", t.Name())).Style(mutedStyle)
 	})
 }

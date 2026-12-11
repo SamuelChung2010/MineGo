@@ -119,9 +119,9 @@ func TestDownloadLeftNavigationAndCommunityPlaceholders(t *testing.T) {
 		if err := tt.Click(tab); err != nil {
 			t.Fatalf("click community tab %q: %v", tab, err)
 		}
-		if !tt.HasText("即将推出") || !tt.HasText(tab+" 浏览与下载功能正在开发中") {
-			t.Errorf("community placeholder for %q missing: %q", tab, tt.Texts())
-		}
+		waitUntil(t, tt, "community page "+tab+" loaded", func() bool {
+			return tt.HasText("搜索") && tt.HasText("重置条件") && tt.HasText("数据来源：MCIM")
+		})
 	}
 
 	if err := tt.Click("原版游戏"); err != nil {
