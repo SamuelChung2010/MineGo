@@ -15,7 +15,7 @@
 | MyGo 锁定 v1.0.0-beta.10、原生 UI | D1–D3、D7；ADR 0008 | `go.mod` 精确锁定并把 CLI 作为 tool；只用该版本 API |
 | 可 Mock、可单元/集成/实机测试 | Phase 0 要求、审计 §10.8 | 依赖全部注入；平台作为参数；纯函数与副作用分离 |
 | Windows/macOS/Linux 适配 | 产品定位 | `platform.Platform` 参数化 + `_windows.go` 等构建标签文件 |
-| 首发 2026-12-11 | Phase 0 要求 | 不为未确定的需求建抽象；接口只覆盖 Alpha 需要的边界 |
+| 首发 2026-12-13（2026-12-11 扩大范围后由 12-11 改期，见 ROADMAP） | Phase 0 要求 | 不为未确定的需求建抽象；接口只覆盖 Alpha 需要的边界 |
 
 ## 2. 分层
 
@@ -27,14 +27,14 @@
 ┌──────────────────────────────── core（门面 core.API）───────────────────────────────┐
 │ event（总线、聚合、限频）   task（任务树、状态机、取消）   settings  instance  account   │
 ├────────────┬──────────────┬─────────────┬──────────────┬────────────────────────────┤
-│ install    │ java         │ launch      │ modloader*   │ content*                   │
-│ 计划→差异→下载→后处理 │ 发现/提供者链/选择 │ 命令构建/进程/日志 │ Fabric/Quilt/Forge… │ Modrinth/整合包（Alpha 后）│
+│ install    │ java         │ launch      │ modloader    │ content、modpack*          │
+│ 计划→差异→下载→后处理 │ 发现/提供者链/选择 │ 命令构建/进程/日志 │ Fabric/Quilt/Forge/NeoForge │ 经 MCIM 的 Modrinth/CurseForge、整合包 │
 ├────────────┴──────────────┴─────────────┴──────────────┴────────────────────────────┤
 │ meta（清单、版本 JSON、规则、继承、Maven 坐标）   download（下载引擎）   netx（客户端、代理、镜像）│
 ├─────────────────────────────────────────────────────────────────────────────────────┤
 │ platform（OS/架构参数）                     core/internal/fsutil（路径防护、原子写、哈希）  │
 └─────────────────────────────────────────────────────────────────────────────────────┘
-cmd/minego-cli*（无界面命令行，供集成测试与实机验收）     tools/devflow（任务与工作树工具）
+cmd/minego-cli（无界面命令行，供集成测试与实机验收）      tools/devflow（任务与工作树工具）
                                                    * 尚未创建，由对应任务新增
 ```
 
@@ -57,13 +57,18 @@ cmd/minego-cli*（无界面命令行，供集成测试与实机验收）     too
 | `core/account` | 账户（Alpha：离线），凭据存储接口 | A4、A17、B9、C4 | 契约已定义 |
 | `core/instance` | 实例（版本隔离、每实例设置）、launcher_profiles.json 兼容 | A9、C11 | 契约已定义 |
 | `core/settings` | 全局设置与存储 | 新写 | 契约已定义 |
+| `core/modloader` | 加载器种类与版本、`Provider`（列出版本、产出安装计划） | A10、A11、B6、B7、B8 | 契约已定义（#49）；Fabric/Quilt 由 #13、Forge/NeoForge 由 #50 实现 |
+| `core/content` | 社区资源：搜索、分类、文件、依赖，经 MCIM 访问 Modrinth 与 CurseForge（ADR 0009） | C7 | 契约已定义（#49）；客户端、分类表、图标与安装由 #51 实现 |
+| `core/modpack` | 整合包（`.mrpack` 与 CurseForge）解析并安装为新实例 | B12 | 由 #54 新建 |
 | `core/internal/fsutil` | 路径防护（Within）、原子写、哈希 | A7、A18 | **Within、WriteFileAtomic 已实现+测试**；哈希由下载引擎任务添加 |
-| `internal/gui` | MyGo 原生 UI：Model、视图、事件泵 | 新写 | **骨架+界面测试** |
+| `internal/gui` | MyGo 原生 UI：Model、视图、事件泵；`fakecore` 是带演示数据的 `core.API` 假实现 | 新写 | **骨架+界面测试** |
+| `internal/version` | 应用版本号，与 `mygo.json` 的 `version` 一致（测试检查）；传给 `core.Deps.LauncherVersion` | 新写 | **已实现+测试** |
 | `internal/mygoadapter` | 用 MyGo 非 UI 模块实现 Core 注入点 | — | netproxy 适配已接入 |
 | `cmd/minego` | 桌面应用入口 | — | 可编译、可启动窗口 |
 | `tools/devflow` | 任务/工作树工具、仓库检查 | — | **已实现+测试** |
 
-刻意不拆的：`mirror` 并入 `netx`（只是一张 URL 改写表）；`modloader` 与 `content` 等到对应任务开始时再建包。
+刻意不拆的：`mirror` 并入 `netx`（只是一张 URL 改写表）。`modloader` 与 `content` 由契约任务 #49 先建包（类型与接口），
+供并行任务分别实现；`modpack` 由 #54 新建。
 
 ## 4. 依赖方向（`go run ./tools/devflow archcheck` 检查前两条）
 
@@ -72,7 +77,8 @@ cmd/minego-cli*（无界面命令行，供集成测试与实机验收）     too
 3. Core 内部（由审查把关）：`platform`、`event` 只依赖标准库；`task` → `event`；`netx` 只依赖标准库；
    `download` → `task`、`fsutil`；`meta` → `platform`（远程获取通过注入的 `*http.Client` 与 `netx.Mirror`）；
    `install` → `meta`、`download`、`task`、`platform`、`fsutil`；`java` → `platform`、`task`、`download`；
-   `launch` → `meta`、`platform`、`java`、`account`、`event`；`account`、`instance`、`settings` 不依赖下载与安装。
+   `launch` → `meta`、`platform`、`java`、`account`、`event`；`account`、`instance`、`settings` 不依赖下载与安装；
+   `modloader` → `download`；`content` → `modloader`。
 4. `internal/gui` 依赖 `core` 的门面与 `event`/`task` 类型，以及 MyGo；不依赖其余 Core 包的实现细节。
 
 ## 5. 关键契约
@@ -105,6 +111,10 @@ cmd/minego-cli*（无界面命令行，供集成测试与实机验收）     too
 
 GUI 与 CLI 只用 `core.API`：订阅事件、查询任务、取消、列版本、开始安装/启动、实例、Java 列表、设置。
 开始工作的方法返回任务 ID 不阻塞。GUI 测试使用实现同一接口的假实现，所以 GUI 与 Core 可以并行开发。
+
+#49 为 Alpha 增加的方法（加载器版本与安装、存档列表、社区资源的搜索/分类/文件/图片/安装、整合包安装）在对应任务接入前
+返回 `core.ErrNotImplemented`，开始工作的方法则让任务以 `core.not-implemented` 失败；界面任务（#52、#53）先用
+`internal/gui/fakecore` 的演示数据开发。图片同样经 Core 获取并缓存在 `Paths.Cache`，前端不直接联网。
 
 ## 6. 线程模型与 MyGo 集成
 
@@ -154,5 +164,5 @@ GUI 与 CLI 只用 `core.API`：订阅事件、查询任务、取消、列版本
 ## 11. 不做的事
 
 - 不拆多 Go module（单 module + 导入规则检查已足够，多 module 会给多 Agent 带来版本与 `replace` 负担，见 ADR 0002）。
-- 不为 Alpha 之外的功能预建接口（内容平台、第三方验证、崩溃分析等到对应任务再定）。
+- 不为 Alpha 之外的功能预建接口（第三方验证、崩溃分析等到对应任务再定）。
 - 不建依赖注入框架、插件系统或通用工作流引擎。

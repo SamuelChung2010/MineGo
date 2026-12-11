@@ -44,6 +44,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/task"
 	"github.com/SamuelChung2010/MineGo/internal/mygoadapter"
+	"github.com/SamuelChung2010/MineGo/internal/version"
 )
 
 const usage = `Usage: minego-cli [flags] <command>
@@ -144,7 +145,7 @@ func (c *cli) run(ctx context.Context, args []string) int {
 			return c.fail(fmt.Errorf("--root: %w", err))
 		}
 	}
-	api, err := c.newCore(core.Deps{Platform: platform.Current(), Paths: paths, Proxy: mygoadapter.SystemProxy})
+	api, err := c.newCore(core.Deps{Platform: platform.Current(), Paths: paths, Proxy: mygoadapter.SystemProxy, LauncherVersion: version.Launcher})
 	if err != nil {
 		return c.fail(err)
 	}
