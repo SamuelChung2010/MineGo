@@ -40,6 +40,25 @@ type Request struct {
 	Platform platform.Platform
 	// Verify forces a deep check (hash every file) instead of the fast one.
 	Verify bool
+	// Layer extends an Install under the same root lock after vanilla is
+	// complete. Plan alone describes the vanilla files available to Prepare.
+	Layer *Layer
+}
+
+// Layer prepares a child version using the installed parent's verified files.
+// TempDir is a private, caller-owned directory valid until Install returns.
+type Layer struct {
+	VersionID, TempDir string
+	Prepare            func(context.Context, *meta.ClientJSON) (*LayerPlan, error)
+}
+
+// LayerPlan supplies the original inheriting profile and extra processor
+// dependencies. Generated lists files produced by Process instead of Fetch.
+type LayerPlan struct {
+	VersionJSON []byte
+	Files       []download.File
+	Generated   map[string]string
+	Process     func(context.Context) error
 }
 
 // Plan is everything an install will make present.

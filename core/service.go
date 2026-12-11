@@ -74,13 +74,15 @@ type service struct {
 	downloads download.Engine
 	// javas discovers local and MineGo-managed Java runtimes and installs
 	// Mojang's official runtimes through downloads and client.
-	javas     *java.DefaultManager
-	javaSlot  chan struct{}
-	installer install.Installer
-	settings  settings.Store
-	instances instance.Store
-	accounts  account.Store
-	platform  platform.Platform
+	javas      *java.DefaultManager
+	javaSlot   chan struct{}
+	installer  install.Installer
+	providers  map[modloader.Kind]modloader.Provider
+	instanceMu sync.Mutex
+	settings   settings.Store
+	instances  instance.Store
+	accounts   account.Store
+	platform   platform.Platform
 	// commands builds launch commands from a resolved version, the platform
 	// and the launch options. It is a pure function and touches no files.
 	commands launch.Builder
@@ -189,10 +191,14 @@ func newService(deps Deps) (*service, error) {
 	}
 	bus := event.NewBus(event.BusOptions{Clock: clock})
 	svc := &service{
-		contents:           contents,
-		bus:                bus,
-		tasks:              task.NewManager(bus, task.Options{Clock: clock}),
-		downloads:          downloads,
+		contents:  contents,
+		bus:       bus,
+		tasks:     task.NewManager(bus, task.Options{Clock: clock}),
+		downloads: downloads,
+		providers: map[modloader.Kind]modloader.Provider{
+			modloader.Fabric: modloader.NewFabric(client, netx.BMCLAPI),
+			modloader.Quilt:  modloader.NewQuilt(client, netx.BMCLAPI),
+		},
 		javas:              javas,
 		javaSlot:           make(chan struct{}, 1),
 		settings:           settingsStore,
@@ -319,6 +325,8 @@ func (s *service) Instances(ctx context.Context) ([]instance.Instance, error) {
 }
 
 func (s *service) SaveInstance(ctx context.Context, in instance.Instance) error {
+	s.instanceMu.Lock()
+	defer s.instanceMu.Unlock()
 	return s.instances.Save(ctx, in)
 }
 
@@ -369,11 +377,12 @@ func (s *service) SaveSettings(cfg settings.Settings) error {
 	return nil
 }
 
-// The methods below were added to API by task #49. Each returns, or fails
-// its task with, a notImplementedError that names the task wiring it.
-
-func (s *service) LoaderVersions(context.Context, modloader.Kind, string) ([]modloader.Version, error) {
-	return nil, &notImplementedError{"LoaderVersions", "tasks #13 (Fabric, Quilt) and #50 (Forge, NeoForge)"}
+func (s *service) LoaderVersions(ctx context.Context, kind modloader.Kind, game string) ([]modloader.Version, error) {
+	p := s.providers[kind]
+	if p == nil {
+		return nil, fmt.Errorf("core: unavailable loader %q", kind)
+	}
+	return p.Versions(ctx, game)
 }
 
 func (s *service) InstallGame(req InstallRequest) task.ID {
@@ -381,7 +390,7 @@ func (s *service) InstallGame(req InstallRequest) task.ID {
 	if req.Loader != modloader.Vanilla {
 		name += " " + req.Loader.Name() + " " + req.LoaderVersion
 	}
-	return s.failNotImplemented(name, &notImplementedError{"InstallGame", "task #13"})
+	return s.tasks.Start(name, func(h task.Handle) error { return s.installGame(h, req) })
 }
 
 // Community content (task #51, package content).
