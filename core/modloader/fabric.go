@@ -66,11 +66,14 @@ func (m loaderMeta) profile(ctx context.Context, game, loader string) ([]byte, e
 	}
 	path := "/" + url.PathEscape(game) + "/" + url.PathEscape(loader) + "/profile/json"
 	return fetchMeta(ctx, m, path, func(data []byte) ([]byte, error) {
-		var header struct{ ID, InheritsFrom, MainClass string }
+		var header struct {
+			ID, InheritsFrom, MainClass string
+			Libraries                   []struct{ Name string }
+		}
 		if err := json.Unmarshal(data, &header); err != nil {
 			return nil, err
 		}
-		if header.ID != m.prefix+loader+"-"+game || header.InheritsFrom != game || header.MainClass == "" {
+		if header.ID != m.prefix+loader+"-"+game || header.InheritsFrom != game || header.MainClass == "" || len(header.Libraries) == 0 {
 			return nil, fmt.Errorf("unexpected launcher profile %q (parent %q)", header.ID, header.InheritsFrom)
 		}
 		return data, nil
@@ -78,11 +81,22 @@ func (m loaderMeta) profile(ctx context.Context, game, loader string) ([]byte, e
 }
 
 func fetchMeta[T any](ctx context.Context, m loaderMeta, path string, decode func([]byte) (T, error)) (T, error) {
+	return loaderRequest(ctx, m, http.MethodGet, m.base+path, func(resp *http.Response) (T, error) {
+		var zero T
+		// Compatibility lists include the launch metadata of every release.
+		data, err := loaderResponseBody(resp, 16<<20)
+		if err != nil {
+			return zero, err
+		}
+		return decode(data)
+	})
+}
+
+func loaderRequest[T any](ctx context.Context, m loaderMeta, method, official string, read func(*http.Response) (T, error)) (T, error) {
 	var zero T
 	if m.client == nil {
 		return zero, errors.New("modloader: missing metadata HTTP client")
 	}
-	official := m.base + path
 	urls := []string{official}
 	if m.mirror != nil {
 		if candidates := m.mirror.Candidates(official); len(candidates) > 0 {
@@ -94,38 +108,38 @@ func fetchMeta[T any](ctx context.Context, m loaderMeta, path string, decode fun
 		if err := ctx.Err(); err != nil {
 			return zero, err
 		}
-		data, err := readLoaderMeta(ctx, m.client, candidate)
+		value, err := readLoaderResponse(ctx, m.client, method, candidate, read)
 		if err == nil {
-			var value T
-			value, err = decode(data)
-			if err == nil {
-				return value, nil
-			}
+			return value, nil
 		}
 		last = fmt.Errorf("modloader: read %s: %w", candidate, err)
 	}
 	return zero, last
 }
 
-func readLoaderMeta(ctx context.Context, client *http.Client, endpoint string) ([]byte, error) {
+func readLoaderResponse[T any](ctx context.Context, client *http.Client, method, endpoint string, read func(*http.Response) (T, error)) (T, error) {
+	var zero T
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return zero, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	const limit = 16 << 20 // Per-game compatibility lists include each release's launch metadata.
+	return read(resp)
+}
+
+func loaderResponseBody(resp *http.Response, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if len(data) > limit {
-		return nil, errors.New("loader metadata exceeds 16 MiB")
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("loader metadata exceeds %d bytes", limit)
 	}
 	return data, err
 }
