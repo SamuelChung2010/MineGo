@@ -450,7 +450,7 @@ func TestTaskManagerFailureAndCancel(t *testing.T) {
 	})
 
 	// Start a failing install and verify failure step shows ✗ + error banner + retained expected steps.
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("快照"); err != nil {
@@ -459,7 +459,7 @@ func TestTaskManagerFailureAndCancel(t *testing.T) {
 	if err := tt.Click("安装 25w13a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("任务"); err != nil {
+	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
 	for fc.StepAll() > 0 {
@@ -473,22 +473,23 @@ func TestTaskManagerFailureAndCancel(t *testing.T) {
 	}
 
 	// Start a second install and cancel it from the task card.
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("安装 25w14a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
 	cancelID := m.installingByVersion.Peek()["25w14a"]
 	if cancelID == "" {
 		t.Fatal("missing installing task ID for 25w14a")
 	}
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
 	waitUntil(t, tt, "25w14a running", func() bool {
 		return tt.HasText("安装 Minecraft 25w14a")
 	})
+	fc.StepAll()
 	fc.StepAll()
 	waitUntil(t, tt, "25w14a downloading", func() bool {
 		return tt.HasText("25%")

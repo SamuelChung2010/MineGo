@@ -202,7 +202,7 @@ func TestHomePage(t *testing.T) {
 func TestVersionsPage(t *testing.T) {
 	_, _, tt := newWiredTestHarness(t, fakecore.Options{})
 
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("最新正式版：1.21.4") || !tt.HasText("已安装") || !tt.HasText("1.12.2") || !tt.HasText("25w14a") {
@@ -248,20 +248,21 @@ func TestInstallOutcomes(t *testing.T) {
 		},
 	})
 
-	// 1. Install success: 1.12.2 -> Downloads progress & speed -> Complete -> Versions shows 已安装.
-	if err := tt.Click("版本"); err != nil {
+	// 1. Install success: 1.12.2 -> Install page -> 开始安装 (jumps to Downloads) -> Complete -> Versions shows 已安装.
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("安装 1.12.2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("任务"); err != nil {
+	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "install 1.12.2 started", func() bool {
 		return tt.HasText("安装 Minecraft 1.12.2")
 	})
 
+	fc.StepAll()
 	fc.StepAll()
 	waitUntil(t, tt, "install 1.12.2 progress and speed", func() bool {
 		return tt.HasText("下载游戏文件") && tt.HasText("MB/s")
@@ -274,7 +275,7 @@ func TestInstallOutcomes(t *testing.T) {
 	})
 
 	// Switching back to Versions should show 1.12.2 as installed (async refresh).
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "1.12.2 marked installed", func() bool {
@@ -289,7 +290,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("安装 25w13a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("任务"); err != nil {
+	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "install 25w13a started", func() bool {
@@ -302,18 +303,19 @@ func TestInstallOutcomes(t *testing.T) {
 	})
 
 	// 3. Install cancel: 25w14a -> Downloads click cancel -> shows 已取消.
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("安装 25w14a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("任务"); err != nil {
+	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "install 25w14a started", func() bool {
 		return tt.HasText("安装 Minecraft 25w14a")
 	})
+	fc.StepAll()
 	fc.StepAll()
 	waitUntil(t, tt, "install 25w14a running", func() bool {
 		return tt.HasText("安装 Minecraft 25w14a") && tt.HasText("下载游戏文件") && tt.HasText("25%")
@@ -685,7 +687,7 @@ func TestVersionInstallMatchingByTaskID(t *testing.T) {
 		return len(fc.Tasks()) > 0
 	})
 
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := tt.Find("安装 1.20"); !ok {
@@ -694,6 +696,12 @@ func TestVersionInstallMatchingByTaskID(t *testing.T) {
 
 	// Install 1.20.1: only 1.20.1 becomes "安装中"; 1.20 must still have its "安装 1.20" button.
 	if err := tt.Click("安装 1.20.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("开始安装"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := tt.Find("进度 1.20.1"); !ok {
@@ -791,7 +799,7 @@ func TestStaleRefreshDiscarded(t *testing.T) {
 		fc.Close()
 	})
 
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := tt.Find("安装 1.12.2"); !ok {
@@ -978,7 +986,7 @@ func TestPartialRefreshDoesNotCancelInitialSettingsLoad(t *testing.T) {
 	}
 
 	// Switch to Versions and trigger manual partial refresh while initial Versions is still blocked.
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("刷新列表"); err != nil {
@@ -1362,14 +1370,20 @@ func TestStaleAsyncSaveDoesNotOverwriteNewerBaseSettings(t *testing.T) {
 func TestLaunchRecordsBoundedAcrossInstalls(t *testing.T) {
 	fc, m, tt := newWiredTestHarness(t, fakecore.Options{})
 
-	if err := tt.Click("版本"); err != nil {
-		t.Fatal(err)
-	}
 	for _, ver := range []string{"1.12.2", "1.19.4", "1.21.1"} {
+		if err := tt.Click("下载"); err != nil {
+			t.Fatal(err)
+		}
 		if err := tt.Click("安装 " + ver); err != nil {
 			t.Fatalf("click install %s: %v", ver, err)
 		}
+		if err := tt.Click("开始安装"); err != nil {
+			t.Fatalf("click start install %s: %v", ver, err)
+		}
 		for fc.StepAll() > 0 {
+		}
+		if err := tt.Click("下载"); err != nil {
+			t.Fatal(err)
 		}
 		waitUntil(t, tt, ver+" installed", func() bool {
 			_, ok := tt.Find("启动 " + ver)

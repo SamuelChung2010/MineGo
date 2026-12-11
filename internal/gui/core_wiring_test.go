@@ -285,10 +285,13 @@ func TestInstalledVersionsGetInstances(t *testing.T) {
 		return false
 	}
 
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("安装 1.12.2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
 	for fc.StepAll() > 0 {
@@ -300,6 +303,9 @@ func TestInstalledVersionsGetInstances(t *testing.T) {
 	// 1.20.1 is installed (Fake Core's default list) but has no instance.
 	// Until its new instance is selected, launching would start 1.12.2's
 	// (PR #37 review): launching waits.
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("启动 1.20.1"); err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +445,7 @@ func newGatedHarness(t *testing.T, opts fakecore.Options, holdSettings chan stru
 // chooseVersion clicks 「启动 <ver>」 on the versions page.
 func chooseVersion(t *testing.T, tt *ui.Tester, ver string) {
 	t.Helper()
-	for _, label := range []string{"版本", "启动 " + ver} {
+	for _, label := range []string{"下载", "启动 " + ver} {
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("click %q: %v", label, err)
 		}
@@ -556,7 +562,7 @@ func TestFirstSettingsKeepChosenInstance(t *testing.T) {
 		want   string
 	}{
 		{"none", nil, "inst-old"},
-		{"versions page", []string{"版本", "启动 1.20.1"}, "1.20.1"},
+		{"versions page", []string{"下载", "启动 1.20.1"}, "1.20.1"},
 		{"picker", []string{"选择实例", "另一个实例 (1.21.4)"}, "inst-c"},
 	}
 	for _, read := range []string{"late", "retry"} {
@@ -633,7 +639,7 @@ func TestVersionsTimeout(t *testing.T) {
 	if !tt.HasText("获取版本列表失败") || !tt.HasText("无法获取最新版本") {
 		t.Errorf("home page does not say the list failed: %q", tt.Texts())
 	}
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("加载版本列表失败：" + versionsTimeoutText) {
