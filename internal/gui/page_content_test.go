@@ -16,6 +16,8 @@ import (
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -215,6 +217,47 @@ func TestContentHelpersPure(t *testing.T) {
 	})
 	if len(groups) != 3 || groups[0].Title != "1.21.4 · Fabric" || len(groups[0].Files) != 2 || groups[2].Title != "1.20.1" {
 		t.Fatalf("unexpected file groups: %+v", groups)
+	}
+
+	// inferInstanceEnv
+	installed := []meta.InstalledVersion{
+		{ID: "1.21.4-fabric-0.16.10", InheritsFrom: "1.21.4"},
+		{ID: "1.20.1-forge-47.3.0", InheritsFrom: "1.20.1"},
+	}
+	for _, tc := range []struct {
+		vid      string
+		wantGame string
+		wantLdr  modloader.Kind
+	}{
+		{"1.21.4", "1.21.4", modloader.Vanilla},
+		{"1.21.4-fabric-0.16.10", "1.21.4", modloader.Fabric},
+		{"1.20.1-forge-47.3.0", "1.20.1", modloader.Forge},
+		{"1.21.1-neoforge-21.1.77", "1.21.1", modloader.NeoForge},
+		{"1.20.1-quilt-0.27.0", "1.20.1", modloader.Quilt},
+	} {
+		gv, ldr := inferInstanceEnv(instance.Instance{ID: "x", VersionID: tc.vid}, installed)
+		if gv != tc.wantGame || ldr != tc.wantLdr {
+			t.Errorf("inferInstanceEnv(%q) = (%q, %q), want (%q, %q)", tc.vid, gv, ldr, tc.wantGame, tc.wantLdr)
+		}
+	}
+
+	// checkFileCompatibility
+	fabricMod := content.File{GameVersions: []string{"1.21.4"}, Loaders: []modloader.Kind{modloader.Fabric}}
+	if ok, _ := checkFileCompatibility(content.Mod, fabricMod, "1.21.4", modloader.Fabric); !ok {
+		t.Errorf("expected Fabric 1.21.4 mod to be compatible with Fabric 1.21.4")
+	}
+	if ok, reason := checkFileCompatibility(content.Mod, fabricMod, "1.21.4", modloader.Vanilla); ok || !strings.Contains(reason, "原版") {
+		t.Errorf("expected vanilla mismatch, got ok=%v reason=%q", ok, reason)
+	}
+	if ok, reason := checkFileCompatibility(content.Mod, fabricMod, "1.20.1", modloader.Forge); ok || !strings.Contains(reason, "1.20.1") || !strings.Contains(reason, "Forge") {
+		t.Errorf("expected version+loader mismatch, got ok=%v reason=%q", ok, reason)
+	}
+	rp := content.File{GameVersions: []string{"1.21.4"}}
+	if ok, _ := checkFileCompatibility(content.ResourcePack, rp, "1.21.4", modloader.Vanilla); !ok {
+		t.Errorf("expected 1.21.4 resource pack to be compatible with vanilla 1.21.4")
+	}
+	if ok, _ := checkFileCompatibility(content.ResourcePack, rp, "1.20.1", modloader.Vanilla); ok {
+		t.Errorf("expected 1.21.4 resource pack to be incompatible with 1.20.1")
 	}
 }
 
@@ -595,11 +638,33 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 	if len(irisFiles) == 0 {
 		t.Fatal("expected Iris files")
 	}
+	// Default target instance is vanilla 1.21.4, so clicking download on a Fabric mod
+	// prompts for compatibility confirmation instead of installing silently.
 	if err := tt.Click("下载 " + irisFiles[0].ID); err != nil {
 		t.Fatal(err)
 	}
+	if len(rec.InstallReqs()) != 0 {
+		t.Fatalf("incompatible mod installed without confirmation: %+v", rec.InstallReqs())
+	}
+	if !tt.HasText("该文件可能与目标实例不兼容") || !tt.HasText("原版") {
+		t.Fatalf("expected compatibility warning banner, got %q", tt.Texts())
+	}
+	// Cancel confirmation -> banner disappears, still no install.
+	if err := tt.Click("取消不兼容安装"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("该文件可能与目标实例不兼容") || len(rec.InstallReqs()) != 0 {
+		t.Fatalf("confirmation not dismissed cleanly")
+	}
+	// Click download again and confirm -> installs and jumps to PageDownloads.
+	if err := tt.Click("下载 " + irisFiles[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("确认继续安装"); err != nil {
+		t.Fatal(err)
+	}
 	if m.page.Peek() != PageDownloads || !tt.HasText("任务管理") {
-		t.Fatalf("expected jump to tasks page, page=%q", m.page.Peek())
+		t.Fatalf("expected jump to tasks page after confirming install, page=%q", m.page.Peek())
 	}
 	reqs := rec.InstallReqs()
 	if len(reqs) != 1 || reqs[0].Type != content.Mod || !reqs[0].WithDependencies || reqs[0].File.ID != irisFiles[0].ID {
@@ -639,7 +704,7 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 		t.Fatalf("datapack InstallContent req = %+v", reqs)
 	}
 
-	// 3. Modpack detail -> edit instance name -> InstallModpack -> jumps to PageDownloads.
+	// 3. Modpack detail -> disabled "即将推出" until task #54 merges (must not call InstallModpack).
 	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -653,19 +718,15 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "modpack files loaded", func() bool {
-		return len(m.contentState(content.Modpack).files.Peek()) > 0 && tt.HasText("新实例名称")
+		return len(m.contentState(content.Modpack).files.Peek()) > 0 && tt.HasText("即将推出")
 	})
-	clearAndType(t, tt, "整合包实例名称", "我的优化包")
 	mpFiles := m.contentState(content.Modpack).files.Peek()
-	if err := tt.Click("安装 " + mpFiles[0].ID); err != nil {
-		t.Fatal(err)
+	mpBtn, ok := tt.AccessByRole(ui.RoleButton, "即将推出 "+mpFiles[0].ID)
+	if !ok || !mpBtn.Disabled {
+		t.Errorf("expected disabled modpack coming-soon button, got ok=%v info=%+v", ok, mpBtn)
 	}
-	if m.page.Peek() != PageDownloads {
-		t.Fatalf("expected jump to tasks page for modpack, page=%q", m.page.Peek())
-	}
-	mpReqs := rec.ModpackReqs()
-	if len(mpReqs) != 1 || mpReqs[0].FileID != mpFiles[0].ID || mpReqs[0].InstanceName != "我的优化包" {
-		t.Fatalf("InstallModpack req = %+v", mpReqs)
+	if len(rec.ModpackReqs()) != 0 {
+		t.Fatalf("unexpected InstallModpack call while disabled: %+v", rec.ModpackReqs())
 	}
 
 	// 4. Shader with no download URL (chocapic13-shaders) -> disabled button.
@@ -852,6 +913,133 @@ func TestCommunityPagesWiredToRealCore(t *testing.T) {
 		ent := m.iconCache["https://cdn.modrinth.com/data/AANobbMI/icon.webp"]
 		return ent != nil && ent.src.Peek() != nil
 	})
+
+	assertCleanTester(t, tt)
+}
+
+func TestCommunityDetailCompatibleModAndEnabledModpack(t *testing.T) {
+	_, rec, m, tt := newContentTestHarness(t, fakecore.Options{
+		InitialInstances: []instance.Instance{
+			{ID: "inst-fabric-1.21.4", Name: "Fabric 1.21.4", VersionID: "1.21.4-fabric-0.16.10", Isolated: true},
+		},
+	})
+	m.modpackInstallEnabled = true
+
+	// 1. Compatible Fabric 1.21.4 instance installs Iris Fabric 1.21.4 in 1 click without warning.
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "mod list ready", func() bool {
+		return tt.HasText("鸢尾花光影")
+	})
+	if err := tt.Click("鸢尾花光影 Iris Shaders"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "compatible badge shown", func() bool {
+		return tt.HasText("目标环境：1.21.4 · Fabric") && tt.HasText("兼容") && len(m.contentState(content.Mod).files.Peek()) > 0
+	})
+	// Pick the first compatible Fabric 1.21.4 file.
+	var compatFile content.File
+	for _, f := range m.contentState(content.Mod).files.Peek() {
+		if ok, _ := checkFileCompatibility(content.Mod, f, "1.21.4", modloader.Fabric); ok {
+			compatFile = f
+			break
+		}
+	}
+	if compatFile.ID == "" {
+		t.Fatal("no compatible Iris file found")
+	}
+	if err := tt.Click("下载 " + compatFile.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m.page.Peek() != PageDownloads || len(rec.InstallReqs()) != 1 {
+		t.Fatalf("compatible mod did not install directly: page=%q reqs=%+v", m.page.Peek(), rec.InstallReqs())
+	}
+
+	// 2. Enabled modpack path invokes InstallModpack with custom instance name.
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("整合包"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "modpack list ready", func() bool {
+		return tt.HasText("极致优化")
+	})
+	if err := tt.Click("极致优化 Fabulously Optimized"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "modpack files ready", func() bool {
+		return len(m.contentState(content.Modpack).files.Peek()) > 0 && tt.HasText("新实例名称")
+	})
+	clearAndType(t, tt, "整合包实例名称", "我的优化包")
+	mpFiles := m.contentState(content.Modpack).files.Peek()
+	if err := tt.Click("安装 " + mpFiles[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if m.page.Peek() != PageDownloads {
+		t.Fatalf("expected jump to tasks page for modpack, page=%q", m.page.Peek())
+	}
+	mpReqs := rec.ModpackReqs()
+	if len(mpReqs) != 1 || mpReqs[0].FileID != mpFiles[0].ID || mpReqs[0].InstanceName != "我的优化包" {
+		t.Fatalf("InstallModpack req = %+v", mpReqs)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+func TestCommunityDetailTargetInstanceSyncsWhenInstancesLoadLate(t *testing.T) {
+	_, _, m, tt := newContentTestHarness(t, fakecore.Options{
+		InitialInstances: []instance.Instance{},
+	})
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "mod list ready", func() bool {
+		return tt.HasText("鸢尾花光影")
+	})
+	if err := tt.Click("鸢尾花光影 Iris Shaders"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "files ready with empty instances", func() bool {
+		return len(m.contentState(content.Mod).files.Peek()) > 0 && tt.HasText("暂无可用游戏实例")
+	})
+	if got := m.contentState(content.Mod).targetInstanceID.Peek(); got != "" {
+		t.Fatalf("targetInstanceID = %q, want empty before instances load", got)
+	}
+
+	// Simulate instances finishing load after detail page is already open.
+	m.Post(func() {
+		m.applyCatalogSnapshot(catalogSnapshot{
+			hasInstances: true,
+			instances: []instance.Instance{
+				{ID: "inst-late", Name: "后加载实例", VersionID: "1.21.4-fabric-0.16.10", Isolated: true},
+			},
+		})
+	})
+	waitUntil(t, tt, "target instance auto-populated", func() bool {
+		return m.contentState(content.Mod).targetInstanceID.Peek() == "inst-late" && tt.HasText("后加载实例")
+	})
+
+	// If targetInstanceID is explicitly empty while instances exist, trigger must show "请选择实例"
+	// and disable download buttons rather than displaying the first instance's name.
+	m.Post(func() {
+		m.contentState(content.Mod).targetInstanceID.Set("")
+	})
+	waitUntil(t, tt, "empty target displays placeholder", func() bool {
+		return tt.HasText("请选择实例")
+	})
+	files := m.contentState(content.Mod).files.Peek()
+	if btn, ok := tt.AccessByRole(ui.RoleButton, "下载 "+files[0].ID); !ok || !btn.Disabled {
+		t.Errorf("expected disabled download button when targetInstanceID is empty, got ok=%v info=%+v", ok, btn)
+	}
 
 	assertCleanTester(t, tt)
 }

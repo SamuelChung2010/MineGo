@@ -126,24 +126,26 @@ type contentPageState struct {
 	dedup             contentDedupFilter
 
 	// Detail view state.
-	selectedProject     *ui.Signal[*content.Project]
-	filesLoading        *ui.Signal[bool]
-	filesErr            *ui.Signal[string]
-	files               *ui.Signal[[]content.File]
-	filesMu             sync.Mutex
-	filesSeq            uint64
-	filesCancel         context.CancelFunc
-	targetInstanceID    *ui.Signal[string]
-	targetWorld         *ui.Signal[string]
-	worlds              *ui.Signal[[]string]
-	worldsLoading       *ui.Signal[bool]
-	worldsErr           *ui.Signal[string]
-	worldsMu            sync.Mutex
-	worldsSeq           uint64
-	worldsCancel        context.CancelFunc
-	withDependencies    *ui.Signal[bool]
-	modpackInstanceName *ui.Signal[string]
-	detailNotice        *ui.Signal[string]
+	selectedProject      *ui.Signal[*content.Project]
+	filesLoading         *ui.Signal[bool]
+	filesErr             *ui.Signal[string]
+	files                *ui.Signal[[]content.File]
+	filesMu              sync.Mutex
+	filesSeq             uint64
+	filesCancel          context.CancelFunc
+	targetInstanceID     *ui.Signal[string]
+	targetWorld          *ui.Signal[string]
+	worlds               *ui.Signal[[]string]
+	worldsLoading        *ui.Signal[bool]
+	worldsErr            *ui.Signal[string]
+	worldsMu             sync.Mutex
+	worldsSeq            uint64
+	worldsCancel         context.CancelFunc
+	withDependencies     *ui.Signal[bool]
+	modpackInstanceName  *ui.Signal[string]
+	detailNotice         *ui.Signal[string]
+	pendingConfirmFile   *ui.Signal[*content.File]
+	pendingConfirmReason *ui.Signal[string]
 }
 
 func newContentPageState(t content.ProjectType) *contentPageState {
@@ -170,18 +172,20 @@ func newContentPageState(t content.ProjectType) *contentPageState {
 
 		pageLimit: content.DefaultLimit,
 
-		selectedProject:     ui.NewSignalFunc[*content.Project](nil, nil),
-		filesLoading:        ui.NewSignal(false),
-		filesErr:            ui.NewSignal(""),
-		files:               ui.NewSignalFunc([]content.File(nil), nil),
-		targetInstanceID:    ui.NewSignal(""),
-		targetWorld:         ui.NewSignal(""),
-		worlds:              ui.NewSignalFunc([]string(nil), slices.Equal),
-		worldsLoading:       ui.NewSignal(false),
-		worldsErr:           ui.NewSignal(""),
-		withDependencies:    ui.NewSignal(true),
-		modpackInstanceName: ui.NewSignal(""),
-		detailNotice:        ui.NewSignal(""),
+		selectedProject:      ui.NewSignalFunc[*content.Project](nil, nil),
+		filesLoading:         ui.NewSignal(false),
+		filesErr:             ui.NewSignal(""),
+		files:                ui.NewSignalFunc([]content.File(nil), nil),
+		targetInstanceID:     ui.NewSignal(""),
+		targetWorld:          ui.NewSignal(""),
+		worlds:               ui.NewSignalFunc([]string(nil), slices.Equal),
+		worldsLoading:        ui.NewSignal(false),
+		worldsErr:            ui.NewSignal(""),
+		withDependencies:     ui.NewSignal(true),
+		modpackInstanceName:  ui.NewSignal(""),
+		detailNotice:         ui.NewSignal(""),
+		pendingConfirmFile:   ui.NewSignalFunc[*content.File](nil, nil),
+		pendingConfirmReason: ui.NewSignal(""),
 	}
 }
 

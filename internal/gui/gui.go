@@ -255,12 +255,13 @@ type Model struct {
 	loaderCancel        map[modloader.Kind]context.CancelFunc
 
 	// Task #53: community content pages state and bounded async icon cache.
-	contentPages map[content.ProjectType]*contentPageState
-	nowFn        func() time.Time
-	iconMu       sync.Mutex
-	iconCache    map[string]*iconCacheEntry
-	iconOrder    []string
-	iconSem      chan struct{}
+	contentPages          map[content.ProjectType]*contentPageState
+	modpackInstallEnabled bool
+	nowFn                 func() time.Time
+	iconMu                sync.Mutex
+	iconCache             map[string]*iconCacheEntry
+	iconOrder             []string
+	iconSem               chan struct{}
 }
 
 // NewModel returns the initial GUI state wired to api. api may be nil in tests
@@ -330,9 +331,10 @@ func NewModel(api core.API) *Model {
 		loaderSeq:           make(map[modloader.Kind]uint64, len(kinds)),
 		loaderCancel:        make(map[modloader.Kind]context.CancelFunc, len(kinds)),
 
-		contentPages: contentPages,
-		iconCache:    make(map[string]*iconCacheEntry),
-		iconSem:      make(chan struct{}, 6),
+		contentPages:          contentPages,
+		modpackInstallEnabled: modpackInstallReady,
+		iconCache:             make(map[string]*iconCacheEntry),
+		iconSem:               make(chan struct{}, 6),
 	}
 }
 
@@ -681,6 +683,7 @@ func (m *Model) applyCatalogSnapshot(snap catalogSnapshot) {
 	if snap.hasInstances {
 		m.instances.Set(snap.instances)
 		m.syncSelectedInstance(snap.instances, m.preferredInstanceID, false)
+		m.syncContentTargetInstances(snap.instances)
 	}
 	if snap.hasVersions && snap.versions != nil {
 		m.versionsError.Set("")

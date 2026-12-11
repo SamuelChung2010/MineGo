@@ -9,10 +9,16 @@ import (
 
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/content"
+	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// modpackInstallReady controls whether the Modpack "安装" button is enabled.
+// Set to true once task #54 (Core InstallModpack implementation) is merged.
+const modpackInstallReady = false
 
 type contentFileGroup struct {
 	Key   string
@@ -73,6 +79,142 @@ func countRequiredDependencies(deps []content.Dependency) int {
 		}
 	}
 	return n
+}
+
+// inferInstanceEnv infers the Minecraft game version and mod loader of an
+// instance from installed version metadata (InheritsFrom) and its VersionID.
+func inferInstanceEnv(in instance.Instance, installed []meta.InstalledVersion) (gameVersion string, loader modloader.Kind) {
+	for _, iv := range installed {
+		if iv.ID == in.VersionID && iv.InheritsFrom != "" {
+			gameVersion = iv.InheritsFrom
+			break
+		}
+	}
+	vid := in.VersionID
+	lower := strings.ToLower(vid)
+	switch {
+	case strings.Contains(lower, "neoforge"):
+		loader = modloader.NeoForge
+		if gameVersion == "" {
+			if before, _, ok := strings.Cut(lower, "-neoforge"); ok && before != "" {
+				gameVersion = vid[:len(before)]
+			}
+		}
+	case strings.Contains(lower, "fabric"):
+		loader = modloader.Fabric
+		if gameVersion == "" {
+			if before, _, ok := strings.Cut(lower, "-fabric"); ok && before != "" {
+				gameVersion = vid[:len(before)]
+			} else if idx := strings.LastIndex(vid, "-"); idx > 0 && idx < len(vid)-1 {
+				gameVersion = vid[idx+1:]
+			}
+		}
+	case strings.Contains(lower, "quilt"):
+		loader = modloader.Quilt
+		if gameVersion == "" {
+			if before, _, ok := strings.Cut(lower, "-quilt"); ok && before != "" {
+				gameVersion = vid[:len(before)]
+			} else if idx := strings.LastIndex(vid, "-"); idx > 0 && idx < len(vid)-1 {
+				gameVersion = vid[idx+1:]
+			}
+		}
+	case strings.Contains(lower, "forge"):
+		loader = modloader.Forge
+		if gameVersion == "" {
+			if before, _, ok := strings.Cut(lower, "-forge"); ok && before != "" {
+				gameVersion = vid[:len(before)]
+			}
+		}
+	default:
+		loader = modloader.Vanilla
+		if gameVersion == "" {
+			gameVersion = vid
+		}
+	}
+	return gameVersion, loader
+}
+
+// checkFileCompatibility reports whether file f is compatible with a target
+// instance running gameVersion and loader, and explains why if not.
+func checkFileCompatibility(t content.ProjectType, f content.File, gameVersion string, loader modloader.Kind) (bool, string) {
+	if t == content.Modpack || gameVersion == "" {
+		return true, ""
+	}
+	var reasons []string
+	if len(f.GameVersions) > 0 && !slices.Contains(f.GameVersions, gameVersion) {
+		reasons = append(reasons, fmt.Sprintf("文件支持游戏版本 %s，与目标实例版本 %s 不匹配", formatVersionRange(f.GameVersions), gameVersion))
+	}
+	if t == content.Mod && len(f.Loaders) > 0 {
+		if loader == modloader.Vanilla {
+			reasons = append(reasons, fmt.Sprintf("目标实例为原版（无加载器），此 Mod 需要 %s", formatFileLoaders(f.Loaders)))
+		} else if !slices.Contains(f.Loaders, loader) {
+			reasons = append(reasons, fmt.Sprintf("目标实例加载器为 %s，此 Mod 仅支持 %s", loader.Name(), formatFileLoaders(f.Loaders)))
+		}
+	}
+	if len(reasons) > 0 {
+		return false, strings.Join(reasons, "；")
+	}
+	return true, ""
+}
+
+func (m *Model) targetInstanceEnv(instID string) (string, modloader.Kind, bool) {
+	if instID == "" {
+		return "", modloader.Vanilla, false
+	}
+	for _, in := range m.instances.Get() {
+		if in.ID == instID {
+			gv, ldr := inferInstanceEnv(in, m.installedVersions.Get())
+			return gv, ldr, true
+		}
+	}
+	return "", modloader.Vanilla, false
+}
+
+func (m *Model) targetInstanceEnvPeek(instID string) (string, modloader.Kind, bool) {
+	if instID == "" {
+		return "", modloader.Vanilla, false
+	}
+	for _, in := range m.instances.Peek() {
+		if in.ID == instID {
+			gv, ldr := inferInstanceEnv(in, m.installedVersions.Peek())
+			return gv, ldr, true
+		}
+	}
+	return "", modloader.Vanilla, false
+}
+
+// syncContentTargetInstances fills or clears targetInstanceID on every
+// community page when the instance list loads or refreshes, so a detail page
+// opened before Instances finished loading never ends up with an empty target.
+func (m *Model) syncContentTargetInstances(insts []instance.Instance) {
+	for t, st := range m.contentPages {
+		if t == content.Modpack {
+			continue
+		}
+		cur := st.targetInstanceID.Peek()
+		if len(insts) == 0 {
+			if cur != "" {
+				st.targetInstanceID.Set("")
+			}
+			if t == content.Datapack {
+				st.worlds.Set(nil)
+				st.targetWorld.Set("")
+				st.worldsErr.Set("")
+				st.worldsLoading.Set(false)
+			}
+			continue
+		}
+		if cur != "" && hasInstance(insts, cur) {
+			continue
+		}
+		nextID := m.resolveDefaultContentInstanceID("")
+		st.targetInstanceID.Set(nextID)
+		st.pendingConfirmFile.Set(nil)
+		st.pendingConfirmReason.Set("")
+		if t == content.Datapack && st.selectedProject.Peek() != nil && nextID != "" {
+			m.fetchContentWorlds(t, nextID)
+		}
+	}
 }
 
 func (st *contentPageState) cancelDetailFetches() {
@@ -139,6 +281,8 @@ func (m *Model) openContentDetail(t content.ProjectType, p content.Project) {
 	cp := p
 	st.selectedProject.Set(&cp)
 	st.detailNotice.Set("")
+	st.pendingConfirmFile.Set(nil)
+	st.pendingConfirmReason.Set("")
 
 	if t == content.Modpack {
 		st.modpackInstanceName.Set(cmp.Or(p.TitleZh, p.Title))
@@ -168,6 +312,8 @@ func (m *Model) closeContentDetail(t content.ProjectType) {
 	st.cancelDetailFetches()
 	st.selectedProject.Set(nil)
 	st.detailNotice.Set("")
+	st.pendingConfirmFile.Set(nil)
+	st.pendingConfirmReason.Set("")
 }
 
 func (m *Model) resolveDefaultContentInstanceID(current string) string {
@@ -291,7 +437,7 @@ func (m *Model) fetchContentWorlds(t content.ProjectType, instanceID string) {
 	}(m.api, instanceID, seq, reqCtx)
 }
 
-func (m *Model) installContentFile(t content.ProjectType, f content.File) {
+func (m *Model) installContentFile(t content.ProjectType, f content.File, force bool) {
 	st := m.contentState(t)
 	if st == nil || m.api == nil {
 		return
@@ -313,12 +459,27 @@ func (m *Model) installContentFile(t content.ProjectType, f content.File) {
 			return
 		}
 	}
+
+	if !force {
+		if gv, ldr, ok := m.targetInstanceEnvPeek(instID); ok {
+			if compat, reason := checkFileCompatibility(t, f, gv, ldr); !compat {
+				cp := f
+				st.detailNotice.Set("")
+				st.pendingConfirmFile.Set(&cp)
+				st.pendingConfirmReason.Set(reason)
+				return
+			}
+		}
+	}
+
 	withDeps := false
 	if t == content.Mod {
 		withDeps = st.withDependencies.Peek()
 	}
 
 	st.detailNotice.Set("")
+	st.pendingConfirmFile.Set(nil)
+	st.pendingConfirmReason.Set("")
 	m.api.InstallContent(core.ContentRequest{
 		InstanceID:       instID,
 		Type:             t,
@@ -331,7 +492,7 @@ func (m *Model) installContentFile(t content.ProjectType, f content.File) {
 
 func (m *Model) installModpackFile(t content.ProjectType, p content.Project, f content.File) {
 	st := m.contentState(t)
-	if st == nil || m.api == nil {
+	if st == nil || m.api == nil || !m.modpackInstallEnabled {
 		return
 	}
 	if f.URL == "" {
@@ -434,14 +595,20 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 	ui.Column().Style(cardStyle).Children(func() {
 		if t == content.Modpack {
 			ui.Text("安装设置").Style(cardTitleStyle)
-			ui.Column().Style(contentFieldStyle, s.Width(s.Fill)).Children(func() {
-				ui.Text("新实例名称").Style(contentFieldLabelStyle)
-				ui.TextInput(st.modpackInstanceName).
-					Placeholder("留空则使用整合包名称").
-					Label("整合包实例名称").
-					Style(s.Width(s.Fill))
-			})
-			ui.Text("整合包将作为新的独立游戏实例安装，自动下载对应的游戏版本与加载器。").Style(captionStyle)
+			if !m.modpackInstallEnabled {
+				ui.Row().Style(warningBannerStyle).Children(func() {
+					ui.Text("整合包自动安装功能即将推出（待任务 #54 完成后启用），当前可浏览整合包版本与文件信息。").Style(warningTextStyle, s.Grow(1))
+				})
+			} else {
+				ui.Column().Style(contentFieldStyle, s.Width(s.Fill)).Children(func() {
+					ui.Text("新实例名称").Style(contentFieldLabelStyle)
+					ui.TextInput(st.modpackInstanceName).
+						Placeholder("留空则使用整合包名称").
+						Label("整合包实例名称").
+						Style(s.Width(s.Fill))
+				})
+				ui.Text("整合包将作为新的独立游戏实例安装，自动下载对应的游戏版本与加载器。").Style(captionStyle)
+			}
 		} else {
 			ui.Text("安装目标").Style(cardTitleStyle)
 
@@ -474,7 +641,7 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 										return lbl
 									}
 								}
-								return labelByID[insts[0].ID]
+								return "请选择实例"
 							}).Style(s.SingleLine(true))
 							ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
 						})
@@ -487,6 +654,8 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 								lbl := labels[i]
 								instSel.Item(instID).Label(lbl).Style(selectItemStyle).OnClick(func() {
 									st.targetInstanceID.Set(instID)
+									st.pendingConfirmFile.Set(nil)
+									st.pendingConfirmReason.Set("")
 									if t == content.Datapack {
 										m.fetchContentWorlds(t, instID)
 									}
@@ -571,11 +740,42 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 					}
 				})
 
+				ui.Text(func() string {
+					gv, ldr, ok := m.targetInstanceEnv(st.targetInstanceID.Get())
+					if !ok || gv == "" {
+						return ""
+					}
+					return fmt.Sprintf("目标环境：%s · %s", gv, ldr.Name())
+				}).Style(captionStyle)
+
 				if t == content.Mod {
 					ui.Checkbox(st.withDependencies, "同时安装必需依赖").Label("同时安装必需依赖")
 				}
 			})
 		}
+
+		// Compatibility confirmation banner when user picks an incompatible file.
+		ui.Show(func() bool { return st.pendingConfirmFile.Get() != nil }, func() {
+			ui.Column().Style(warningBannerStyle, s.Align(s.Start), s.Gap(8)).Children(func() {
+				ui.Text("该文件可能与目标实例不兼容").Style(warningTextStyle, strongStyle)
+				ui.Text(st.pendingConfirmReason).Style(mutedStyle)
+				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.PrimaryButton("仍要安装").
+						Label("确认继续安装").
+						OnClick(func() {
+							if pf := st.pendingConfirmFile.Peek(); pf != nil {
+								m.installContentFile(t, *pf, true)
+							}
+						})
+					ui.Button("取消").
+						Label("取消不兼容安装").
+						OnClick(func() {
+							st.pendingConfirmFile.Set(nil)
+							st.pendingConfirmReason.Set("")
+						})
+				})
+			})
+		})
 
 		ui.Show(func() bool { return st.detailNotice.Get() != "" }, func() {
 			ui.Row().Style(errorBannerStyle).Children(func() {
@@ -604,7 +804,7 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 
 	canDownload := ui.NewMemo(func() bool {
 		if t == content.Modpack {
-			return true
+			return m.modpackInstallEnabled
 		}
 		if st.targetInstanceID.Get() == "" {
 			return false
@@ -637,10 +837,52 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 			})
 		default:
 			groups := groupedFiles.Peek()
+			initGV, initLdr, hasInitEnv := m.targetInstanceEnvPeek(st.targetInstanceID.Peek())
+			anyInitCompat := false
+			if hasInitEnv && t != content.Modpack {
+				for _, g := range groups {
+					for _, f := range g.Files {
+						if ok, _ := checkFileCompatibility(t, f, initGV, initLdr); ok {
+							anyInitCompat = true
+							break
+						}
+					}
+					if anyInitCompat {
+						break
+					}
+				}
+			}
+
 			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				for gi, g := range groups {
 					grp := g
-					expanded := ui.NewSignal(len(groups) <= 4 || gi < 3)
+					initExpanded := len(groups) <= 4 || gi < 3
+					if anyInitCompat {
+						initExpanded = false
+						for _, f := range grp.Files {
+							if ok, _ := checkFileCompatibility(t, f, initGV, initLdr); ok {
+								initExpanded = true
+								break
+							}
+						}
+					}
+					expanded := ui.NewSignal(initExpanded)
+
+					groupCompat := ui.NewMemo(func() string {
+						if t == content.Modpack {
+							return ""
+						}
+						gv, ldr, ok := m.targetInstanceEnv(st.targetInstanceID.Get())
+						if !ok || gv == "" {
+							return ""
+						}
+						for _, f := range grp.Files {
+							if c, _ := checkFileCompatibility(t, f, gv, ldr); c {
+								return "compatible"
+							}
+						}
+						return "incompatible"
+					})
 
 					ui.Column().Style(contentFileGroupCardStyle).Children(func() {
 						var co *ui.CollapsibleParts
@@ -648,6 +890,12 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 							co = ui.CollapsibleBase(expanded)
 							co.Trigger.Label(grp.Title).Style(loaderCardTriggerStyle).Children(func() {
 								ui.Text(grp.Title).Style(cardTitleStyle, s.Grow(1))
+								ui.Show(func() bool { return groupCompat.Get() == "compatible" }, func() {
+									ui.Badge("兼容").Style(badgeSuccessStyle)
+								})
+								ui.Show(func() bool { return groupCompat.Get() == "incompatible" }, func() {
+									ui.Badge("不兼容").Style(badgeWarningStyle)
+								})
 								ui.Badge(fmt.Sprintf("%d 个文件", len(grp.Files))).Style(badgeMutedStyle)
 								ui.Icon(func() *ui.SVG {
 									if expanded.Get() {
@@ -706,19 +954,26 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 											}
 										})
 									} else if t == content.Modpack {
-										ui.PrimaryButton("安装").
-											Label("安装 " + f.ID).
-											Style(s.NoShrink(true)).
-											OnClick(func() {
-												m.installModpackFile(t, proj, f)
-											})
+										if !m.modpackInstallEnabled {
+											ui.Button("即将推出").
+												Label("即将推出 " + f.ID).
+												Style(s.NoShrink(true)).
+												Disabled(true)
+										} else {
+											ui.PrimaryButton("安装").
+												Label("安装 " + f.ID).
+												Style(s.NoShrink(true)).
+												OnClick(func() {
+													m.installModpackFile(t, proj, f)
+												})
+										}
 									} else {
 										ui.PrimaryButton("下载").
 											Label("下载 " + f.ID).
 											Style(s.NoShrink(true)).
 											Disabled(func() bool { return !canDownload.Get() }).
 											OnClick(func() {
-												m.installContentFile(t, f)
+												m.installContentFile(t, f, false)
 											})
 									}
 								})
