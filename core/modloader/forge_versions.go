@@ -234,6 +234,23 @@ func releaseBuild(s string) bool {
 
 // compareBuild orders decimal runs by magnitude without integer overflow.
 func compareBuild(a, b string) int {
+	av, aq, _ := strings.Cut(a, "-")
+	bv, bq, _ := strings.Cut(b, "-")
+	if n := compareBuildRuns(av, bv); n != 0 {
+		return n
+	}
+	// Compare a prerelease against the release of the same numeric build.
+	// A newer patch can still outrank the previous release.
+	if aStable, bStable := releaseBuild(aq), releaseBuild(bq); aStable != bStable {
+		if aStable {
+			return 1
+		}
+		return -1
+	}
+	return compareBuildRuns(aq, bq)
+}
+
+func compareBuildRuns(a, b string) int {
 	for len(a) > 0 && len(b) > 0 {
 		if a[0] >= '0' && a[0] <= '9' && b[0] >= '0' && b[0] <= '9' {
 			x, y := digitRun(a), digitRun(b)
@@ -251,12 +268,6 @@ func compareBuild(a, b string) int {
 			return n
 		}
 		a, b = a[1:], b[1:]
-	}
-	if len(a) > 0 && !releaseBuild(a) {
-		return -1
-	}
-	if len(b) > 0 && !releaseBuild(b) {
-		return 1
 	}
 	return cmp.Compare(len(a), len(b))
 }

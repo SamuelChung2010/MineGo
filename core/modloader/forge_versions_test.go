@@ -79,3 +79,14 @@ func TestForgeCatalog(t *testing.T) {
 		})
 	}
 }
+
+func TestForgePatchPrereleaseOrder(t *testing.T) {
+	versions := []string{"47.10", "47.10.1-rc2", "47.10.1-rc10", "47.10.1"}
+	for i := range versions {
+		for j := i + 1; j < len(versions); j++ {
+			if compareBuild(versions[i], versions[j]) >= 0 || compareBuild(versions[j], versions[i]) <= 0 {
+				t.Errorf("%s should precede %s", versions[i], versions[j])
+			}
+		}
+	}
+}

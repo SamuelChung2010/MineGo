@@ -27,6 +27,9 @@ func (p *forgeProvider) planLibraries(ctx context.Context, z *zip.Reader, profil
 			return nil, nil, err
 		}
 	}
+	if len(rows) != len(child.Libraries) {
+		return nil, nil, fmt.Errorf("inconsistent child library metadata")
+	}
 	// Only processor tools belong in Result.Files. The pipeline reads the
 	// runtime libraries directly from VersionJSON, after inheritance.
 	var files []download.File

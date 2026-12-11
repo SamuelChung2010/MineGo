@@ -212,3 +212,40 @@ func TestForgeLegacyProfile(t *testing.T) {
 		t.Fatalf("child JSON: %s, %v", p.childJSON, err)
 	}
 }
+
+func TestForgeProcessorInputContainment(t *testing.T) {
+	root := t.TempDir()
+	temp := filepath.Join(root, "临时")
+	if err := os.Mkdir(temp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const name = "data/client.lzma"
+	b := forgeTestJar(t, map[string][]byte{name: []byte("client patch")})
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := forgeProfile{Data: map[string]struct{ Client string }{"BINPATCH": {"/" + name}}, Processors: []forgeProcessor{{Jar: "example:tool:1", Args: []string{"{BINPATCH}"}}}}
+	plan := func() ([]Processor, error) {
+		return planForgeProcessors(t.Context(), &profile, z, root, filepath.Join(temp, "installer.jar"), temp, "1.20.1")
+	}
+	steps, err := plan()
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("client steps %v: %v", steps, err)
+	}
+	input := steps[0].Args[0]
+	rel, err := filepath.Rel(temp, input)
+	if err != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("input outside TempDir: %s", input)
+	}
+	contents, err := os.ReadFile(input)
+	if err != nil || string(contents) != "client patch" {
+		t.Fatalf("input = %q, %v", contents, err)
+	}
+	for _, name := range []string{"/../outside", "/data/../../outside", "/C:/outside", "/data\\..\\outside"} {
+		profile.Data["BINPATCH"] = struct{ Client string }{name}
+		if _, err := plan(); err == nil {
+			t.Errorf("accepted installer entry %q", name)
+		}
+	}
+}
