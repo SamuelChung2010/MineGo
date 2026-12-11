@@ -87,10 +87,6 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 		}
 		plan = append(plan, deps...)
 	}
-	type stagedItem struct {
-		plan planned
-		df   download.File
-	}
 	var items []stagedItem
 	for _, p := range plan {
 		df, rel, exists, err := s.prepareDownload(realBase, p)
@@ -122,6 +118,10 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 	}
 	defer os.RemoveAll(stageDir)
 
+	items, err = mergeSameTarget(items)
+	if err != nil {
+		return err
+	}
 	files := make([]download.File, len(items))
 	for i := range items {
 		items[i].df.Path = filepath.Join(stageDir, strconv.Itoa(i))
@@ -131,8 +131,12 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 	if _, err := s.downloads.Fetch(ctx, files, h); err != nil {
 		return err
 	}
+	h.SetStage("install")
 	for _, item := range items {
-		skipped, err := commitStagedFile(baseRoot, item.df.Path, item.plan.dir, item.plan.relDir, item.plan.file.FileName)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		skipped, err := commitStagedFile(ctx, baseRoot, item.df.Path, item.plan.dir, item.plan.relDir, item.plan.file.FileName)
 		if err != nil {
 			return err
 		}
@@ -141,6 +145,51 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 		}
 	}
 	return nil
+}
+
+// stagedItem is one file to download into staging and then publish.
+type stagedItem struct {
+	plan planned
+	df   download.File
+}
+
+// mergeSameTarget keeps one item per final destination (directory and file
+// name). Two items for the same destination are the same file when their
+// hashes agree; otherwise the install fails, rather than silently keeping
+// whichever is published first.
+func mergeSameTarget(items []stagedItem) ([]stagedItem, error) {
+	out := items[:0:0]
+	byTarget := map[string]int{}
+	for _, it := range items {
+		key := filepath.Join(it.plan.relDir, it.plan.file.FileName)
+		i, ok := byTarget[key]
+		if !ok {
+			byTarget[key] = len(out)
+			out = append(out, it)
+			continue
+		}
+		if !sameContent(out[i].df.Hash, it.df.Hash) {
+			return nil, fmt.Errorf("content: %s and %s both install %s with different contents",
+				out[i].plan.file.DisplayName, it.plan.file.DisplayName, filepath.Join(it.plan.dir, it.plan.file.FileName))
+		}
+	}
+	return out, nil
+}
+
+// sameContent reports whether two expected hashes name the same file: some
+// hash they both carry is equal, and none they both carry differs.
+func sameContent(a, b download.Hash) bool {
+	match := false
+	for _, pair := range [][2]string{{a.SHA1, b.SHA1}, {a.SHA512, b.SHA512}} {
+		if pair[0] == "" || pair[1] == "" {
+			continue
+		}
+		if pair[0] != pair[1] {
+			return false
+		}
+		match = true
+	}
+	return match
 }
 
 // dependencies resolves the required dependencies of req.File, breadth
@@ -474,8 +523,11 @@ func (s *Service) prepareDownload(realBase string, p planned) (df download.File,
 }
 
 // commitStagedFile writes a verified staged file into baseRoot/relDir/fileName
-// using a unique temporary file and atomic rename confined to baseRoot.
-func commitStagedFile(baseRoot *os.Root, stagePath, displayDir, relDir, fileName string) (skipped bool, err error) {
+// through a unique temporary file, confined to baseRoot. Publishing never
+// replaces a file that appeared meanwhile (another install of the same
+// name): that counts as already present, like a file found before the
+// download. Cancelling ctx stops the copy and leaves nothing behind.
+func commitStagedFile(ctx context.Context, baseRoot *os.Root, stagePath, displayDir, relDir, fileName string) (skipped bool, err error) {
 	if err := baseRoot.MkdirAll(relDir, 0o755); err != nil {
 		return false, wrapRootErr(displayDir, err)
 	}
@@ -516,7 +568,7 @@ func commitStagedFile(baseRoot *os.Root, stagePath, displayDir, relDir, fileName
 			_ = dirRoot.Remove(tmpName)
 		}
 	}()
-	if _, err := io.Copy(dst, src); err != nil {
+	if _, err := io.Copy(dst, ctxReader{ctx, src}); err != nil {
 		_ = dst.Close()
 		return false, fmt.Errorf("content: write %s: %w", fileName, err)
 	}
@@ -527,11 +579,51 @@ func commitStagedFile(baseRoot *os.Root, stagePath, displayDir, relDir, fileName
 	if err := dst.Close(); err != nil {
 		return false, fmt.Errorf("content: close %s: %w", fileName, err)
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	// Link fails when fileName exists, so a concurrent install's file is
+	// never overwritten. Where hard links are unsupported (FAT, exFAT), fall
+	// back to checking again and renaming.
+	if err := dirRoot.Link(tmpName, fileName); err == nil {
+		return false, nil // the deferred Remove drops the temporary name
+	} else if errors.Is(err, fs.ErrExist) {
+		return existingFile(dirRoot, displayDir, fileName)
+	}
+	if _, err := dirRoot.Lstat(fileName); err == nil {
+		return existingFile(dirRoot, displayDir, fileName)
+	}
 	if err := dirRoot.Rename(tmpName, fileName); err != nil {
 		return false, wrapRootErr(displayDir, err)
 	}
 	keep = true
 	return false, nil
+}
+
+// existingFile is the outcome when fileName appeared while publishing: a
+// regular file is kept as it is; anything else is an error.
+func existingFile(dirRoot *os.Root, displayDir, fileName string) (bool, error) {
+	info, err := dirRoot.Lstat(fileName)
+	if err != nil {
+		return false, fmt.Errorf("content: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("content: existing destination %q is not a regular file", filepath.Join(displayDir, fileName))
+	}
+	return true, nil
+}
+
+// ctxReader stops reading once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 func wrapRootErr(dir string, err error) error {

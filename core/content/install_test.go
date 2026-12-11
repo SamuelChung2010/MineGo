@@ -587,3 +587,120 @@ func TestInstallDependencyLimitCountsFailedProjects(t *testing.T) {
 		t.Fatal("downloaded root file after exceeding dependency limit")
 	}
 }
+
+// Two planned files with the same destination name: identical contents are
+// installed once; different contents fail the install before anything is
+// published.
+func TestInstallSameTargetName(t *testing.T) {
+	setup := func(t *testing.T, depData string) (*fakeMCIM, string, File) {
+		f := newFake(t)
+		game := t.TempDir()
+		root := serveFile(f, "ROOT", "same.jar", []byte("root build"))
+		root.Dependencies = []Dependency{{Modrinth, "DEP1", true}}
+		dep := serveFile(f, "DEP1", "dep-source.jar", []byte(depData))
+		dep.FileName = "same.jar"
+		f.json("/modrinth/v2/project/DEP1", `{"id":"DEP1","project_type":"mod","title":"Dep One"}`)
+		f.json("/modrinth/v2/project/DEP1/version", "["+modrinthVersion(dep, "release", "2026-11-01T00:00:00Z")+"]")
+		return f, game, root
+	}
+	t.Run("different contents", func(t *testing.T) {
+		f, game, root := setup(t, "dependency build")
+		err := install(f.service(""), InstallRequest{GameDir: game, GameVersion: "1.21.1", Loader: modloader.Fabric, Type: Mod, File: root, WithDependencies: true})
+		if err == nil || !strings.Contains(err.Error(), "different contents") {
+			t.Fatalf("Install = %v, want a same-name conflict", err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(game, "mods")); len(entries) != 0 {
+			t.Errorf("mods/ after a conflict: %v", entries)
+		}
+	})
+	t.Run("same contents", func(t *testing.T) {
+		f, game, root := setup(t, "root build")
+		err := install(f.service(""), InstallRequest{GameDir: game, GameVersion: "1.21.1", Loader: modloader.Fabric, Type: Mod, File: root, WithDependencies: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := mustRead(t, filepath.Join(game, "mods", "same.jar")); got != "root build" {
+			t.Errorf("same.jar = %q", got)
+		}
+		if n := f.count("/files/same.jar") + f.count("/files/dep-source.jar"); n != 1 {
+			t.Errorf("downloads of the shared file = %d, want 1", n)
+		}
+	})
+}
+
+// Cancelling while the download runs leaves nothing in the instance.
+func TestInstallCancelledPublishesNothing(t *testing.T) {
+	f := newFake(t)
+	game := t.TempDir()
+	data := []byte("payload")
+	file := serveFile(f, "P", "late.jar", data)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.handle("/files/late.jar", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write(data)
+		cancel()
+	})
+	err := f.service("").Install(task.Nop(ctx), InstallRequest{GameDir: game, Type: Mod, File: file})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Install = %v, want context.Canceled", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(game, "mods")); len(entries) != 0 {
+		t.Errorf("mods/ after cancel: %v", entries)
+	}
+}
+
+func stagedFile(t *testing.T, data string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "staged")
+	if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Publishing after cancellation (the download finished first) writes nothing
+// and leaves no temporary file.
+func TestCommitStagedFileCancelled(t *testing.T) {
+	game := t.TempDir()
+	root, err := os.OpenRoot(game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := commitStagedFile(ctx, root, stagedFile(t, "new"), filepath.Join(game, "mods"), "mods", "a.jar"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("commit = %v, want context.Canceled", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(game, "mods")); len(entries) != 0 {
+		t.Errorf("mods/ after a cancelled publish: %v", entries)
+	}
+}
+
+// A file that another install published under the same name meanwhile is
+// kept, not overwritten, and no temporary file is left.
+func TestCommitStagedFileKeepsConcurrentFile(t *testing.T) {
+	game := t.TempDir()
+	mods := filepath.Join(game, "mods")
+	if err := os.MkdirAll(mods, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := commitStagedFile(context.Background(), root, stagedFile(t, "first"), mods, "mods", "a.jar"); err != nil {
+		t.Fatal(err)
+	}
+	skipped, err := commitStagedFile(context.Background(), root, stagedFile(t, "second"), mods, "mods", "a.jar")
+	if err != nil || !skipped {
+		t.Fatalf("second publish = %v, %v; want skipped", skipped, err)
+	}
+	if got := mustRead(t, filepath.Join(mods, "a.jar")); got != "first" {
+		t.Errorf("a.jar = %q, want the first install's file", got)
+	}
+	if entries, _ := os.ReadDir(mods); len(entries) != 1 {
+		t.Errorf("mods/ = %v, want only a.jar", entries)
+	}
+}

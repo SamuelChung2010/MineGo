@@ -186,7 +186,11 @@ func newService(deps Deps) (*service, error) {
 	}
 	// Community content goes through MCIM with client, whose User-Agent is the
 	// one registered there (ADR 0009); icons are cached under Paths.Cache.
-	contents, err := content.New(content.Config{HTTP: client, Downloads: downloads, CacheDir: deps.Paths.Cache})
+	// Content installs download into a fresh staging directory each time, so
+	// they use their own engine without the persistent hash cache: its entries
+	// would only name staging paths that are already deleted.
+	contentDownloads := download.New(client, download.Options{Retries: downloadRetries})
+	contents, err := content.New(content.Config{HTTP: client, Downloads: contentDownloads, CacheDir: deps.Paths.Cache})
 	if err != nil {
 		return nil, fmt.Errorf("core: content service: %w", err)
 	}
