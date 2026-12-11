@@ -169,3 +169,21 @@ func TestLoaderProfilesMatchLaunchGoldens(t *testing.T) {
 		})
 	}
 }
+
+func TestUnsupportedLoaderGame(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "meta.fabricmc.net") {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte("[]"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer s.Close()
+	for _, p := range []Provider{NewFabric(s.Client(), localSources(s.URL)), NewQuilt(s.Client(), localSources(s.URL))} {
+		got, err := p.Versions(t.Context(), "unsupported")
+		if err != nil || len(got) != 0 {
+			t.Fatalf("%s: versions %v, err %v", p.Kind(), got, err)
+		}
+	}
+}

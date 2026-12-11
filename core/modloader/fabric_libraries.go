@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/meta"
@@ -41,6 +42,15 @@ func (m loaderMeta) profileLibraries(ctx context.Context, profile []byte) ([]met
 		art := normalized.Downloads.Artifact
 		if art == nil {
 			return nil, fmt.Errorf("modloader: missing artifact for %q", lib.Name)
+		}
+		// NormalizeLibrary preserves pre-existing downloads. Check those
+		// before using their URL for integrity metadata.
+		if lib.Downloads != nil {
+			want, err := meta.MavenPath(lib.Name)
+			u, parseErr := url.Parse(art.URL)
+			if err != nil || art.Path != want || parseErr != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+				return nil, fmt.Errorf("modloader: invalid artifact for %q", lib.Name)
+			}
 		}
 		if err := m.completeArtifact(ctx, art); err != nil {
 			return nil, fmt.Errorf("modloader: plan library %q: %w", lib.Name, err)

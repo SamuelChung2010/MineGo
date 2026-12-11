@@ -1,6 +1,7 @@
 package modloader
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,6 +131,14 @@ func readLoaderResponse[T any](ctx context.Context, client *http.Client, method,
 		return zero, err
 	}
 	defer resp.Body.Close()
+	// Fabric Meta reports an unknown game as HTTP 400 with an empty JSON
+	// array. Other 400 responses remain errors.
+	if resp.StatusCode == http.StatusBadRequest && method == http.MethodGet {
+		data, err := loaderResponseBody(resp, 1024)
+		if err == nil && bytes.Equal(bytes.TrimSpace(data), []byte("[]")) {
+			return zero, loaderHTTPStatus(http.StatusNotFound)
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return zero, loaderHTTPStatus(resp.StatusCode)
 	}
