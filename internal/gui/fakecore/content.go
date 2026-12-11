@@ -88,16 +88,27 @@ func (f *FakeCore) SearchContent(ctx context.Context, q content.Query) (*content
 	return res, nil
 }
 
-// mergePages merges one page of each source, the first (Modrinth's) winning
-// a project on both (content.DedupKeys): interleaved for SortRelevance,
-// otherwise in the order of s.
+// mergePages merges one page of each source, interleaved for SortRelevance
+// and otherwise in the order of s. A project sharing a content.DedupKeys key
+// with a kept project of another source is left out, the first page's
+// (Modrinth's) winning; projects of one source all stay.
 func mergePages(pages [][]*fakeProject, s content.Sort) []*fakeProject {
-	seen := map[string]bool{}
-	keys := func(p *fakeProject) []string { return content.DedupKeys(p.Project) }
-	for _, p := range pages[0] {
-		for _, k := range keys(p) {
-			seen[k] = true
+	owner := map[string]content.Source{} // the source of the kept projects with a key
+	keep := func(p *fakeProject) bool {
+		keys := content.DedupKeys(p.Project)
+		if slices.ContainsFunc(keys, func(k string) bool {
+			src, ok := owner[k]
+			return ok && src != p.Source
+		}) {
+			return false
 		}
+		for _, k := range keys {
+			owner[k] = p.Source
+		}
+		return true
+	}
+	for _, p := range pages[0] {
+		keep(p)
 	}
 	var out []*fakeProject
 	for i := 0; ; i++ {
@@ -108,13 +119,8 @@ func mergePages(pages [][]*fakeProject, s content.Sort) []*fakeProject {
 			}
 			more = true
 			p := page[i]
-			if n > 0 {
-				if slices.ContainsFunc(keys(p), func(k string) bool { return seen[k] }) {
-					continue
-				}
-				for _, k := range keys(p) {
-					seen[k] = true
-				}
+			if n > 0 && !keep(p) {
+				continue
 			}
 			out = append(out, p)
 		}

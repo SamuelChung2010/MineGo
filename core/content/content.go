@@ -109,8 +109,9 @@ type Query struct {
 	// Loader keeps mods and modpacks for that loader; Vanilla means any.
 	Loader modloader.Kind `json:"loader,omitempty"`
 	// Source limits the search to one platform. AllSources searches both and
-	// merges their pages into one: a project on both (see DedupKeys) appears
-	// once, as Modrinth's, and the page is in Sort's order; for
+	// merges their pages into one: a project listed on both platforms (see
+	// DedupKeys) appears once, as Modrinth's, and projects of one platform
+	// all stay, however alike their names. The page is in Sort's order; for
 	// SortRelevance, which each source scores its own way, the two pages are
 	// interleaved, Modrinth's first.
 	Source Source `json:"source,omitempty"`
@@ -166,16 +167,19 @@ type Project struct {
 	Created time.Time `json:"created,omitzero"`
 }
 
-// DedupKeys returns the keys that tell whether two projects are one project
-// listed on both platforms: they are when they share a key. The keys come
-// from the title and the slug, each folded to lower-case letters and digits;
-// one that folds to nothing gives no key.
+// DedupKeys returns the keys that tell whether projects of different sources
+// are one project listed on both platforms: they are when they share a key.
+// The keys come from the title and the slug, each folded to lower-case
+// letters and digits; one that folds to nothing gives no key. Projects of
+// the same source are one project only when their IDs are equal, however
+// alike their names.
 //
-// A search of AllSources keeps such a project once on a page, as Modrinth's.
-// Each page is merged on its own, so the other platform's listing can still
-// come on a later page: a front end paging through a search remembers the
-// keys of the projects it has shown and leaves out a project that shares
-// one.
+// A search of AllSources keeps a project listed on both once on a page, as
+// Modrinth's. Each page is merged on its own, so a project can come back on
+// a later page, as the same listing or the other platform's: a front end
+// paging through a search remembers the Source and ID of each project it
+// has shown, and which source showed each key, and leaves out a project it
+// has shown or one sharing a key with a shown project of the other source.
 func DedupKeys(p Project) []string {
 	var keys []string
 	for _, f := range [...]struct{ kind, s string }{{"title:", p.Title}, {"slug:", p.Slug}} {

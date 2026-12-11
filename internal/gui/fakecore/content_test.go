@@ -316,11 +316,17 @@ func byKey(s content.Sort) func(a, b content.Project) int {
 }
 
 // pageAll pages through q as a front end does: on HasMore, Offset+Limit at a
-// time, leaving out projects that share content.DedupKeys with one already
-// shown. It returns the shown projects and every project the pages held.
+// time, leaving out a project already shown (the same Source and ID) and one
+// sharing a content.DedupKeys key with a shown project of the other source.
+// It returns the shown projects and every project the pages held.
 func pageAll(t *testing.T, fc *FakeCore, q content.Query) (shown, raw []content.Project) {
 	t.Helper()
-	seen := map[string]bool{}
+	type id struct {
+		src content.Source
+		id  string
+	}
+	ids := map[id]bool{}
+	owner := map[string]content.Source{} // the source that showed a key
 	for pages := 1; ; pages++ {
 		if pages > 50 {
 			t.Fatal("HasMore never became false")
@@ -332,11 +338,15 @@ func pageAll(t *testing.T, fc *FakeCore, q content.Query) (shown, raw []content.
 		for _, p := range page.Projects {
 			raw = append(raw, p)
 			keys := content.DedupKeys(p)
-			if slices.ContainsFunc(keys, func(k string) bool { return seen[k] }) {
+			if ids[id{p.Source, p.ID}] || slices.ContainsFunc(keys, func(k string) bool {
+				src, ok := owner[k]
+				return ok && src != p.Source
+			}) {
 				continue
 			}
+			ids[id{p.Source, p.ID}] = true
 			for _, k := range keys {
-				seen[k] = true
+				owner[k] = p.Source
 			}
 			shown = append(shown, p)
 		}
@@ -381,6 +391,27 @@ func TestSearchContentMergesSources(t *testing.T) {
 	}
 	if i := slices.IndexFunc(shown, func(p content.Project) bool { return p.Slug == "fabric-api" }); i < 0 || shown[i].Source != content.Modrinth {
 		t.Errorf("Fabric API shown as %+v, want Modrinth's", shown)
+	}
+
+	// Two CurseForge projects of one title, with nothing like them on
+	// Modrinth, are two projects: both stay, on one page and across pages.
+	twins := newManual(t, Options{})
+	i := slices.IndexFunc(twins.projects, func(p *fakeProject) bool { return p.Source == content.CurseForge && p.Type == content.Mod })
+	for n, slug := range []string{"twinned-lanterns", "twinned-lanterns-forge"} {
+		p := *twins.projects[i] // projects are read-only after New: add before searching
+		p.ID, p.Slug, p.Title, p.TitleZh, p.Downloads = slug+"-id", slug, "Twinned Lanterns", "", int64(2000-n)
+		twins.projects = append(twins.projects, &p)
+	}
+	tq := content.Query{Type: content.Mod, Text: "twinned lanterns"}
+	if got := search(t, twins, tq); !slices.Equal(slugs(got.Projects), []string{"twinned-lanterns", "twinned-lanterns-forge"}) || got.Total != 2 || got.HasMore {
+		t.Errorf("one page: %v (total %d, more %v), want both twins", slugs(got.Projects), got.Total, got.HasMore)
+	}
+	tq.Limit = 1
+	if first := search(t, twins, tq); len(first.Projects) != 1 || !first.HasMore {
+		t.Errorf("first page with limit 1: %v (more %v), want one twin and more", slugs(first.Projects), first.HasMore)
+	}
+	if shown, _ := pageAll(t, twins, tq); !slices.Equal(slugs(shown), []string{"twinned-lanterns", "twinned-lanterns-forge"}) {
+		t.Errorf("across pages: shown %v, want both twins", slugs(shown))
 	}
 
 	// Every page of every explicit sort is in order; across a page boundary
