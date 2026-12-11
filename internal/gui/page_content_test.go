@@ -1,0 +1,726 @@
+package gui
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/content"
+	"github.com/SamuelChung2010/MineGo/core/event"
+	"github.com/SamuelChung2010/MineGo/core/modloader"
+	"github.com/SamuelChung2010/MineGo/core/task"
+	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
+	"github.com/egoist/mygo/ui"
+)
+
+type recordingContentAPI struct {
+	core.API
+	mu sync.Mutex
+
+	searchQueries  []content.Query
+	installReqs    []core.ContentRequest
+	modpackReqs    []core.ModpackRequest
+	imageURLs      []string
+	searchGate     chan struct{}
+	searchStarted  chan struct{}
+	searchErr      error
+	searchOverride func(ctx context.Context, q content.Query) (*content.SearchResult, error)
+}
+
+func (r *recordingContentAPI) SearchContent(ctx context.Context, q content.Query) (*content.SearchResult, error) {
+	r.mu.Lock()
+	r.searchQueries = append(r.searchQueries, q)
+	started := r.searchStarted
+	gate := r.searchGate
+	err := r.searchErr
+	override := r.searchOverride
+	r.mu.Unlock()
+
+	if started != nil {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if override != nil {
+		return override(ctx, q)
+	}
+	return r.API.SearchContent(ctx, q)
+}
+
+func (r *recordingContentAPI) Image(ctx context.Context, url string) ([]byte, error) {
+	r.mu.Lock()
+	r.imageURLs = append(r.imageURLs, url)
+	r.mu.Unlock()
+	return r.API.Image(ctx, url)
+}
+
+func (r *recordingContentAPI) InstallContent(req core.ContentRequest) task.ID {
+	r.mu.Lock()
+	r.installReqs = append(r.installReqs, req)
+	r.mu.Unlock()
+	return r.API.InstallContent(req)
+}
+
+func (r *recordingContentAPI) InstallModpack(req core.ModpackRequest) task.ID {
+	r.mu.Lock()
+	r.modpackReqs = append(r.modpackReqs, req)
+	r.mu.Unlock()
+	return r.API.InstallModpack(req)
+}
+
+func (r *recordingContentAPI) Queries() []content.Query {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.searchQueries)
+}
+
+func (r *recordingContentAPI) InstallReqs() []core.ContentRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.installReqs)
+}
+
+func (r *recordingContentAPI) ModpackReqs() []core.ModpackRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.modpackReqs)
+}
+
+func (r *recordingContentAPI) ImageURLs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.imageURLs)
+}
+
+func newContentTestHarness(t *testing.T, opts fakecore.Options) (*fakecore.FakeCore, *recordingContentAPI, *Model, *ui.Tester) {
+	t.Helper()
+	opts.ManualStep = true
+	fc := fakecore.New(opts)
+	rec := &recordingContentAPI{API: fc}
+	m := NewModel(rec)
+	m.nowFn = func() time.Time { return time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC) }
+	m.LoadSync(context.Background())
+
+	tt := ui.NewTester(m.View, 1080, 720)
+	ctx, cancel := context.WithCancel(context.Background())
+	sub := fc.Subscribe(event.SubscribeOptions{Interval: time.Millisecond})
+	done := make(chan struct{})
+	go func() {
+		Pump(ctx, sub, m.Post, m.Apply)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		tt.Close()
+		fc.Close()
+	})
+	return fc, rec, m, tt
+}
+
+func TestContentHelpersPure(t *testing.T) {
+	// formatDownloads
+	for _, tc := range []struct {
+		n    int64
+		want string
+	}{
+		{0, "0"},
+		{9999, "9999"},
+		{12345, "1.2 万"},
+		{4_700_000, "470.0 万"},
+		{98_400_000, "9840 万"},
+		{121_000_000, "1.21 亿"},
+	} {
+		if got := formatDownloads(tc.n); got != tc.want {
+			t.Errorf("formatDownloads(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+
+	// formatRelativeTime
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		t    time.Time
+		want string
+	}{
+		{time.Time{}, ""},
+		{now.Add(-20 * time.Second), "刚刚"},
+		{now.Add(-15 * time.Minute), "15 分钟前"},
+		{now.Add(-5 * time.Hour), "5 小时前"},
+		{now.Add(-6 * 24 * time.Hour), "6 天前"},
+		{now.Add(-75 * 24 * time.Hour), "2 个月前"},
+		{now.Add(-400 * 24 * time.Hour), "1 年前"},
+	} {
+		if got := formatRelativeTime(now, tc.t); got != tc.want {
+			t.Errorf("formatRelativeTime(%v) = %q, want %q", tc.t, got, tc.want)
+		}
+	}
+
+	// formatVersionRange
+	if got := formatVersionRange(nil); got != "" {
+		t.Errorf("empty range = %q", got)
+	}
+	if got := formatVersionRange([]string{"1.21.4"}); got != "1.21.4" {
+		t.Errorf("single range = %q", got)
+	}
+	if got := formatVersionRange([]string{"1.21.4", "1.21.1", "1.20.1"}); got != "1.20.1 – 1.21.4" {
+		t.Errorf("multi range = %q", got)
+	}
+
+	// contentDedupFilter: cross-source dedup drops duplicate from other source,
+	// while same-source distinct IDs with identical titles both stay.
+	var f contentDedupFilter
+	p1 := f.filter([]content.Project{
+		{Source: content.Modrinth, ID: "mr-1", Slug: "fabric-api", Title: "Fabric API"},
+		{Source: content.CurseForge, ID: "cf-twin-1", Slug: "twinned", Title: "Twinned Lanterns"},
+	})
+	if len(p1) != 2 {
+		t.Fatalf("page 1 kept %d, want 2", len(p1))
+	}
+	p2 := f.filter([]content.Project{
+		{Source: content.Modrinth, ID: "mr-1", Slug: "fabric-api", Title: "Fabric API"},                 // exact dup -> drop
+		{Source: content.CurseForge, ID: "cf-1", Slug: "fabric-api", Title: "Fabric API"},               // other source same key -> drop
+		{Source: content.CurseForge, ID: "cf-twin-2", Slug: "twinned-forge", Title: "Twinned Lanterns"}, // same source distinct ID -> keep!
+	})
+	if len(p2) != 1 || p2[0].ID != "cf-twin-2" {
+		t.Fatalf("page 2 kept %+v, want only cf-twin-2", p2)
+	}
+
+	// groupContentFiles
+	groups := groupContentFiles([]content.File{
+		{ID: "f1", GameVersions: []string{"1.21.4"}, Loaders: []modloader.Kind{modloader.Fabric}},
+		{ID: "f2", GameVersions: []string{"1.21.4"}, Loaders: []modloader.Kind{modloader.Fabric}},
+		{ID: "f3", GameVersions: []string{"1.21.4"}, Loaders: []modloader.Kind{modloader.NeoForge}},
+		{ID: "f4", GameVersions: []string{"1.20.1"}},
+	})
+	if len(groups) != 3 || groups[0].Title != "1.21.4 · Fabric" || len(groups[0].Files) != 2 || groups[2].Title != "1.20.1" {
+		t.Fatalf("unexpected file groups: %+v", groups)
+	}
+}
+
+func TestCommunityPagesDefaultPopularAndMCIMAttribution(t *testing.T) {
+	_, _, _, tt := newContentTestHarness(t, fakecore.Options{})
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		tab         string
+		wantProject string
+		wantLoader  bool
+	}{
+		{"Mod", "Sodium", true},
+		{"整合包", "Fabulously Optimized", false},
+		{"数据包", "Incendium", false},
+		{"资源包", "Faithful 32x", false},
+		{"光影包", "Complementary Shaders", false},
+	}
+
+	for _, tc := range cases {
+		if err := tt.Click(tc.tab); err != nil {
+			t.Fatalf("click %q: %v", tc.tab, err)
+		}
+		waitUntil(t, tt, tc.tab+" default results", func() bool {
+			return tt.HasText(tc.wantProject) && tt.HasText("数据来源：MCIM")
+		})
+		_, hasLoader := tt.Find("加载器")
+		if hasLoader != tc.wantLoader {
+			t.Errorf("%s: hasLoader=%v, want %v", tc.tab, hasLoader, tc.wantLoader)
+		}
+	}
+
+	assertCleanTester(t, tt)
+}
+
+func TestCommunitySearchFiltersAndReset(t *testing.T) {
+	_, rec, _, tt := newContentTestHarness(t, fakecore.Options{})
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "initial mod search", func() bool {
+		return tt.HasText("Sodium")
+	})
+
+	// Fill name, game version, source, two-level child category, sort, and loader.
+	clearAndType(t, tt, "搜索名称", "terralith")
+	clearAndType(t, tt, "筛选游戏版本", "1.21.1")
+
+	if err := tt.Click("来源"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Modrinth"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := tt.Click("分类"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("生物群系"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := tt.Click("排序"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("最多下载"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := tt.Click("加载器"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Fabric"); err != nil {
+		t.Fatal(err)
+	}
+
+	beforeCount := len(rec.Queries())
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "filtered search sent", func() bool {
+		return len(rec.Queries()) > beforeCount && tt.HasText("Terralith")
+	})
+
+	qs := rec.Queries()
+	last := qs[len(qs)-1]
+	want := content.Query{
+		Type:        content.Mod,
+		Text:        "terralith",
+		GameVersion: "1.21.1",
+		Loader:      modloader.Fabric,
+		Source:      content.Modrinth,
+		Category:    "biomes",
+		Sort:        content.SortDownloads,
+		Offset:      0,
+		Limit:       content.DefaultLimit,
+	}
+	if last != want {
+		t.Errorf("SearchContent query = %+v, want %+v", last, want)
+	}
+
+	// Reset filters.
+	beforeReset := len(rec.Queries())
+	if err := tt.Click("重置条件"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "reset search sent", func() bool {
+		return len(rec.Queries()) > beforeReset && tt.HasText("物品管理器")
+	})
+	afterReset := rec.Queries()[len(rec.Queries())-1]
+	wantReset := content.Query{
+		Type:   content.Mod,
+		Offset: 0,
+		Limit:  content.DefaultLimit,
+	}
+	if afterReset != wantReset {
+		t.Errorf("after reset query = %+v, want %+v", afterReset, wantReset)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+func TestCommunityPagingAndCrossPageDedup(t *testing.T) {
+	_, rec, m, tt := newContentTestHarness(t, fakecore.Options{})
+	// Use Limit=1 so Fabric API (on Modrinth page 1 and CurseForge page 2) exercises
+	// Offset += Limit and cross-page DedupKeys deduplication.
+	m.contentState(content.Mod).pageLimit = 1
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "first mod page", func() bool {
+		return len(m.contentState(content.Mod).projects.Peek()) > 0 && !m.contentState(content.Mod).loading.Peek()
+	})
+
+	// Switch sort to SortDownloads and search.
+	if err := tt.Click("排序"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("最多下载"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(rec.Queries())
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "sorted pages loaded", func() bool {
+		qs := rec.Queries()
+		return len(qs) > before && !m.contentState(content.Mod).loading.Peek() && !m.contentState(content.Mod).loadingMore.Peek()
+	})
+
+	// Scroll to bottom and click "加载更多" (or let bottom sentinel load it),
+	// verifying Offset increments by Limit (1).
+	if m.contentState(content.Mod).hasMore.Peek() {
+		beforeMore := len(rec.Queries())
+		for i := 0; i < 5; i++ {
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 600)
+			if len(rec.Queries()) > beforeMore {
+				break
+			}
+			if err := tt.Click("加载更多"); err == nil {
+				break
+			}
+		}
+		waitUntil(t, tt, "extra page loaded", func() bool {
+			return len(rec.Queries()) > beforeMore && !m.contentState(content.Mod).loadingMore.Peek()
+		})
+	}
+
+	// Verify queries for SortDownloads paged with Offset = 0, 1, 2... (Offset += Limit).
+	var sortedOffsets []int
+	for _, q := range rec.Queries()[before:] {
+		if q.Sort == content.SortDownloads {
+			if q.Limit != 1 {
+				t.Errorf("expected Limit=1, got %d", q.Limit)
+			}
+			sortedOffsets = append(sortedOffsets, q.Offset)
+		}
+	}
+	if len(sortedOffsets) < 2 || sortedOffsets[0] != 0 || sortedOffsets[1] != 1 {
+		t.Fatalf("SortDownloads offsets = %v, want [0, 1, ...]", sortedOffsets)
+	}
+
+	// Verify JEI is first, Fabric API appears exactly once (Modrinth's), and
+	// CurseForge's Fabric API from Offset=1 was dropped by content.DedupKeys.
+	all := m.contentState(content.Mod).projects.Peek()
+	if len(all) < 3 || all[0].Slug != "jei" {
+		t.Fatalf("unexpected projects: %+v", all)
+	}
+	fabricCount := 0
+	for _, p := range all {
+		if p.Slug == "fabric-api" {
+			fabricCount++
+			if p.Source != content.Modrinth {
+				t.Errorf("kept wrong Fabric API source: %s", p.Source)
+			}
+		}
+	}
+	if fabricCount != 1 {
+		t.Errorf("Fabric API appeared %d times across pages, want 1", fabricCount)
+	}
+
+	assertCleanTester(t, tt)
+}
+
+func TestCommunityLoadingEmptyErrorRetryAndPartialFailure(t *testing.T) {
+	_, rec, _, tt := newContentTestHarness(t, fakecore.Options{
+		FailSources: []content.Source{content.CurseForge},
+	})
+
+	started := make(chan struct{}, 1)
+	gate := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	})
+
+	rec.mu.Lock()
+	rec.searchStarted = started
+	rec.searchGate = gate
+	rec.searchErr = errors.New("mcim unavailable")
+	rec.mu.Unlock()
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SearchContent")
+	}
+
+	// 1. Loading state.
+	waitUntil(t, tt, "loading state visible", func() bool {
+		return tt.HasText("正在搜索 Mod…")
+	})
+
+	// 2. Release gate -> Error state.
+	close(gate)
+	waitUntil(t, tt, "error state visible", func() bool {
+		return tt.HasText("搜索失败") && tt.HasText("mcim unavailable")
+	})
+
+	// 3. Clear error & Retry -> Partial failure warning banner (CurseForge failed, Modrinth answered).
+	rec.mu.Lock()
+	rec.searchErr = nil
+	rec.searchGate = nil
+	rec.searchStarted = nil
+	rec.mu.Unlock()
+
+	if err := tt.Click("重试搜索"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "partial failure and results", func() bool {
+		return tt.HasText("部分来源不可用") && tt.HasText("CurseForge") && tt.HasText("Sodium")
+	})
+
+	// 4. Empty state (query with no matches).
+	clearAndType(t, tt, "搜索名称", "definitely-nonexistent-mod-xyz")
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "empty state visible", func() bool {
+		return tt.HasText("没有找到符合条件的Mod")
+	})
+
+	assertCleanTester(t, tt)
+}
+
+func TestCommunityVirtualized1000Projects(t *testing.T) {
+	_, _, m, tt := newContentTestHarness(t, fakecore.Options{ExtraProjects: 1000})
+
+	// Load all 1000+ generated projects into the list signal to test virtualization
+	// with 1000 rows directly (same check as TestVersionListMakesRowsNearView).
+	st := m.contentState(content.Mod)
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "initial mod load", func() bool {
+		return !st.loading.Peek() && len(st.projects.Peek()) > 0
+	})
+
+	many := make([]content.Project, 1000)
+	for i := range many {
+		many[i] = content.Project{
+			Source:       content.Modrinth,
+			ID:           "virt-" + string(rune('a'+i%26)) + "-" + formatDownloads(int64(i)),
+			Slug:         "virt-mod",
+			Type:         content.Mod,
+			Title:        "VirtMod",
+			TitleZh:      "虚拟化测试模组",
+			Summary:      "用于验证长列表虚拟化的测试项",
+			GameVersions: []string{"1.21.4"},
+			Loaders:      []modloader.Kind{modloader.Fabric},
+			Downloads:    int64(1000 - i),
+		}
+		many[i].ID = "virt-id-" + pad4(i)
+		many[i].Title = "VirtMod-" + pad4(i)
+		many[i].TitleZh = "虚拟模组-" + pad4(i)
+	}
+	m.Post(func() {
+		st.projects.Set(many)
+		st.hasMore.Set(false)
+		st.total.Set(len(many))
+	})
+	waitUntil(t, tt, "first virtualized row visible", func() bool {
+		_, ok := tt.Find("虚拟模组-0000 VirtMod-0000")
+		return ok
+	})
+
+	if _, ok := tt.Find("虚拟模组-0999 VirtMod-0999"); ok {
+		t.Fatal("last of 1000 projects was built while scrolled at the top")
+	}
+
+	foundLast := false
+	for i := 0; i < 100 && !foundLast; i++ {
+		tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 2000)
+		_, foundLast = tt.Find("虚拟模组-0999 VirtMod-0999")
+	}
+	if !foundLast {
+		t.Fatal("last of 1000 projects was not shown after scrolling to the bottom")
+	}
+
+	assertCleanTester(t, tt)
+}
+
+func pad4(n int) string {
+	b := []byte{'0', '0', '0', '0'}
+	for i := 3; i >= 0 && n > 0; i-- {
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b)
+}
+
+func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
+	fc, rec, m, tt := newContentTestHarness(t, fakecore.Options{})
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Mod detail -> InstallContent with WithDependencies=true -> jumps to PageDownloads.
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "mod list ready", func() bool {
+		return tt.HasText("鸢尾花光影")
+	})
+	if err := tt.Click("鸢尾花光影 Iris Shaders"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "iris files loaded", func() bool {
+		return tt.HasText("1.21.4 · Fabric") && tt.HasText("数据来源：MCIM") && tt.HasText("同时安装必需依赖")
+	})
+
+	irisFiles := m.contentState(content.Mod).files.Peek()
+	if len(irisFiles) == 0 {
+		t.Fatal("expected Iris files")
+	}
+	if err := tt.Click("下载 " + irisFiles[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if m.page.Peek() != PageDownloads || !tt.HasText("任务管理") {
+		t.Fatalf("expected jump to tasks page, page=%q", m.page.Peek())
+	}
+	reqs := rec.InstallReqs()
+	if len(reqs) != 1 || reqs[0].Type != content.Mod || !reqs[0].WithDependencies || reqs[0].File.ID != irisFiles[0].ID {
+		t.Fatalf("InstallContent req = %+v", reqs)
+	}
+	// Verify task appears on Tasks page.
+	waitUntil(t, tt, "mod install task visible", func() bool {
+		return tt.HasText("安装 ")
+	})
+	fc.StepAll()
+
+	// 2. Datapack detail -> loads Worlds -> InstallContent with selected World.
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("数据包"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "datapack list ready", func() bool {
+		return tt.HasText("下界重塑")
+	})
+	if err := tt.Click("下界重塑 Incendium"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "datapack files and worlds loaded", func() bool {
+		return tt.HasText("新的世界") && len(m.contentState(content.Datapack).files.Peek()) > 0
+	})
+	dpFiles := m.contentState(content.Datapack).files.Peek()
+	if err := tt.Click("下载 " + dpFiles[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if m.page.Peek() != PageDownloads {
+		t.Fatalf("expected jump to tasks page for datapack, page=%q", m.page.Peek())
+	}
+	reqs = rec.InstallReqs()
+	if len(reqs) != 2 || reqs[1].Type != content.Datapack || reqs[1].World != "新的世界" {
+		t.Fatalf("datapack InstallContent req = %+v", reqs)
+	}
+
+	// 3. Modpack detail -> edit instance name -> InstallModpack -> jumps to PageDownloads.
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("整合包"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "modpack list ready", func() bool {
+		return tt.HasText("极致优化")
+	})
+	if err := tt.Click("极致优化 Fabulously Optimized"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "modpack files loaded", func() bool {
+		return len(m.contentState(content.Modpack).files.Peek()) > 0 && tt.HasText("新实例名称")
+	})
+	clearAndType(t, tt, "整合包实例名称", "我的优化包")
+	mpFiles := m.contentState(content.Modpack).files.Peek()
+	if err := tt.Click("安装 " + mpFiles[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if m.page.Peek() != PageDownloads {
+		t.Fatalf("expected jump to tasks page for modpack, page=%q", m.page.Peek())
+	}
+	mpReqs := rec.ModpackReqs()
+	if len(mpReqs) != 1 || mpReqs[0].FileID != mpFiles[0].ID || mpReqs[0].InstanceName != "我的优化包" {
+		t.Fatalf("InstallModpack req = %+v", mpReqs)
+	}
+
+	// 4. Shader with no download URL (chocapic13-shaders) -> disabled button.
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("光影包"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "shader list ready", func() bool {
+		return tt.HasText("Chocapic13 光影")
+	})
+	if err := tt.Click("Chocapic13 光影 Chocapic13's Shaders"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "shader no-url files loaded", func() bool {
+		return tt.HasText("作者禁止第三方下载")
+	})
+	shFiles := m.contentState(content.Shader).files.Peek()
+	if len(shFiles) == 0 {
+		t.Fatal("expected shader files")
+	}
+	info, ok := tt.AccessByRole(ui.RoleButton, "不可下载 "+shFiles[0].ID)
+	if !ok || !info.Disabled {
+		t.Errorf("expected disabled no-url download button, got ok=%v info=%+v", ok, info)
+	}
+
+	// Back button returns to list.
+	if err := tt.Click("返回列表"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("光影包") || !tt.HasText("重置条件") {
+		t.Errorf("back button did not return to shader list: %q", tt.Texts())
+	}
+
+	assertCleanTester(t, tt)
+}
+
+func TestCommunityAsyncIconLoadAndPlaceholder(t *testing.T) {
+	_, rec, m, tt := newContentTestHarness(t, fakecore.Options{})
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "icons fetched asynchronously", func() bool {
+		return len(rec.ImageURLs()) > 0
+	})
+	// Wait for at least one icon signal to receive a decoded bitmap.
+	waitUntil(t, tt, "at least one icon decoded", func() bool {
+		m.iconMu.Lock()
+		defer m.iconMu.Unlock()
+		for _, ent := range m.iconCache {
+			if ent.src.Peek() != nil {
+				return true
+			}
+		}
+		return false
+	})
+
+	assertCleanTester(t, tt)
+}

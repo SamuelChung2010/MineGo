@@ -62,4 +62,9 @@ var (
 	iconDefaultAvatar = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges"><rect width="8" height="8" fill="#D5A784"/><rect x="0" y="0" width="8" height="2" fill="#4A3321"/><rect x="0" y="2" width="1" height="1" fill="#4A3321"/><rect x="7" y="2" width="1" height="1" fill="#4A3321"/><rect x="1" y="4" width="1" height="1" fill="#FFFFFF"/><rect x="2" y="4" width="1" height="1" fill="#3B5BDB"/><rect x="5" y="4" width="1" height="1" fill="#3B5BDB"/><rect x="6" y="4" width="1" height="1" fill="#FFFFFF"/><rect x="3" y="5" width="2" height="1" fill="#B88664"/><rect x="2" y="6" width="4" height="1" fill="#7D4E35"/><rect x="2" y="7" width="1" height="1" fill="#7D4E35"/><rect x="5" y="7" width="1" height="1" fill="#7D4E35"/></svg>`,
 	))
+
+	// Task #53: external link icon for community project pages.
+	iconExternalLink = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5,2.5 L13.5,2.5 L13.5,6.5"/><line x1="7" y1="9" x2="13.5" y2="2.5"/><path d="M12,9.5 L12,13 L3,13 L3,4 L6.5,4"/></svg>`,
+	))
 )

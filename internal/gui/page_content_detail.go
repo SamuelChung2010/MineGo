@@ -1,0 +1,739 @@
+package gui
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/content"
+	"github.com/SamuelChung2010/MineGo/core/modloader"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+type contentFileGroup struct {
+	Key   string
+	Title string
+	Files []content.File
+}
+
+// groupContentFiles groups files by their primary game version and supported
+// loaders, preserving the newest-first order returned by Core.
+func groupContentFiles(files []content.File) []contentFileGroup {
+	if len(files) == 0 {
+		return nil
+	}
+	index := make(map[string]int)
+	groups := make([]contentFileGroup, 0)
+	for _, f := range files {
+		gameVer := "其他版本"
+		if len(f.GameVersions) > 0 && f.GameVersions[0] != "" {
+			gameVer = f.GameVersions[0]
+		}
+		loaderLabel := formatFileLoaders(f.Loaders)
+		title := gameVer
+		if loaderLabel != "" {
+			title = gameVer + " · " + loaderLabel
+		}
+		idx, ok := index[title]
+		if !ok {
+			idx = len(groups)
+			index[title] = idx
+			groups = append(groups, contentFileGroup{
+				Key:   title,
+				Title: title,
+			})
+		}
+		groups[idx].Files = append(groups[idx].Files, f)
+	}
+	return groups
+}
+
+func formatFileLoaders(loaders []modloader.Kind) string {
+	if len(loaders) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(loaders))
+	for _, l := range loaders {
+		if l != modloader.Vanilla {
+			names = append(names, l.Name())
+		}
+	}
+	return strings.Join(names, " / ")
+}
+
+func countRequiredDependencies(deps []content.Dependency) int {
+	n := 0
+	for _, d := range deps {
+		if d.Required {
+			n++
+		}
+	}
+	return n
+}
+
+func (st *contentPageState) cancelDetailFetches() {
+	st.filesMu.Lock()
+	st.filesSeq++
+	if st.filesCancel != nil {
+		st.filesCancel()
+		st.filesCancel = nil
+	}
+	st.filesMu.Unlock()
+
+	st.worldsMu.Lock()
+	st.worldsSeq++
+	if st.worldsCancel != nil {
+		st.worldsCancel()
+		st.worldsCancel = nil
+	}
+	st.worldsMu.Unlock()
+}
+
+func (st *contentPageState) beginFilesFetch(parent context.Context) (uint64, context.Context, context.CancelFunc) {
+	st.filesMu.Lock()
+	defer st.filesMu.Unlock()
+	st.filesSeq++
+	if st.filesCancel != nil {
+		st.filesCancel()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	st.filesCancel = cancel
+	return st.filesSeq, ctx, cancel
+}
+
+func (st *contentPageState) isStaleFiles(seq uint64) bool {
+	st.filesMu.Lock()
+	defer st.filesMu.Unlock()
+	return seq != st.filesSeq
+}
+
+func (st *contentPageState) beginWorldsFetch(parent context.Context) (uint64, context.Context, context.CancelFunc) {
+	st.worldsMu.Lock()
+	defer st.worldsMu.Unlock()
+	st.worldsSeq++
+	if st.worldsCancel != nil {
+		st.worldsCancel()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	st.worldsCancel = cancel
+	return st.worldsSeq, ctx, cancel
+}
+
+func (st *contentPageState) isStaleWorlds(seq uint64) bool {
+	st.worldsMu.Lock()
+	defer st.worldsMu.Unlock()
+	return seq != st.worldsSeq
+}
+
+func (m *Model) openContentDetail(t content.ProjectType, p content.Project) {
+	st := m.contentState(t)
+	if st == nil {
+		return
+	}
+	st.cancelDetailFetches()
+
+	cp := p
+	st.selectedProject.Set(&cp)
+	st.detailNotice.Set("")
+
+	if t == content.Modpack {
+		st.modpackInstanceName.Set(cmp.Or(p.TitleZh, p.Title))
+	} else {
+		instID := m.resolveDefaultContentInstanceID(st.targetInstanceID.Peek())
+		st.targetInstanceID.Set(instID)
+		if t == content.Datapack {
+			if instID != "" {
+				m.fetchContentWorlds(t, instID)
+			} else {
+				st.worlds.Set(nil)
+				st.targetWorld.Set("")
+				st.worldsErr.Set("")
+				st.worldsLoading.Set(false)
+			}
+		}
+	}
+
+	m.fetchContentFiles(t, cp)
+}
+
+func (m *Model) closeContentDetail(t content.ProjectType) {
+	st := m.contentState(t)
+	if st == nil {
+		return
+	}
+	st.cancelDetailFetches()
+	st.selectedProject.Set(nil)
+	st.detailNotice.Set("")
+}
+
+func (m *Model) resolveDefaultContentInstanceID(current string) string {
+	insts := m.instances.Peek()
+	if len(insts) == 0 {
+		return ""
+	}
+	if current != "" && hasInstance(insts, current) {
+		return current
+	}
+	if sel := m.selectedInstanceID.Peek(); sel != "" && hasInstance(insts, sel) {
+		return sel
+	}
+	return insts[0].ID
+}
+
+func (m *Model) fetchContentFiles(t content.ProjectType, p content.Project) {
+	st := m.contentState(t)
+	if st == nil {
+		return
+	}
+	seq, reqCtx, cancel := st.beginFilesFetch(m.baseContext())
+	st.filesLoading.Set(true)
+	st.filesErr.Set("")
+	st.files.Set(nil)
+
+	if m.api == nil {
+		cancel()
+		st.filesLoading.Set(false)
+		return
+	}
+
+	apply := func(files []content.File, err error) {
+		if st.isStaleFiles(seq) {
+			return
+		}
+		st.filesLoading.Set(false)
+		if err != nil {
+			st.filesErr.Set(describeVersionsError(err))
+			st.files.Set(nil)
+			return
+		}
+		st.filesErr.Set("")
+		st.files.Set(files)
+	}
+
+	post := m.getPost()
+	if post == nil {
+		defer cancel()
+		files, err := m.api.ContentFiles(reqCtx, p.Source, p.Type, p.ID, "", modloader.Vanilla)
+		apply(files, err)
+		return
+	}
+
+	go func(api core.API, proj content.Project, s uint64, ctx context.Context) {
+		defer cancel()
+		files, err := api.ContentFiles(ctx, proj.Source, proj.Type, proj.ID, "", modloader.Vanilla)
+		if ctx.Err() != nil || st.isStaleFiles(s) {
+			return
+		}
+		post(func() {
+			apply(files, err)
+		})
+	}(m.api, p, seq, reqCtx)
+}
+
+func (m *Model) fetchContentWorlds(t content.ProjectType, instanceID string) {
+	st := m.contentState(t)
+	if st == nil {
+		return
+	}
+	seq, reqCtx, cancel := st.beginWorldsFetch(m.baseContext())
+	st.worldsLoading.Set(true)
+	st.worldsErr.Set("")
+	st.worlds.Set(nil)
+	st.targetWorld.Set("")
+
+	if m.api == nil || instanceID == "" {
+		cancel()
+		st.worldsLoading.Set(false)
+		return
+	}
+
+	apply := func(worlds []string, err error) {
+		if st.isStaleWorlds(seq) {
+			return
+		}
+		st.worldsLoading.Set(false)
+		if err != nil {
+			st.worldsErr.Set(describeVersionsError(err))
+			st.worlds.Set(nil)
+			st.targetWorld.Set("")
+			return
+		}
+		st.worldsErr.Set("")
+		st.worlds.Set(worlds)
+		if len(worlds) > 0 {
+			st.targetWorld.Set(worlds[0])
+		} else {
+			st.targetWorld.Set("")
+		}
+	}
+
+	post := m.getPost()
+	if post == nil {
+		defer cancel()
+		worlds, err := m.api.Worlds(reqCtx, instanceID)
+		apply(worlds, err)
+		return
+	}
+
+	go func(api core.API, instID string, s uint64, ctx context.Context) {
+		defer cancel()
+		worlds, err := api.Worlds(ctx, instID)
+		if ctx.Err() != nil || st.isStaleWorlds(s) {
+			return
+		}
+		post(func() {
+			apply(worlds, err)
+		})
+	}(m.api, instanceID, seq, reqCtx)
+}
+
+func (m *Model) installContentFile(t content.ProjectType, f content.File) {
+	st := m.contentState(t)
+	if st == nil || m.api == nil {
+		return
+	}
+	if f.URL == "" {
+		st.detailNotice.Set("作者不允许第三方下载此文件，请前往项目页手动下载")
+		return
+	}
+	instID := st.targetInstanceID.Peek()
+	if instID == "" {
+		st.detailNotice.Set("请先选择目标游戏实例")
+		return
+	}
+	world := ""
+	if t == content.Datapack {
+		world = st.targetWorld.Peek()
+		if world == "" {
+			st.detailNotice.Set("安装数据包前请先选择目标存档")
+			return
+		}
+	}
+	withDeps := false
+	if t == content.Mod {
+		withDeps = st.withDependencies.Peek()
+	}
+
+	st.detailNotice.Set("")
+	m.api.InstallContent(core.ContentRequest{
+		InstanceID:       instID,
+		Type:             t,
+		File:             f,
+		World:            world,
+		WithDependencies: withDeps,
+	})
+	m.page.Set(PageDownloads)
+}
+
+func (m *Model) installModpackFile(t content.ProjectType, p content.Project, f content.File) {
+	st := m.contentState(t)
+	if st == nil || m.api == nil {
+		return
+	}
+	if f.URL == "" {
+		st.detailNotice.Set("作者不允许第三方下载此整合包文件，请前往项目页手动下载")
+		return
+	}
+	st.detailNotice.Set("")
+	m.api.InstallModpack(core.ModpackRequest{
+		Source:       p.Source,
+		ProjectID:    p.ID,
+		FileID:       f.ID,
+		InstanceName: strings.TrimSpace(st.modpackInstanceName.Peek()),
+	})
+	m.page.Set(PageDownloads)
+}
+
+func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
+	st := m.contentState(t)
+	proj := p
+
+	primaryName := cmp.Or(proj.TitleZh, proj.Title)
+	secondaryName := ""
+	if proj.TitleZh != "" && proj.Title != "" && proj.TitleZh != proj.Title {
+		secondaryName = proj.Title
+	}
+	categoryMap := ui.NewMemoFunc(func() map[string]string {
+		cats := st.categories.Get()
+		mp := make(map[string]string, len(cats))
+		for _, c := range cats {
+			mp[c.ID] = c.Name
+		}
+		return mp
+	}, nil)
+
+	// Header card.
+	ui.Column().Style(contentDetailHeaderStyle).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(12)).Children(func() {
+			ui.Button("←").
+				Label("返回列表").
+				Style(installBackBtnStyle).
+				OnClick(func() {
+					m.closeContentDetail(t)
+				})
+
+			m.projectIconView(t, proj.IconURL, true)
+
+			ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+					ui.Text(primaryName).Style(pageTitleStyle)
+					if secondaryName != "" {
+						ui.Text(secondaryName).Style(mutedStyle)
+					}
+					ui.Badge(proj.Source.Name()).Style(badgeMutedStyle)
+				})
+
+				ui.Row().Style(contentMetaRowStyle).Children(func() {
+					if proj.Author != "" {
+						ui.Text("作者：" + proj.Author).Style(captionStyle)
+					}
+					ui.Text("· " + formatDownloads(proj.Downloads) + " 次下载").Style(captionStyle)
+					if upd := formatRelativeTime(m.now(), proj.Updated); upd != "" {
+						ui.Text("· 更新于 " + upd).Style(captionStyle)
+					}
+				})
+
+				if proj.Summary != "" {
+					ui.Text(proj.Summary).Style(mutedStyle)
+				}
+
+				if len(proj.Categories) > 0 || len(proj.Loaders) > 0 {
+					ui.Row().Style(contentMetaRowStyle).Children(func() {
+						for _, cid := range proj.Categories {
+							catID := cid
+							ui.Badge(func() string {
+								if name, ok := categoryMap.Get()[catID]; ok {
+									return name
+								}
+								return catID
+							}).Style(contentTagBadgeStyle)
+						}
+						for _, ldr := range proj.Loaders {
+							ui.Badge(ldr.Name()).Style(contentLoaderBadgeStyle)
+						}
+					})
+				}
+			})
+
+			if proj.PageURL != "" {
+				pageURL := proj.PageURL
+				ui.Button("打开项目页").
+					Label("打开项目页").
+					OnClick(func() {
+						ui.Current().OpenURL(pageURL)
+					})
+			}
+		})
+	})
+
+	// Install target configuration card.
+	ui.Column().Style(cardStyle).Children(func() {
+		if t == content.Modpack {
+			ui.Text("安装设置").Style(cardTitleStyle)
+			ui.Column().Style(contentFieldStyle, s.Width(s.Fill)).Children(func() {
+				ui.Text("新实例名称").Style(contentFieldLabelStyle)
+				ui.TextInput(st.modpackInstanceName).
+					Placeholder("留空则使用整合包名称").
+					Label("整合包实例名称").
+					Style(s.Width(s.Fill))
+			})
+			ui.Text("整合包将作为新的独立游戏实例安装，自动下载对应的游戏版本与加载器。").Style(captionStyle)
+		} else {
+			ui.Text("安装目标").Style(cardTitleStyle)
+
+			hasInsts := ui.NewMemo(func() bool { return len(m.instances.Get()) > 0 })
+
+			ui.Show(func() bool { return !hasInsts.Get() }, func() {
+				ui.Row().Style(warningBannerStyle).Children(func() {
+					ui.Text("暂无可用游戏实例，请先在「原版游戏」中安装一个游戏版本。").Style(warningTextStyle, s.Grow(1))
+					ui.Button("前往安装游戏").OnClick(func() {
+						m.downloadTab.Set(DownloadTabGame)
+					})
+				})
+			})
+
+			ui.Show(hasInsts, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true), s.Align(s.End)).Children(func() {
+					// Target instance picker.
+					ui.Column().Style(contentFieldStyle, s.Grow(1), s.MinWidth(220)).Children(func() {
+						ui.Text("目标实例").Style(contentFieldLabelStyle)
+						instSel := ui.SelectBase(st.targetInstanceID)
+						instSel.Trigger.Label("目标实例").Style(selectTriggerStyle).Children(func() {
+							ui.Text(func() string {
+								insts := m.instances.Get()
+								if len(insts) == 0 {
+									return "暂无实例"
+								}
+								_, labelByID := instanceOptionLabels(insts)
+								if id := st.targetInstanceID.Get(); id != "" {
+									if lbl, ok := labelByID[id]; ok {
+										return lbl
+									}
+								}
+								return labelByID[insts[0].ID]
+							}).Style(s.SingleLine(true))
+							ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
+						})
+						instSel.Popup(func(panel ui.Element) {
+							panel.Style(selectPopupStyle)
+							insts := m.instances.Peek()
+							labels, _ := instanceOptionLabels(insts)
+							for i, in := range insts {
+								instID := in.ID
+								lbl := labels[i]
+								instSel.Item(instID).Label(lbl).Style(selectItemStyle).OnClick(func() {
+									st.targetInstanceID.Set(instID)
+									if t == content.Datapack {
+										m.fetchContentWorlds(t, instID)
+									}
+								}).Children(func() {
+									ui.Text(func() string {
+										if st.targetInstanceID.Get() == instID {
+											return "✓"
+										}
+										return ""
+									}).Style(s.Width(14), s.NoShrink(true))
+									ui.Text(lbl)
+								})
+							}
+						})
+					})
+
+					// Target world picker for Datapacks.
+					if t == content.Datapack {
+						ui.Column().Style(contentFieldStyle, s.Grow(1), s.MinWidth(220)).Children(func() {
+							ui.Text("目标存档").Style(contentFieldLabelStyle)
+							worldState := ui.NewMemo(func() string {
+								if st.worldsLoading.Get() {
+									return "loading"
+								}
+								if st.worldsErr.Get() != "" {
+									return "error"
+								}
+								if len(st.worlds.Get()) == 0 {
+									return "empty"
+								}
+								return "ready"
+							})
+							ui.DynamicOn(worldState.Get, func(ws string) {
+								switch ws {
+								case "loading":
+									ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinHeight(34)).Children(func() {
+										ui.Spinner().Label("正在读取存档")
+										ui.Text("正在读取存档列表…").Style(mutedStyle)
+									})
+								case "error":
+									ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+										ui.Text(func() string { return "读取存档失败：" + st.worldsErr.Get() }).Style(errorTextStyle, s.Grow(1))
+										ui.Button("重试").Label("重试读取存档").OnClick(func() {
+											m.fetchContentWorlds(t, st.targetInstanceID.Peek())
+										})
+									})
+								case "empty":
+									ui.Text("该实例暂无存档，请先进入游戏创建世界").Style(mutedStyle)
+								default:
+									wSel := ui.SelectBase(st.targetWorld)
+									wSel.Trigger.Label("目标存档").Style(selectTriggerStyle).Children(func() {
+										ui.Text(func() string {
+											if w := st.targetWorld.Get(); w != "" {
+												return w
+											}
+											ws := st.worlds.Get()
+											if len(ws) > 0 {
+												return ws[0]
+											}
+											return "请选择存档"
+										}).Style(s.SingleLine(true))
+										ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
+									})
+									wSel.Popup(func(panel ui.Element) {
+										panel.Style(selectPopupStyle)
+										for _, w := range st.worlds.Peek() {
+											worldName := w
+											wSel.Item(worldName).Label(worldName).Style(selectItemStyle).Children(func() {
+												ui.Text(func() string {
+													if st.targetWorld.Get() == worldName {
+														return "✓"
+													}
+													return ""
+												}).Style(s.Width(14), s.NoShrink(true))
+												ui.Text(worldName)
+											})
+										}
+									})
+								}
+							})
+						})
+					}
+				})
+
+				if t == content.Mod {
+					ui.Checkbox(st.withDependencies, "同时安装必需依赖").Label("同时安装必需依赖")
+				}
+			})
+		}
+
+		ui.Show(func() bool { return st.detailNotice.Get() != "" }, func() {
+			ui.Row().Style(errorBannerStyle).Children(func() {
+				ui.Text(st.detailNotice).Style(errorTextStyle)
+			})
+		})
+	})
+
+	// File version list (grouped by game version & loader).
+	filesState := ui.NewMemo(func() string {
+		if st.filesLoading.Get() {
+			return "loading"
+		}
+		if st.filesErr.Get() != "" {
+			return "error"
+		}
+		if len(st.files.Get()) == 0 {
+			return "empty"
+		}
+		return "ready"
+	})
+
+	groupedFiles := ui.NewMemoFunc(func() []contentFileGroup {
+		return groupContentFiles(st.files.Get())
+	}, nil)
+
+	canDownload := ui.NewMemo(func() bool {
+		if t == content.Modpack {
+			return true
+		}
+		if st.targetInstanceID.Get() == "" {
+			return false
+		}
+		if t == content.Datapack && st.targetWorld.Get() == "" {
+			return false
+		}
+		return true
+	})
+
+	ui.DynamicOn(filesState.Get, func(fs string) {
+		switch fs {
+		case "loading":
+			ui.Column().Style(contentStateCardStyle).Children(func() {
+				ui.Spinner().Label("正在获取文件列表")
+				ui.Text("正在获取文件版本列表…").Style(mutedStyle)
+			})
+		case "error":
+			ui.Column().Style(contentStateCardStyle).Children(func() {
+				ui.Text("获取文件列表失败").Style(cardTitleStyle, errorTextStyle)
+				ui.Text(st.filesErr).Style(mutedStyle)
+				ui.Button("重试").Label("重试获取文件").OnClick(func() {
+					m.fetchContentFiles(t, proj)
+				})
+			})
+		case "empty":
+			ui.Column().Style(contentStateCardStyle).Children(func() {
+				ui.Text("暂无可下载的文件").Style(cardTitleStyle)
+				ui.Text("该项目当前没有可用的发布文件。").Style(mutedStyle)
+			})
+		default:
+			groups := groupedFiles.Peek()
+			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+				for gi, g := range groups {
+					grp := g
+					expanded := ui.NewSignal(len(groups) <= 4 || gi < 3)
+
+					ui.Column().Style(contentFileGroupCardStyle).Children(func() {
+						var co *ui.CollapsibleParts
+						ui.Row().Style(loaderCardHeaderRowStyle).Children(func() {
+							co = ui.CollapsibleBase(expanded)
+							co.Trigger.Label(grp.Title).Style(loaderCardTriggerStyle).Children(func() {
+								ui.Text(grp.Title).Style(cardTitleStyle, s.Grow(1))
+								ui.Badge(fmt.Sprintf("%d 个文件", len(grp.Files))).Style(badgeMutedStyle)
+								ui.Icon(func() *ui.SVG {
+									if expanded.Get() {
+										return iconChevronDown
+									}
+									return iconChevronRight
+								}).Style(s.Width(14), s.Height(14), mutedStyle, s.NoShrink(true))
+							})
+						})
+
+						co.Panel(func(panel ui.Element) {
+							panel.Style(loaderCardPanelStyle)
+							for _, file := range grp.Files {
+								f := file
+								reqDeps := countRequiredDependencies(f.Dependencies)
+								published := ""
+								if !f.Published.IsZero() {
+									published = f.Published.Format("2006-01-02")
+								}
+								metaParts := []string{f.FileName}
+								if f.Size > 0 {
+									metaParts = append(metaParts, formatBytes(f.Size))
+								}
+								if published != "" {
+									metaParts = append(metaParts, published)
+								}
+
+								ui.Row().Style(contentFileRowStyle).Children(func() {
+									ui.Column().Style(s.Grow(1), s.Gap(3)).Children(func() {
+										ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+											ui.Text(cmp.Or(f.DisplayName, f.FileName)).Style(strongStyle)
+											chStyle := badgeSuccessStyle
+											if f.Channel == content.Beta {
+												chStyle = badgeWarningStyle
+											} else if f.Channel == content.Alpha {
+												chStyle = badgeDangerStyle
+											}
+											ui.Badge(contentChannelName(f.Channel)).Style(chStyle)
+											if reqDeps > 0 {
+												ui.Badge(fmt.Sprintf("含 %d 个必需依赖", reqDeps)).Style(contentTagBadgeStyle)
+											}
+										})
+										ui.Text(strings.Join(metaParts, " · ")).Style(captionStyle, s.SingleLine(true))
+									})
+
+									if f.URL == "" {
+										ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+											ui.Button("作者禁止第三方下载").
+												Label("不可下载 " + f.ID).
+												Disabled(true)
+											if proj.PageURL != "" {
+												url := proj.PageURL
+												ui.Button("前往项目页").OnClick(func() {
+													ui.Current().OpenURL(url)
+												})
+											}
+										})
+									} else if t == content.Modpack {
+										ui.PrimaryButton("安装").
+											Label("安装 " + f.ID).
+											Style(s.NoShrink(true)).
+											OnClick(func() {
+												m.installModpackFile(t, proj, f)
+											})
+									} else {
+										ui.PrimaryButton("下载").
+											Label("下载 " + f.ID).
+											Style(s.NoShrink(true)).
+											Disabled(func() bool { return !canDownload.Get() }).
+											OnClick(func() {
+												m.installContentFile(t, f)
+											})
+									}
+								})
+							}
+						})
+					})
+				}
+			})
+		}
+	})
+
+	// Bottom MCIM attribution.
+	ui.Row().Style(installAttributionStyle).Children(func() {
+		ui.Text(communitySourceAttribution).Style(captionStyle)
+	})
+}
+
+var _ = slices.Equal[[]string]

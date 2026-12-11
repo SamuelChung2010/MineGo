@@ -446,4 +446,155 @@ var (
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
 	)
+
+	// Task #53: community content search, list, and detail page styles (Palette-only).
+	contentFieldStyle = s.Of(
+		s.Gap(4),
+		s.MinWidth(140),
+	)
+
+	contentFieldLabelStyle = s.Of(
+		s.FontSize(12),
+		s.FontWeight(s.Medium),
+		s.TextColor(s.Palette.TextMuted),
+	)
+
+	contentVersionRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Gap(4),
+	)
+
+	contentVersionDropBtnStyle = s.Of(
+		s.MinHeight(34),
+		s.Padding(6, 10),
+		s.Radius(6),
+		s.NoShrink(true),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.FocusVisible(s.BorderColor(s.Palette.Focus)),
+	)
+
+	contentSelectPopupScrollStyle = s.Of(
+		s.Width(s.Fill),
+		s.MaxHeight(280),
+	)
+
+	contentCategoryChildItemStyle = s.Of(
+		selectItemStyle,
+		s.Padding(6, 10, 6, 22),
+	)
+
+	warningBannerStyle = s.Of(
+		s.Width(s.Fill),
+		s.Padding(10, 14),
+		s.Radius(8),
+		s.Align(s.Center),
+		s.Gap(8),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Warning),
+	)
+
+	warningTextStyle = s.TextColor(s.Palette.Warning)
+
+	contentRowCardStyle = s.Of(
+		s.Width(s.Fill),
+		s.Padding(12, 14),
+		s.Radius(10),
+		s.Gap(12),
+		s.Align(s.Start),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.FocusVisible(s.BorderColor(s.Palette.Focus)),
+	)
+
+	contentIconFrameStyle = s.Of(
+		s.Width(48),
+		s.Height(48),
+		s.NoShrink(true),
+		s.Radius(8),
+		s.Overflow(s.Clip),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+	)
+
+	contentDetailIconFrameStyle = s.Of(
+		contentIconFrameStyle,
+		s.Width(56),
+		s.Height(56),
+		s.Radius(10),
+	)
+
+	contentTagBadgeStyle = s.Of(
+		s.Background(s.Palette.Background),
+		s.TextColor(s.Palette.TextMuted),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+	)
+
+	contentLoaderBadgeStyle = s.Of(
+		s.Background(s.Palette.Selection),
+		s.TextColor(s.Palette.Text),
+	)
+
+	contentMetaRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Gap(6),
+		s.Wrap(true),
+	)
+
+	contentStateCardStyle = s.Of(
+		cardStyle,
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Padding(28, 20),
+		s.Gap(10),
+	)
+
+	contentLoadMoreRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Padding(8, 0),
+		s.Gap(10),
+	)
+
+	contentDetailHeaderStyle = s.Of(
+		cardStyle,
+		s.Padding(16, 18),
+		s.Gap(12),
+	)
+
+	contentFileGroupCardStyle = s.Of(
+		s.Width(s.Fill),
+		s.Radius(10),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.06)}),
+		s.Overflow(s.Clip),
+	)
+
+	contentFileRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Padding(10, 12),
+		s.Radius(8),
+		s.Gap(10),
+		s.Align(s.Center),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	)
 )
