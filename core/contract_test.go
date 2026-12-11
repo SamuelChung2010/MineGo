@@ -133,20 +133,6 @@ func TestWorldsExcludesRemovedInstance(t *testing.T) {
 	}
 }
 
-// InstallModpack still reports the task that will implement it.
-func TestInstallModpackNotImplementedYet(t *testing.T) {
-	s := newTestService(t)
-	rec := record(t, s)
-	id := s.InstallModpack(ModpackRequest{Path: "pack.mrpack", InstanceName: "我的包"})
-	end := rec.waitEnd(t, id)
-	if last := end[len(end)-1]; last.Kind != event.TaskFailed || last.Err == nil || last.Err.Code != CodeNotImplemented {
-		t.Errorf("InstallModpack ended with %+v, want %s", last, CodeNotImplemented)
-	}
-	if info := findTask(t, s, id); info.Name != "安装整合包 我的包" {
-		t.Errorf("task name %q", info.Name)
-	}
-}
-
 func TestIntegrationInstallGame(t *testing.T) {
 	for _, tc := range []struct {
 		kind modloader.Kind

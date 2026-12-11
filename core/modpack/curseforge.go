@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -39,11 +38,17 @@ const cfBatch = 500
 // maxResponse bounds an API answer.
 const maxResponse = 64 << 20
 
-// CurseForge class IDs and the directory their files go in; other classes
-// (mods, and anything unknown) go in mods/.
-var cfClassDirs = map[int]string{
-	12:   "resourcepacks",
-	6552: "shaderpacks",
+// cfClassDir is the directory a file of a project of CurseForge class
+// class goes in: resource packs and shaders have their own; mods, and any
+// class MineGo does not know, go in mods/.
+func cfClassDir(class int) string {
+	switch class {
+	case 12:
+		return "resourcepacks"
+	case 6552:
+		return "shaderpacks"
+	}
+	return "mods"
 }
 
 type cfFile struct {
@@ -59,11 +64,11 @@ type cfFile struct {
 }
 
 // Resolve turns refs into Files, each under mods/, resourcepacks/ or
-// shaderpacks/ by its project's class. A file whose download address the
-// API leaves out is fetched from CurseForge's CDN by its ID and name, as
-// other launchers do; its SHA-1 and size are still checked. Files the API
-// does not know, or with no usable name, fail Resolve with a
-// *MissingFilesError naming each of them.
+// shaderpacks/ by its project's class. Files that cannot be installed fail
+// Resolve with a *MissingFilesError naming each of them: files the API does
+// not know or gives for another project, and files with no download address
+// (their authors do not allow third-party downloads), no SHA-1 or no usable
+// name. Nothing is skipped silently and no address is made up.
 func (c CurseForgeAPI) Resolve(ctx context.Context, refs []CurseForgeRef) ([]File, error) {
 	if len(refs) == 0 {
 		return nil, nil
@@ -113,19 +118,12 @@ func (c CurseForgeAPI) Resolve(ctx context.Context, refs []CurseForgeRef) ([]Fil
 		if f.FileName != "" {
 			label += " (" + f.FileName + ")"
 		}
-		if strings.Contains(f.FileName, "/") || checkRel(f.FileName) != nil {
+		if f.ModID != r.ProjectID || f.DownloadURL == "" || strings.Contains(f.FileName, "/") || checkRel(f.FileName) != nil {
 			missing = append(missing, label)
 			continue
 		}
-		u := f.DownloadURL
-		if u == "" {
-			u = fmt.Sprintf("https://edge.forgecdn.net/files/%d/%d/%s", f.ID/1000, f.ID%1000, url.PathEscape(f.FileName))
-		}
-		dir := cfClassDirs[classes[r.ProjectID]]
-		if dir == "" {
-			dir = "mods"
-		}
-		file := File{Path: dir + "/" + f.FileName, URLs: []string{u}, Size: f.FileLength}
+		dir := cfClassDir(classes[r.ProjectID])
+		file := File{Path: dir + "/" + f.FileName, URLs: []string{f.DownloadURL}, Size: f.FileLength}
 		for _, h := range f.Hashes {
 			if h.Algo == 1 {
 				file.SHA1 = strings.ToLower(h.Value)

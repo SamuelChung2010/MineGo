@@ -1,23 +1,70 @@
 package core
 
 import (
+	"bytes"
+	"crypto/sha1"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
-	"github.com/SamuelChung2010/MineGo/core/modloader"
+	"github.com/SamuelChung2010/MineGo/core/content"
 )
+
+func sha512Hex(data []byte) string {
+	sum := sha512.Sum512(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func mrpack(t *testing.T, name, game string, deps map[string]string, files []any, extra map[string]string) []byte {
+	t.Helper()
+	d := map[string]string{"minecraft": game}
+	for k, v := range deps {
+		d[k] = v
+	}
+	data, err := json.Marshal(map[string]any{"formatVersion": 1, "game": "minecraft", "versionId": "1", "name": name, "dependencies": d, "files": files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]string{"modrinth.index.json": string(data)}
+	for k, v := range extra {
+		entries[k] = v
+	}
+	return zipBytes(t, entries)
+}
+
+func mrEntry(path, rawURL string, data []byte, client string) map[string]any {
+	return map[string]any{"path": path, "hashes": map[string]string{"sha1": sha1Hex(data), "sha512": sha512Hex(data)},
+		"env": map[string]string{"client": client, "server": "required"}, "downloads": []string{rawURL}, "fileSize": len(data)}
+}
+
+func writeFile(t *testing.T, name string, data []byte) string {
+	t.Helper()
+	if err := os.WriteFile(name, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func waitTask(t *testing.T, e *e2e, s *service, req ModpackRequest) error {
+	t.Helper()
+	return s.tasks.Wait(t.Context(), s.InstallModpack(req))
+}
 
 // TestIntegrationInstallModpack installs a Fabric .mrpack from a local file
 // against the fake world: client-only filtering, downloads under the pack's
-// own version, overrides with client-overrides winning, an isolated
-// instance named after the pack; then a pack with a wrong hash fails without
-// an instance and resumes in the same directory once fixed.
+// own ASCII version ID, overrides with client-overrides winning, an isolated
+// instance keeping the pack's name. A pack with a wrong hash fails without
+// an instance.
 func TestIntegrationInstallModpack(t *testing.T) {
 	e := newE2E(t)
 	e.settings(t)
@@ -35,65 +82,48 @@ func TestIntegrationInstallModpack(t *testing.T) {
 	e.w.write(t, profileURL.Host, profileURL.Path, profile)
 
 	mod := []byte("fake mod jar")
+	const modURL = "https://cdn.modrinth.com/data/abc/versions/1/mod.jar"
 	e.w.write(t, "cdn.modrinth.com", "/data/abc/versions/1/mod.jar", mod)
-	sum := sha512.Sum512(mod)
-	index := func(sha512 string) string {
-		data, _ := json.Marshal(map[string]any{
-			"formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": "测试 整合包",
-			"dependencies": map[string]string{"minecraft": game, "fabric-loader": loaderVersion},
-			"files": []any{
-				map[string]any{"path": "mods/mod.jar", "hashes": map[string]string{"sha1": sha1Hex(mod), "sha512": sha512},
-					"env": map[string]string{"client": "required", "server": "required"}, "downloads": []string{"https://cdn.modrinth.com/data/abc/versions/1/mod.jar"}, "fileSize": len(mod)},
-				map[string]any{"path": "mods/server-only.jar", "hashes": map[string]string{"sha1": sha1Hex([]byte("x"))},
-					"env": map[string]string{"client": "unsupported", "server": "required"}, "downloads": []string{"https://cdn.modrinth.com/data/abc/versions/1/server-only.jar"}, "fileSize": 1},
-			},
-		})
-		return string(data)
-	}
 	pack := filepath.Join(t.TempDir(), "pack.mrpack")
-	write := func(sha512 string) {
-		if err := os.WriteFile(pack, zipBytes(t, map[string]string{
-			"modrinth.index.json":           index(sha512),
+	build := func(modHash []byte) []byte {
+		entry := mrEntry("mods/mod.jar", modURL, modHash, "required")
+		entry["fileSize"] = len(mod)
+		return mrpack(t, "测试 整合包", game, map[string]string{"fabric-loader": loaderVersion}, []any{
+			entry,
+			mrEntry("mods/server-only.jar", "https://cdn.modrinth.com/data/abc/versions/1/server-only.jar", []byte("x"), "unsupported"),
+		}, map[string]string{
 			"overrides/config/a.txt":        "common",
 			"overrides/options.txt":         "lang:zh_cn",
 			"client-overrides/config/a.txt": "client",
-		}), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		})
 	}
 
-	// A wrong SHA-512 fails the install and saves no instance.
-	write(hex.EncodeToString(make([]byte, 64)))
-	if err := e.s.tasks.Wait(t.Context(), e.s.InstallModpack(ModpackRequest{Path: pack})); err == nil {
+	// A wrong hash fails the install and saves no instance.
+	writeFile(t, pack, build([]byte("other content")))
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: pack}); err == nil {
 		t.Fatal("install with a wrong hash succeeded")
 	}
 	if list, _ := e.s.Instances(t.Context()); len(list) != 0 {
 		t.Fatalf("failed install saved instances %v", list)
 	}
-	dir := filepath.Join(e.root, "versions", "测试 整合包")
-	if _, err := os.Stat(filepath.Join(dir, ".incomplete")); err != nil {
-		t.Fatalf("failed install left no incomplete marker: %v", err)
-	}
 
-	// A different file under the same name takes a new directory; the
-	// same file resumes. Fix the hash: now it is a different file.
-	write(hex.EncodeToString(sum[:]))
-	if err := e.s.tasks.Wait(t.Context(), e.s.InstallModpack(ModpackRequest{Path: pack})); err != nil {
+	// Fixed, it is a different file: it takes the next ID.
+	writeFile(t, pack, build(mod))
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: pack}); err != nil {
 		t.Fatal(err)
 	}
-	id := "测试 整合包-2"
-	dir = filepath.Join(e.root, "versions", id)
+	const id = "modpack-2"
+	dir := filepath.Join(e.root, "versions", id)
 	for name, want := range map[string]string{"mods/mod.jar": string(mod), "config/a.txt": "client", "options.txt": "lang:zh_cn"} {
 		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil || string(got) != want {
 			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "mods", "server-only.jar")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("server-only file installed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".incomplete")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("incomplete marker left: %v", err)
+	for _, name := range []string{"mods/server-only.jar", ".incomplete", modpackMarker} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: %v, want it absent", name, err)
+		}
 	}
 	var v struct{ ID, InheritsFrom string }
 	readJSON(t, filepath.Join(dir, id+".json"), &v)
@@ -104,53 +134,212 @@ func TestIntegrationInstallModpack(t *testing.T) {
 	if err != nil || !in.Isolated || in.VersionID != id || in.Name != "测试 整合包" {
 		t.Fatalf("instance %+v, %v", in, err)
 	}
-	if loaderID := modloader.VersionID(game, modloader.Version{Loader: modloader.Fabric, Version: loaderVersion}); loaderID == id {
-		t.Fatal("pack took the loader's version ID")
-	}
 
-	// Installing the same file again resumes nothing (it finished): a new
-	// instance with a new name.
-	if err := e.s.tasks.Wait(t.Context(), e.s.InstallModpack(ModpackRequest{Path: pack, InstanceName: "第二个"})); err != nil {
+	// The same file again is a new instance, under the name asked for.
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: pack, InstanceName: "第二个"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.instances.Get(t.Context(), "第二个"); err != nil {
-		t.Fatalf("second instance: %v", err)
+	if in, err := e.s.instances.Get(t.Context(), "modpack-3"); err != nil || in.Name != "第二个" {
+		t.Fatalf("second instance %+v: %v", in, err)
 	}
 }
 
-// TestInstallModpackResume: a pack that failed resumes in its directory when
-// the same file is installed again.
+// A pack that failed resumes in its directory when the same file is
+// installed again, even after the loader install finished but before the
+// instance was saved.
 func TestInstallModpackResume(t *testing.T) {
 	e := newE2E(t)
 	e.settings(t)
 	game := e.w.release.ID
-	mod := []byte("late mod")
-	sum := sha512.Sum512(mod)
-	data, _ := json.Marshal(map[string]any{
-		"formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Vanilla Pack",
-		"dependencies": map[string]string{"minecraft": game},
-		"files": []any{map[string]any{"path": "resourcepacks/r.zip", "hashes": map[string]string{"sha512": hex.EncodeToString(sum[:])},
-			"downloads": []string{"https://cdn.modrinth.com/data/r/r.zip"}, "fileSize": len(mod)}},
-	})
-	pack := filepath.Join(t.TempDir(), "v.mrpack")
-	if err := os.WriteFile(pack, zipBytes(t, map[string]string{"modrinth.index.json": string(data)}), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.s.tasks.Wait(t.Context(), e.s.InstallModpack(ModpackRequest{Path: pack})); err == nil {
+	res := []byte("late resource pack")
+	pack := writeFile(t, filepath.Join(t.TempDir(), "v.mrpack"), mrpack(t, "Vanilla Pack", game, nil,
+		[]any{mrEntry("resourcepacks/r.zip", "https://cdn.modrinth.com/data/r/r.zip", res, "required")}, nil))
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: pack}); err == nil {
 		t.Fatal("install with a missing file succeeded")
 	}
-	e.w.write(t, "cdn.modrinth.com", "/data/r/r.zip", mod)
-	if err := e.s.tasks.Wait(t.Context(), e.s.InstallModpack(ModpackRequest{Path: pack})); err != nil {
+	e.w.write(t, "cdn.modrinth.com", "/data/r/r.zip", res)
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: pack}); err != nil {
 		t.Fatal(err)
 	}
-	in, err := e.s.instances.Get(t.Context(), "Vanilla Pack")
-	if err != nil || in.VersionID != "Vanilla Pack" {
+	in, err := e.s.instances.Get(t.Context(), "Vanilla-Pack")
+	if err != nil || in.VersionID != "Vanilla-Pack" || in.Name != "Vanilla Pack" {
 		t.Fatalf("resumed instance %+v, %v", in, err)
 	}
-	if _, err := os.Stat(filepath.Join(e.root, "versions", "Vanilla Pack", "resourcepacks", "r.zip")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.root, "versions", "Vanilla-Pack", "resourcepacks", "r.zip")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(e.root, "versions", "Vanilla Pack-2")); !errors.Is(err, os.ErrNotExist) {
+
+	// Lose the instance record after the version completed: the marker
+	// still names the file, so the install resumes there.
+	if err := e.s.instances.Delete(t.Context(), "Vanilla-Pack"); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha1Hex(mustRead(t, pack))
+	writeFile(t, filepath.Join(e.root, "versions", "Vanilla-Pack", modpackMarker), []byte(digest))
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: pack}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.instances.Get(t.Context(), "Vanilla-Pack"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "versions", "Vanilla-Pack-2")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("resume took a new directory: %v", err)
+	}
+}
+
+func mustRead(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// The pack's files and overrides may not replace the installer's markers,
+// and a link at versions/<ID> stops the install before anything is written
+// through it.
+func TestInstallModpackUnsafe(t *testing.T) {
+	e := newE2E(t)
+	e.settings(t)
+	game := e.w.release.ID
+	pack := writeFile(t, filepath.Join(t.TempDir(), "m.mrpack"), mrpack(t, "Marker", game, nil, nil,
+		map[string]string{"overrides/.minego-modpack": "x"}))
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: pack}); err == nil || !strings.Contains(err.Error(), "installer's own file") {
+		t.Fatalf("override of the marker: %v", err)
+	}
+
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(e.root, "versions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(e.root, "versions", "Linked")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	pack = writeFile(t, filepath.Join(t.TempDir(), "l.mrpack"), mrpack(t, "Linked", game, nil, nil,
+		map[string]string{"overrides/a.txt": "x"}))
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: pack}); err == nil {
+		t.Fatal("installed through a linked version directory")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("wrote outside the game root: %v", entries)
+	}
+}
+
+// cfForgeTransport answers MCIM's CurseForge API and Forge's installer, and
+// sends everything else to the fake world.
+type cfForgeTransport struct {
+	next      http.RoundTripper
+	installer []byte
+	mod       []byte
+	mu        sync.Mutex
+	posts     []string
+}
+
+func (c *cfForgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var body []byte
+	switch {
+	case req.Method == http.MethodPost && req.URL.Host == "mod.mcimirror.top":
+		c.mu.Lock()
+		c.posts = append(c.posts, req.URL.Path)
+		c.mu.Unlock()
+		switch req.URL.Path {
+		case "/curseforge/v1/mods/files":
+			body = []byte(fmt.Sprintf(`{"data":[{"id":4567890,"modId":238222,"fileName":"jei.jar","fileLength":%d,"downloadUrl":"https://edge.forgecdn.net/files/4567/890/jei.jar","hashes":[{"value":"%s","algo":1}]}]}`, len(c.mod), sha1Hex(c.mod)))
+		case "/curseforge/v1/mods":
+			body = []byte(`{"data":[{"id":238222,"classId":6}]}`)
+		default:
+			return nil, fmt.Errorf("unexpected POST %s", req.URL)
+		}
+	case strings.HasSuffix(req.URL.Path, "-installer.jar.sha1"):
+		body = []byte(fmt.Sprintf("%x", sha1.Sum(c.installer)))
+	case strings.HasSuffix(req.URL.Path, "-installer.jar"):
+		body = c.installer
+	default:
+		return c.next.RoundTrip(req)
+	}
+	res := &http.Response{StatusCode: 200, Header: make(http.Header), ContentLength: int64(len(body)), Body: http.NoBody, Request: req}
+	if req.Method != http.MethodHead {
+		res.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	return res, nil
+}
+
+// TestIntegrationInstallCurseForgeForge installs a CurseForge pack with a
+// Forge loader and a name loaders would refuse as a version ID: files come
+// from MCIM's API, Forge installs under the pack's ASCII ID.
+func TestIntegrationInstallCurseForgeForge(t *testing.T) {
+	e := newE2E(t)
+	e.settings(t)
+	game := e.w.release.ID
+	mod := []byte("jei jar")
+	e.w.write(t, "edge.forgecdn.net", "/files/4567/890/jei.jar", mod)
+	tr := &cfForgeTransport{next: e.w.client.Transport, mod: mod, installer: zipBytes(t, map[string]string{
+		"install_profile.json": `{}`, "version.json": `{"mainClass":"test.Loader"}`,
+	})}
+	deps := e.deps
+	deps.HTTP = &http.Client{Transport: tr}
+	s, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"manifestType":"minecraftModpack","manifestVersion":1,"name":"Sky Factory 测试","version":"1","overrides":"overrides",
+		"minecraft":{"version":%q,"modLoaders":[{"id":"forge-1.0.0","primary":true}]},
+		"files":[{"projectID":238222,"fileID":4567890,"required":true}]}`, game)
+	pack := writeFile(t, filepath.Join(t.TempDir(), "cf.zip"), zipBytes(t, map[string]string{"manifest.json": manifest, "overrides/config/jei.toml": "x"}))
+	if err := waitTask(t, e, s, ModpackRequest{Path: pack}); err != nil {
+		t.Fatal(err)
+	}
+	const id = "Sky-Factory"
+	dir := filepath.Join(e.root, "versions", id)
+	if got, err := os.ReadFile(filepath.Join(dir, "mods", "jei.jar")); err != nil || !bytes.Equal(got, mod) {
+		t.Fatalf("mod %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config", "jei.toml")); err != nil {
+		t.Fatal(err)
+	}
+	var v struct{ ID, InheritsFrom, MainClass string }
+	readJSON(t, filepath.Join(dir, id+".json"), &v)
+	if v.ID != id || v.InheritsFrom != game || v.MainClass != "test.Loader" {
+		t.Fatalf("version JSON %+v", v)
+	}
+	if in, err := s.instances.Get(t.Context(), id); err != nil || in.Name != "Sky Factory 测试" || !in.Isolated {
+		t.Fatalf("instance %+v %v", in, err)
+	}
+	if strings.Join(tr.posts, ",") != "/curseforge/v1/mods/files,/curseforge/v1/mods" {
+		t.Fatalf("MCIM requests %v", tr.posts)
+	}
+}
+
+// TestIntegrationInstallModpackFromSource downloads a Modrinth pack by
+// project and file ID through MCIM, then installs it.
+func TestIntegrationInstallModpackFromSource(t *testing.T) {
+	e := newE2E(t)
+	e.settings(t)
+	game := e.w.release.ID
+	data := mrpack(t, "Online", game, nil, nil, map[string]string{"overrides/options.txt": "x"})
+	e.w.write(t, "cdn.modrinth.com", "/data/PACK0001/versions/VER00001/online.mrpack", data)
+	versions, err := json.Marshal([]any{map[string]any{
+		"id": "VER00001", "project_id": "PACK0001", "name": "Online 1", "version_number": "1", "game_versions": []string{game},
+		"version_type": "release", "loaders": []string{"minecraft"}, "date_published": "2026-12-01T00:00:00Z",
+		"files": []any{map[string]any{"hashes": map[string]string{"sha1": sha1Hex(data), "sha512": sha512Hex(data)},
+			"url": "https://cdn.modrinth.com/data/PACK0001/versions/VER00001/online.mrpack", "filename": "online.mrpack", "primary": true, "size": len(data)}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, _ := url.Parse(content.ModrinthMCIMAPI + "/project/PACK0001/version")
+	e.w.write(t, api.Host, api.Path, versions)
+	if err := waitTask(t, e, e.s, ModpackRequest{Source: content.Modrinth, ProjectID: "PACK0001", FileID: "VER00001"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "versions", "Online", "options.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := e.s.instances.Get(t.Context(), "Online"); err != nil || in.Name != "Online" {
+		t.Fatalf("instance %+v %v", in, err)
+	}
+	if err := waitTask(t, e, e.s, ModpackRequest{Source: content.Modrinth, ProjectID: "PACK0001", FileID: "missing"}); err == nil {
+		t.Fatal("installed a file the project does not have")
 	}
 }

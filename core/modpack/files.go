@@ -3,11 +3,11 @@ package modpack
 import (
 	"archive/zip"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -42,12 +42,20 @@ func Target(dir, rel string) (string, error) {
 
 // ExtractOverrides unpacks the archive directories named by overrides (in
 // order, a later one replacing an earlier one's files) from the modpack at
-// archive into dir, and returns how many files it wrote. Each file is written
-// through an os.Root on dir, so neither its name nor a link already in dir
-// can take it outside; an entry with an unsafe name or that is a link fails
-// the call with ErrUnsafePath. A file is written under a temporary name and
-// renamed into place, so an interrupted unpack can simply run again.
-func ExtractOverrides(ctx context.Context, archive, dir string, overrides []string) (int, error) {
+// archive into dir, and returns how many files it wrote. dir must already be
+// checked by the caller (see Target): it is created if missing.
+//
+// Every write goes through an os.Root on dir, so nothing can land outside
+// it, and every directory on the way to a file, and the file itself, is
+// refused when it is already a symbolic link, even one that points inside
+// dir. An entry with an unsafe name, an entry that is not a regular file or
+// a directory, and an entry whose first path segment is one of reserved
+// (compared without case: the installer's own files) fail the call with
+// ErrUnsafePath. Each file is written to a new temporary file created
+// exclusively next to it and renamed into place, so an existing file, or a
+// file hard-linked to it, is never truncated, and an interrupted unpack can
+// simply run again.
+func ExtractOverrides(ctx context.Context, archive, dir string, overrides, reserved []string) (int, error) {
 	z, err := zip.OpenReader(archive)
 	if err != nil {
 		return 0, fmt.Errorf("modpack: open %q: %w", filepath.Base(archive), err)
@@ -63,7 +71,7 @@ func ExtractOverrides(ctx context.Context, archive, dir string, overrides []stri
 	defer root.Close()
 	n := 0
 	for _, prefix := range overrides {
-		prefix = strings.Trim(prefix, "/") + "/"
+		prefix = strings.TrimSuffix(prefix, "/") + "/"
 		for _, f := range z.File {
 			if err := ctx.Err(); err != nil {
 				return n, err
@@ -74,21 +82,25 @@ func ExtractOverrides(ctx context.Context, archive, dir string, overrides []stri
 			if !ok || rel == "" {
 				continue
 			}
-			if strings.HasSuffix(rel, "/") {
-				rel = strings.TrimSuffix(rel, "/")
-				if err := checkRel(rel); err != nil {
-					return n, err
-				}
-				if err := root.MkdirAll(filepath.FromSlash(rel), 0o755); err != nil {
-					return n, fmt.Errorf("modpack: create %q: %w", rel, err)
-				}
-				continue
-			}
+			isDir := strings.HasSuffix(rel, "/")
+			rel = strings.TrimSuffix(rel, "/")
 			if err := checkRel(rel); err != nil {
 				return n, err
 			}
-			if !f.Mode().IsRegular() {
+			first, _, _ := strings.Cut(rel, "/")
+			for _, r := range reserved {
+				if strings.EqualFold(first, r) {
+					return n, fmt.Errorf("%w: %q is the installer's own file", ErrUnsafePath, rel)
+				}
+			}
+			if f.Mode()&os.ModeSymlink != 0 || !isDir && !f.Mode().IsRegular() {
 				return n, fmt.Errorf("%w: %q is not a regular file", ErrUnsafePath, f.Name)
+			}
+			if err := mkdirNoLinks(root, rel, isDir); err != nil {
+				return n, err
+			}
+			if isDir {
+				continue
 			}
 			if err := extractFile(root, f, rel); err != nil {
 				return n, err
@@ -99,20 +111,51 @@ func ExtractOverrides(ctx context.Context, archive, dir string, overrides []stri
 	return n, nil
 }
 
-func extractFile(root *os.Root, f *zip.File, rel string) error {
-	if d := path.Dir(rel); d != "." {
-		if err := root.MkdirAll(filepath.FromSlash(d), 0o755); err != nil {
-			return fmt.Errorf("modpack: create %q: %w", d, err)
+// mkdirNoLinks creates the directories of rel under root (rel itself too
+// when isDir), refusing any of them, and rel itself, that is a link.
+func mkdirNoLinks(root *os.Root, rel string, isDir bool) error {
+	segs := strings.Split(rel, "/")
+	for i := range segs {
+		p := filepath.FromSlash(strings.Join(segs[:i+1], "/"))
+		last := i == len(segs)-1
+		info, err := root.Lstat(p)
+		switch {
+		case err == nil && info.Mode()&os.ModeSymlink != 0:
+			return fmt.Errorf("%w: %q is a symbolic link", ErrUnsafePath, p)
+		case err == nil && !info.IsDir() && (!last || isDir):
+			return fmt.Errorf("modpack: %q is not a directory", p)
+		case err == nil && info.IsDir() && last && !isDir:
+			return fmt.Errorf("modpack: %q is a directory", p)
+		case errors.Is(err, os.ErrNotExist):
+			if last && !isDir {
+				return nil
+			}
+			if err := root.Mkdir(p, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("modpack: create %q: %w", p, err)
+			}
+		case err != nil:
+			return err
 		}
 	}
+	return nil
+}
+
+func extractFile(root *os.Root, f *zip.File, rel string) error {
 	r, err := f.Open()
 	if err != nil {
 		return fmt.Errorf("modpack: read %q: %w", f.Name, err)
 	}
 	defer r.Close()
 	name := filepath.FromSlash(rel)
-	tmp := name + ".minego-part"
-	w, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	var w *os.File
+	var tmp string
+	for range 10 {
+		tmp = name + ".minego-" + rand.Text()[:12]
+		w, err = root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if !errors.Is(err, os.ErrExist) {
+			break
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("modpack: write %q: %w", rel, err)
 	}
@@ -131,24 +174,29 @@ func extractFile(root *os.Root, f *zip.File, rel string) error {
 	return nil
 }
 
-// DirName turns a pack's name into a version directory name that every
-// platform accepts: characters Windows forbids become "_", leading and
-// trailing dots and spaces go, a reserved device name gets a "_", and the
-// result is at most 64 characters. An empty result is "modpack".
-func DirName(name string) string {
+// VersionName turns a pack's name into the ID its version is installed
+// under. Loaders accept only ASCII letters, digits and ".-_+" in a version
+// ID (Forge's and NeoForge's installers among them), so every other run of
+// characters becomes one "-"; dots, dashes and underscores at either end go,
+// the result is at most 48 characters, a Windows device name gets a "_", and
+// an empty result is "modpack". The instance keeps the pack's own name.
+func VersionName(name string) string {
 	var b strings.Builder
-	n := 0
-	for _, r := range strings.TrimSpace(name) {
-		if n == 64 {
-			break
+	dash := false
+	for _, r := range name {
+		if r < 0x80 && (r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || strings.ContainsRune("._+", r)) {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash {
+			b.WriteByte('-')
+			dash = true
 		}
-		if r < 0x20 || r == 0x7f || strings.ContainsRune(`<>:"/\|?*`, r) {
-			r = '_'
-		}
-		b.WriteRune(r)
-		n++
 	}
-	s := strings.Trim(b.String(), ". ")
+	s := b.String()
+	if len(s) > 48 {
+		s = s[:48]
+	}
+	s = strings.Trim(s, ".-_+")
 	if s == "" {
 		return "modpack"
 	}

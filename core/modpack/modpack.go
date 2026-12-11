@@ -36,7 +36,6 @@ import (
 	"io"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/modloader"
@@ -79,9 +78,11 @@ type File struct {
 	Path string
 	// URLs are the sources, tried in order.
 	URLs []string
-	// Size is 0 when unknown.
+	// Size is the size in bytes. A CurseForge file may give 0 for unknown;
+	// an .mrpack file always has one.
 	Size int64
-	// SHA1 and SHA512 are lower-case hex; at least one is set.
+	// SHA1 is lower-case hex and always set; SHA512 is set for .mrpack
+	// files.
 	SHA1, SHA512 string
 }
 
@@ -159,23 +160,25 @@ type mrIndex struct {
 			Client string `json:"client"`
 		} `json:"env"`
 		Downloads []string `json:"downloads"`
-		FileSize  int64    `json:"fileSize"`
+		FileSize  *int64   `json:"fileSize"`
 	} `json:"files"`
 	Dependencies map[string]string `json:"dependencies"`
 }
 
-// mrLoaders maps .mrpack dependency keys to loaders.
-var mrLoaders = map[string]modloader.Kind{
-	"fabric-loader": modloader.Fabric,
-	"quilt-loader":  modloader.Quilt,
-	"forge":         modloader.Forge,
-	"neoforge":      modloader.NeoForge,
+// mrLoader maps an .mrpack dependency key to its loader.
+func mrLoader(key string) (modloader.Kind, bool) {
+	switch key {
+	case "fabric-loader":
+		return modloader.Fabric, true
+	case "quilt-loader":
+		return modloader.Quilt, true
+	case "forge":
+		return modloader.Forge, true
+	case "neoforge":
+		return modloader.NeoForge, true
+	}
+	return modloader.Vanilla, false
 }
-
-var (
-	sha1Hex   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	sha512Hex = regexp.MustCompile(`^[0-9a-f]{128}$`)
-)
 
 func parseModrinth(data []byte) (*Pack, error) {
 	var idx mrIndex
@@ -196,7 +199,7 @@ func parseModrinth(data []byte) (*Pack, error) {
 			p.GameVersion = value
 			continue
 		}
-		kind, ok := mrLoaders[key]
+		kind, ok := mrLoader(key)
 		if !ok {
 			return nil, fmt.Errorf("modpack: unknown dependency %q", key)
 		}
@@ -212,12 +215,20 @@ func parseModrinth(data []byte) (*Pack, error) {
 		if f.Env != nil && f.Env.Client == "unsupported" {
 			continue
 		}
+		// The format requires both hashes and the size (Modrinth's .mrpack
+		// specification); a missing size is not "unknown".
+		if f.FileSize == nil {
+			return nil, fmt.Errorf("modpack: %q has no fileSize", f.Path)
+		}
 		file := File{
 			Path:   f.Path,
 			URLs:   f.Downloads,
-			Size:   f.FileSize,
+			Size:   *f.FileSize,
 			SHA1:   strings.ToLower(f.Hashes["sha1"]),
 			SHA512: strings.ToLower(f.Hashes["sha512"]),
+		}
+		if !isHex(file.SHA512, 128) {
+			return nil, fmt.Errorf("modpack: %q has no valid SHA-512", f.Path)
 		}
 		if err := checkFile(file); err != nil {
 			return nil, err
@@ -231,8 +242,9 @@ func parseModrinth(data []byte) (*Pack, error) {
 }
 
 type cfManifest struct {
-	ManifestType string `json:"manifestType"`
-	Minecraft    struct {
+	ManifestType    string `json:"manifestType"`
+	ManifestVersion *int   `json:"manifestVersion"`
+	Minecraft       struct {
 		Version    string `json:"version"`
 		ModLoaders []struct {
 			ID      string `json:"id"`
@@ -249,15 +261,23 @@ type cfManifest struct {
 	} `json:"files"`
 }
 
-// cfLoaders maps manifest.json loader ID prefixes to loaders.
-var cfLoaders = []struct {
-	prefix string
-	kind   modloader.Kind
-}{
-	{"neoforge-", modloader.NeoForge},
-	{"forge-", modloader.Forge},
-	{"fabric-", modloader.Fabric},
-	{"quilt-", modloader.Quilt},
+// cfLoader maps a manifest.json loader ID ("forge-47.3.0") to its loader
+// and version.
+func cfLoader(id string) (modloader.Kind, string, bool) {
+	for _, l := range [...]struct {
+		prefix string
+		kind   modloader.Kind
+	}{
+		{"neoforge-", modloader.NeoForge},
+		{"forge-", modloader.Forge},
+		{"fabric-", modloader.Fabric},
+		{"quilt-", modloader.Quilt},
+	} {
+		if v, ok := strings.CutPrefix(id, l.prefix); ok && v != "" {
+			return l.kind, v, true
+		}
+	}
+	return modloader.Vanilla, "", false
 }
 
 func parseCurseForge(data []byte) (*Pack, error) {
@@ -268,10 +288,14 @@ func parseCurseForge(data []byte) (*Pack, error) {
 	if m.ManifestType != "" && m.ManifestType != "minecraftModpack" {
 		return nil, fmt.Errorf("modpack: unsupported manifest type %q", m.ManifestType)
 	}
+	if m.ManifestVersion != nil && *m.ManifestVersion != 1 {
+		return nil, fmt.Errorf("modpack: unsupported manifestVersion %d", *m.ManifestVersion)
+	}
 	if m.Minecraft.Version == "" {
 		return nil, errors.New("modpack: manifest.json names no Minecraft version")
 	}
-	overrides := cmp.Or(strings.Trim(m.Overrides, "/"), "overrides")
+	// Check the name as given: only a trailing "/" is dropped.
+	overrides := cmp.Or(strings.TrimSuffix(m.Overrides, "/"), "overrides")
 	if err := checkRel(overrides); err != nil {
 		return nil, err
 	}
@@ -290,16 +314,11 @@ func parseCurseForge(data []byte) (*Pack, error) {
 		}
 	}
 	if pick >= 0 {
-		id := loaders[pick].ID
-		for _, l := range cfLoaders {
-			if v, ok := strings.CutPrefix(id, l.prefix); ok && v != "" {
-				p.Loader, p.LoaderVersion = l.kind, v
-				break
-			}
+		kind, version, ok := cfLoader(loaders[pick].ID)
+		if !ok {
+			return nil, fmt.Errorf("modpack: unknown loader %q", loaders[pick].ID)
 		}
-		if p.Loader == modloader.Vanilla {
-			return nil, fmt.Errorf("modpack: unknown loader %q", id)
-		}
+		p.Loader, p.LoaderVersion = kind, version
 	}
 	for _, f := range m.Files {
 		if f.Required != nil && !*f.Required {
@@ -313,15 +332,31 @@ func parseCurseForge(data []byte) (*Pack, error) {
 	return p, nil
 }
 
+// isHex reports whether s is n lower-case hex digits.
+func isHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// checkFile checks what every pack file needs: a safe path, a SHA-1 (both
+// formats give one), a well-formed SHA-512 when there is one, a size that is
+// not negative, and HTTPS downloads only.
 func checkFile(f File) error {
 	if err := checkRel(f.Path); err != nil {
 		return err
 	}
-	if f.SHA1 == "" && f.SHA512 == "" {
-		return fmt.Errorf("modpack: %q has no SHA-1 or SHA-512", f.Path)
+	if !isHex(f.SHA1, 40) {
+		return fmt.Errorf("modpack: %q has no valid SHA-1", f.Path)
 	}
-	if f.SHA1 != "" && !sha1Hex.MatchString(f.SHA1) || f.SHA512 != "" && !sha512Hex.MatchString(f.SHA512) {
-		return fmt.Errorf("modpack: %q has a malformed hash", f.Path)
+	if f.SHA512 != "" && !isHex(f.SHA512, 128) {
+		return fmt.Errorf("modpack: %q has a malformed SHA-512", f.Path)
 	}
 	if f.Size < 0 {
 		return fmt.Errorf("modpack: %q has a negative size", f.Path)
@@ -330,8 +365,8 @@ func checkFile(f File) error {
 		return fmt.Errorf("modpack: %q has no download", f.Path)
 	}
 	for _, u := range f.URLs {
-		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-			return fmt.Errorf("modpack: %q has a download that is not HTTP(S)", f.Path)
+		if !strings.HasPrefix(u, "https://") {
+			return fmt.Errorf("modpack: %q has a download that is not HTTPS", f.Path)
 		}
 	}
 	return nil
