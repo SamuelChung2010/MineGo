@@ -32,6 +32,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/internal/gui"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
 	"github.com/SamuelChung2010/MineGo/internal/mygoadapter"
+	"github.com/SamuelChung2010/MineGo/internal/version"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -102,7 +103,7 @@ func openCore(fake bool, configDir, cacheDir func() (string, error)) (core.API, 
 			return nil, "", nil, fmt.Errorf("finding MineGo's directories: %w", err)
 		}
 	}
-	api, err := core.New(core.Deps{Platform: platform.Current(), Paths: paths, Proxy: mygoadapter.SystemProxy})
+	api, err := core.New(core.Deps{Platform: platform.Current(), Paths: paths, Proxy: mygoadapter.SystemProxy, LauncherVersion: version.Launcher})
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("starting MineGo Core: %w", err)
 	}

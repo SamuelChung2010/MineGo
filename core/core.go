@@ -24,10 +24,12 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/modloader"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
@@ -35,7 +37,8 @@ import (
 )
 
 // API is what a front end can ask of Core. Methods are safe for concurrent
-// use and never block on long work: Install and Launch start tasks.
+// use and never block on long work: Install, InstallGame, InstallContent,
+// InstallModpack and Launch start tasks.
 type API interface {
 	// Subscribe streams Core's events (see package event).
 	Subscribe(opts event.SubscribeOptions) event.Subscription
@@ -46,18 +49,111 @@ type API interface {
 
 	// Versions lists installable versions (manifest) and installed ones.
 	Versions(ctx context.Context) (*VersionList, error)
-	// Install starts installing a version (and its Java runtime).
+	// Install starts installing a version (and its Java runtime). It is the
+	// vanilla shorthand of InstallGame, except that it creates no instance.
 	Install(versionID string) task.ID
+	// LoaderVersions lists the builds of a mod loader for gameVersion,
+	// newest first. It is empty, with no error, when the loader does not
+	// support gameVersion; loader must be one of modloader.Kinds().
+	LoaderVersions(ctx context.Context, loader modloader.Kind, gameVersion string) ([]modloader.Version, error)
+	// InstallGame starts installing a game version with an optional mod
+	// loader, then makes sure an instance of it exists (see InstallRequest).
+	InstallGame(req InstallRequest) task.ID
 	// Launch starts an instance: ensure Java, verify files, start the game.
 	Launch(instanceID string) task.ID
 
 	Instances(ctx context.Context) ([]instance.Instance, error)
 	SaveInstance(ctx context.Context, in instance.Instance) error
+	// Worlds lists an instance's saves, the directory names under its game
+	// directory's saves/, most recently played first. A data pack is
+	// installed into one of them.
+	Worlds(ctx context.Context, instanceID string) ([]string, error)
 
 	JavaRuntimes(ctx context.Context) ([]java.Runtime, error)
 
 	Settings() (settings.Settings, error)
 	SaveSettings(s settings.Settings) error
+
+	// SearchContent searches mods, modpacks, data packs, resource packs and
+	// shaders (package content). With content.AllSources it still answers
+	// when one source fails, naming it in SearchResult.Failed.
+	SearchContent(ctx context.Context, q content.Query) (*content.SearchResult, error)
+	// ContentCategories lists the categories a search of project type t can
+	// filter by: each top-level category followed by its children, in the
+	// order front ends show them.
+	ContentCategories(ctx context.Context, t content.ProjectType) ([]content.Category, error)
+	// ContentFiles lists the files of a project, newest first. t is the
+	// project's type, as its content.Project gives it: it decides which
+	// filters apply. An empty gameVersion and modloader.Vanilla mean any.
+	ContentFiles(ctx context.Context, source content.Source, t content.ProjectType, projectID, gameVersion string, loader modloader.Kind) ([]content.File, error)
+	// Image returns the bytes of an image such as a project icon. Core
+	// fetches it with its own HTTP client, keeps it in a disk cache under
+	// Paths.Cache and caps its size: front ends never use the network.
+	Image(ctx context.Context, url string) ([]byte, error)
+	// InstallContent starts installing a file into an instance (see
+	// ContentRequest).
+	InstallContent(req ContentRequest) task.ID
+	// InstallModpack starts installing a modpack as a new instance (see
+	// ModpackRequest).
+	InstallModpack(req ModpackRequest) task.ID
+}
+
+// InstallRequest is what InstallGame installs.
+//
+// The version is installed under modloader.VersionID(GameVersion, ...) (the
+// game version itself for vanilla). When the install succeeds, InstallGame
+// keeps an instance that already uses that version; otherwise it creates an
+// isolated one with the version ID as its ID (with a "-2", "-3"… suffix when
+// that ID is taken) and InstanceName as its name. Isolated instances of one
+// version share its game directory, versions/<version ID>/.
+type InstallRequest struct {
+	// GameVersion is the vanilla version, e.g. "1.20.1".
+	GameVersion string `json:"gameVersion"`
+	// Loader is the mod loader to add; modloader.Vanilla installs the game
+	// alone.
+	Loader modloader.Kind `json:"loader,omitempty"`
+	// LoaderVersion is a modloader.Version.Version from LoaderVersions;
+	// empty for vanilla.
+	LoaderVersion string `json:"loaderVersion,omitempty"`
+	// InstanceName names a new instance; empty means the version ID.
+	InstanceName string `json:"instanceName,omitempty"`
+}
+
+// ContentRequest is what InstallContent installs. The file is verified (size
+// and every hash it has) before it is put in place; a file of the same name
+// that is already there is not downloaded again.
+type ContentRequest struct {
+	// InstanceID is the instance whose game directory receives the file.
+	InstanceID string `json:"instanceId"`
+	// Type picks the directory: mods/, resourcepacks/, shaderpacks/, or
+	// saves/<World>/datapacks/ for a data pack. Modpacks go through
+	// InstallModpack instead.
+	Type content.ProjectType `json:"type"`
+	// File is the file to install, as ContentFiles gives it.
+	File content.File `json:"file"`
+	// World is the save (from Worlds) that receives a data pack; empty for
+	// other types.
+	World string `json:"world,omitempty"`
+	// WithDependencies also installs the file's required dependencies: for
+	// each, the newest release file that matches the instance's game
+	// version and loader.
+	WithDependencies bool `json:"withDependencies,omitempty"`
+}
+
+// ModpackRequest is what InstallModpack installs: a Modrinth .mrpack or a
+// CurseForge modpack, as a new isolated instance with the game version and
+// loader the pack names.
+type ModpackRequest struct {
+	// Source, ProjectID and FileID name the modpack file to download, as
+	// ContentFiles gives them.
+	Source    content.Source `json:"source,omitempty"`
+	ProjectID string         `json:"projectId,omitempty"`
+	FileID    string         `json:"fileId,omitempty"`
+	// Path, when set, is a local .mrpack or CurseForge modpack zip to
+	// install instead; Source, ProjectID and FileID are then ignored.
+	Path string `json:"path,omitempty"`
+	// InstanceName names the new instance; empty means the modpack's name.
+	InstanceName string `json:"instanceName,omitempty"`
 }
 
 // VersionList is what the version page shows.
@@ -86,4 +182,10 @@ type Deps struct {
 	// Proxy resolves the system proxy (the app passes MyGo's netproxy.Proxy
 	// through internal/mygoadapter); nil falls back to the environment.
 	Proxy netx.ProxyFunc
+	// LauncherVersion is the app's version, such as "0.1.0-alpha.1"; empty
+	// means "0.0.0-dev". It names MineGo to servers in the default
+	// User-Agent, netx.UserAgent ("MineGo/<version>", registered with MCIM,
+	// ADR 0009), used unless the settings name another, and fills the
+	// game's ${launcher_version}.
+	LauncherVersion string
 }
