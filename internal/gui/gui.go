@@ -24,10 +24,12 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/modloader"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -42,6 +44,31 @@ const (
 	PageDownloads = "downloads"
 	PageSettings  = "settings"
 )
+
+// Download sub-page IDs (left navigation inside the download page, task #52).
+const (
+	DownloadTabGame         = "game"
+	DownloadTabMod          = string(content.Mod)
+	DownloadTabModpack      = string(content.Modpack)
+	DownloadTabDatapack     = string(content.Datapack)
+	DownloadTabResourcePack = string(content.ResourcePack)
+	DownloadTabShader       = string(content.Shader)
+)
+
+type loaderLoadStatus int
+
+const (
+	loaderStatusIdle loaderLoadStatus = iota
+	loaderStatusLoading
+	loaderStatusReady
+	loaderStatusError
+)
+
+type loaderVersionsState struct {
+	Status   loaderLoadStatus
+	Versions []modloader.Version
+	Err      string
+}
 
 // TaskRow is one task as the downloads page shows it.
 type TaskRow struct {
@@ -210,11 +237,34 @@ type Model struct {
 	proxyURL            *ui.Signal[string]
 	settingsNotice      *ui.Signal[string]
 	settingsNoticeError *ui.Signal[bool]
+
+	// Task #52: home account mode, download left navigation, and loader install page state.
+	accountMode         *ui.Signal[int] // 0: microsoft (placeholder), 1: offline
+	downloadTab         *ui.Signal[string]
+	installTarget       *ui.Signal[string]
+	installTargetType   *ui.Signal[string]
+	installInstanceName *ui.Signal[string]
+	installAutoName     string // main thread only
+	installSelectedKind *ui.Signal[modloader.Kind]
+	installSelectedVer  *ui.Signal[string]
+	installExpanded     map[modloader.Kind]*ui.Signal[bool]
+	installLoaderStates map[modloader.Kind]*ui.Signal[loaderVersionsState]
+	installMu           sync.Mutex
+	installSeq          uint64
+	loaderSeq           map[modloader.Kind]uint64
+	loaderCancel        map[modloader.Kind]context.CancelFunc
 }
 
 // NewModel returns the initial GUI state wired to api. api may be nil in tests
 // that only exercise Apply.
 func NewModel(api core.API) *Model {
+	kinds := modloader.Kinds()
+	installExpanded := make(map[modloader.Kind]*ui.Signal[bool], len(kinds))
+	installLoaderStates := make(map[modloader.Kind]*ui.Signal[loaderVersionsState], len(kinds))
+	for _, k := range kinds {
+		installExpanded[k] = ui.NewSignal(false)
+		installLoaderStates[k] = ui.NewSignalFunc(loaderVersionsState{}, nil)
+	}
 	return &Model{
 		api:             api,
 		versionsTimeout: 60 * time.Second,
@@ -255,6 +305,18 @@ func NewModel(api core.API) *Model {
 		proxyURL:            ui.NewSignal(""),
 		settingsNotice:      ui.NewSignal(""),
 		settingsNoticeError: ui.NewSignal(false),
+
+		accountMode:         ui.NewSignal(1),
+		downloadTab:         ui.NewSignal(DownloadTabGame),
+		installTarget:       ui.NewSignal(""),
+		installTargetType:   ui.NewSignal(""),
+		installInstanceName: ui.NewSignal(""),
+		installSelectedKind: ui.NewSignal(modloader.Vanilla),
+		installSelectedVer:  ui.NewSignal(""),
+		installExpanded:     installExpanded,
+		installLoaderStates: installLoaderStates,
+		loaderSeq:           make(map[modloader.Kind]uint64, len(kinds)),
+		loaderCancel:        make(map[modloader.Kind]context.CancelFunc, len(kinds)),
 	}
 }
 
@@ -1232,8 +1294,8 @@ func (m *Model) View() {
 			ui.Sidebar(m.page, func() {
 				ui.SidebarSection("导航", nil, func() {
 					ui.SidebarItem(PageHome, iconPlay, "启动")
-					ui.SidebarItem(PageVersions, iconLayers, "版本")
-					ui.SidebarItem(PageDownloads, iconDownload, "任务").Children(func() {
+					ui.SidebarItem(PageVersions, iconDownload, "下载")
+					ui.SidebarItem(PageDownloads, iconTasks, "任务").Children(func() {
 						ui.Show(func() bool { return runningCount.Get() > 0 }, func() {
 							ui.Badge(func() string { return fmt.Sprint(runningCount.Get()) }).Style(badgeAccentStyle)
 						})
@@ -1253,21 +1315,27 @@ func (m *Model) View() {
 			})
 		})
 
-		// Right scrollable card workspace.
-		ui.ScrollView().Style(contentScrollStyle).Children(func() {
-			ui.Column().Style(pageContainerStyle).Children(func() {
-				ui.DynamicOn(m.page.Get, func(p string) {
-					switch p {
-					case PageVersions:
-						m.versionsPage()
-					case PageDownloads:
-						m.downloadsPage()
-					case PageSettings:
-						m.settingsPage()
-					default:
-						m.homePage()
-					}
-				})
+		// Right workspace: download page owns a left sub-navigation; other
+		// pages scroll directly inside the card container.
+		ui.Column().Style(contentHostStyle).Children(func() {
+			ui.DynamicOn(m.page.Get, func(p string) {
+				switch p {
+				case PageVersions:
+					m.downloadHubPage()
+				default:
+					ui.ScrollView().Style(contentScrollStyle).Children(func() {
+						ui.Column().Style(pageContainerStyle).Children(func() {
+							switch p {
+							case PageDownloads:
+								m.downloadsPage()
+							case PageSettings:
+								m.settingsPage()
+							default:
+								m.homePage()
+							}
+						})
+					})
+				}
 			})
 		})
 	})
@@ -1366,4 +1434,68 @@ func (m *Model) buildSettingsFromSignals() settings.Settings {
 	}
 	st.OfflineName = strings.TrimSpace(m.offlineName.Peek())
 	return st
+}
+
+// downloadHubPage renders the PCL-style download workspace with a left
+// navigation sidebar ("游戏" and "社区资源") and a scrollable right content pane.
+func (m *Model) downloadHubPage() {
+	ui.Row().Style(downloadHubRowStyle).Children(func() {
+		ui.Column().Style(downloadSubSidebarStyle).Children(func() {
+			ui.Sidebar(m.downloadTab, func() {
+				ui.SidebarSection("游戏", nil, func() {
+					ui.SidebarItem(DownloadTabGame, iconCube, "原版游戏").OnClick(func() {
+						m.downloadTab.Set(DownloadTabGame)
+						m.closeInstallPage()
+					})
+				})
+				ui.SidebarSection("社区资源", nil, func() {
+					ui.SidebarItem(DownloadTabMod, iconPuzzle, "Mod")
+					ui.SidebarItem(DownloadTabModpack, iconPackage, "整合包")
+					ui.SidebarItem(DownloadTabDatapack, iconGrid, "数据包")
+					ui.SidebarItem(DownloadTabResourcePack, iconImage, "资源包")
+					ui.SidebarItem(DownloadTabShader, iconSun, "光影包")
+				})
+			}).Label("下载分类").Style(sidebarListStyle)
+		})
+
+		ui.ScrollView().Style(contentScrollStyle).Children(func() {
+			ui.Column().Style(pageContainerStyle).Children(func() {
+				ui.DynamicOn(m.downloadTab.Get, func(tab string) {
+					switch tab {
+					case DownloadTabGame:
+						ui.DynamicOn(m.installTarget.Get, func(ver string) {
+							if ver != "" {
+								m.installPage(ver)
+								return
+							}
+							m.versionsPage()
+						})
+					case DownloadTabMod:
+						m.communityPlaceholderPage(content.Mod)
+					case DownloadTabModpack:
+						m.communityPlaceholderPage(content.Modpack)
+					case DownloadTabDatapack:
+						m.communityPlaceholderPage(content.Datapack)
+					case DownloadTabResourcePack:
+						m.communityPlaceholderPage(content.ResourcePack)
+					case DownloadTabShader:
+						m.communityPlaceholderPage(content.Shader)
+					default:
+						m.versionsPage()
+					}
+				})
+			})
+		})
+	})
+}
+
+func (m *Model) communityPlaceholderPage(t content.ProjectType) {
+	ui.Column().Style(s.Gap(4)).Children(func() {
+		ui.Text(t.Name()).Style(pageTitleStyle)
+		ui.Text("社区资源").Style(mutedStyle)
+	})
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Text("即将推出").Style(cardTitleStyle)
+		ui.Text(fmt.Sprintf("%s 浏览与下载功能正在开发中，敬请期待。", t.Name())).Style(mutedStyle)
+	})
 }

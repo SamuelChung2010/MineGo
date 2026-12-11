@@ -23,7 +23,7 @@ func TestVersionListMakesRowsNearView(t *testing.T) {
 		InitialVersions: &core.VersionList{LatestRelease: avail[0].ID, Available: avail},
 	})
 
-	if err := tt.Click("版本"); err != nil {
+	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -47,9 +47,19 @@ func TestVersionListMakesRowsNearView(t *testing.T) {
 	if !clicked {
 		t.Fatal("last version's row not shown after scrolling to the end of the page")
 	}
-	waitUntil(t, tt, "the last version's row to show its install", func() bool {
-		_, ok := tt.Find("进度 v0999")
-		return ok
-	})
+	if err := tt.Click("开始安装"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	foundProgress := false
+	for i := 0; i < 60 && !foundProgress; i++ {
+		tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 2000)
+		_, foundProgress = tt.Find("进度 v0999")
+	}
+	if !foundProgress {
+		t.Fatal("the last version's row did not show its install progress after scrolling")
+	}
 	assertCleanTester(t, tt)
 }

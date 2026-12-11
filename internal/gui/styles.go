@@ -306,4 +306,144 @@ var (
 		s.FontSize(13),
 		s.TextColor(s.Palette.TextMuted),
 	)
+
+	// Task #52: download navigation, install page, account section.
+	contentHostStyle = s.Of(
+		s.Grow(1),
+		s.Height(s.Fill),
+		s.Background(s.Palette.Background),
+	)
+
+	downloadHubRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Align(s.Stretch),
+	)
+
+	downloadSubSidebarStyle = s.Of(
+		s.Width(164),
+		s.Height(s.Fill),
+		s.NoShrink(true),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(0, 1, 0, 0),
+		s.BorderColor(s.Palette.Border),
+	)
+
+	installHeaderCardStyle = s.Of(
+		cardStyle,
+		s.Padding(14, 16),
+	)
+
+	installBackBtnStyle = s.Of(
+		s.Padding(6, 10),
+		s.Radius(6),
+		s.NoShrink(true),
+	)
+
+	installBlockIconStyle = s.Of(
+		s.Width(32),
+		s.Height(32),
+		s.NoShrink(true),
+	)
+
+	loaderCardStyle = s.Of(
+		s.Width(s.Fill),
+		s.Radius(10),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.06)}),
+		s.Overflow(s.Clip),
+	)
+
+	loaderCardHeaderRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Padding(4, 10, 4, 4),
+		s.Gap(8),
+	)
+
+	loaderCardTriggerStyle = s.Of(
+		s.Grow(1),
+		s.Align(s.Center),
+		s.Padding(10, 12),
+		s.Radius(8),
+		s.Gap(12),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	)
+
+	loaderCardNameStyle = s.Of(
+		s.Width(96),
+		s.NoShrink(true),
+		s.FontSize(15),
+		s.FontWeight(s.Semibold),
+	)
+
+	loaderCardPanelStyle = s.Of(
+		s.Width(s.Fill),
+		s.Padding(10, 14, 14, 14),
+		s.Gap(8),
+		s.BorderWidth(1, 0, 0, 0),
+		s.BorderColor(s.Palette.Border),
+	)
+
+	loaderVersionScrollStyle = s.Of(
+		s.Width(s.Fill),
+		s.MaxHeight(260),
+	)
+
+	loaderVersionRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Padding(8, 12),
+		s.Radius(8),
+		s.Gap(10),
+		s.Align(s.Center),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	)
+
+	loaderVersionRowSelectedStyle = s.Of(
+		loaderVersionRowStyle,
+		s.BorderColor(s.Palette.Accent),
+		s.Background(s.Palette.Selection),
+	)
+
+	installActionRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Justify(s.Center),
+		s.Padding(8, 0, 0, 0),
+	)
+
+	installAttributionStyle = s.Of(
+		s.Width(s.Fill),
+		s.Justify(s.Center),
+	)
+
+	accountRowStyle = s.Of(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Gap(12),
+	)
+
+	avatarFrameStyle = s.Of(
+		s.Width(42),
+		s.Height(42),
+		s.NoShrink(true),
+		s.Radius(8),
+		s.Overflow(s.Clip),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+	)
+
+	microsoftPlaceholderCardStyle = s.Of(
+		s.Width(s.Fill),
+		s.Padding(12, 14),
+		s.Radius(8),
+		s.Gap(8),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+	)
 )

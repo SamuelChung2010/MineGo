@@ -51,6 +51,7 @@ func (m *Model) versionsPage() {
 				}
 				return fmt.Sprintf("最新正式版：%s · 最新快照：%s", rel, snap)
 			}).Style(mutedStyle)
+			ui.Text(downloadSourceAttribution).Style(captionStyle)
 		})
 		ui.Button("刷新列表").OnClick(func() {
 			m.refreshVersionsAndInstancesAsync()
@@ -143,12 +144,15 @@ func (m *Model) versionsPage() {
 							ui.Button("去启动").Label("启动 " + versionID).OnClick(func() {
 								m.selectVersionForLaunch(versionID)
 							})
+							ui.Button("安装").Label("安装 " + versionID).OnClick(func() {
+								m.openInstallPage(versionID, versionType)
+							})
 						})
 					case "incomplete":
 						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 							ui.Badge("未完成").Style(badgeWarningStyle)
 							ui.PrimaryButton("继续安装").Label("安装 " + versionID).OnClick(func() {
-								m.startInstall(versionID)
+								m.openInstallPage(versionID, versionType)
 							})
 						})
 					case "installing":
@@ -160,7 +164,7 @@ func (m *Model) versionsPage() {
 						})
 					default:
 						ui.Button("安装").Label("安装 " + versionID).OnClick(func() {
-							m.startInstall(versionID)
+							m.openInstallPage(versionID, versionType)
 						})
 					}
 				})

@@ -186,6 +186,13 @@ func (s *service) installGame(h task.Handle, req InstallRequest) error {
 	layer := &install.Layer{VersionID: id, TempDir: temp}
 	layer.Prepare = func(ctx context.Context, parent *meta.ClientJSON) (*install.LayerPlan, error) {
 		h.SetStage("loader-plan")
+		// Older Forge installers can have no processor steps. Ensure the
+		// launcher profile under the root lock for both installer formats.
+		if req.Loader == modloader.Forge || req.Loader == modloader.NeoForge {
+			if err := instance.EnsureLauncherProfiles(cfg.GameRoot); err != nil {
+				return nil, fmt.Errorf("core: prepare launcher profiles: %w", err)
+			}
+		}
 		result, err := provider.Plan(ctx, modloader.PlanRequest{Root: cfg.GameRoot, GameVersion: req.GameVersion, LoaderVersion: req.LoaderVersion, VersionID: id, TempDir: temp})
 		if err != nil {
 			return nil, fmt.Errorf("core: plan %s: %w", id, err)
