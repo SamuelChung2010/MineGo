@@ -1,16 +1,25 @@
 package core
 
 import (
+	"archive/zip"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/account"
+	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/install"
 	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/internal/fsutil"
 	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/launch"
 	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/modloader"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
@@ -105,6 +114,19 @@ func (r *taskVersion) Resolve(ctx context.Context, id string) (*meta.ClientJSON,
 // Both operations run the installer's quick diff. Its shared engine verifies
 // cached files, repairs missing ones and joins all transfers before returning.
 func (s *service) prepare(h task.Handle, root, id, path string) (preparedGame, error) {
+	ctx := h.Context()
+	game, err := s.installBase(h, root, id, nil)
+	if err != nil {
+		return preparedGame{}, err
+	}
+	game.runtime, err = s.ensureJava(h, runtimeRequirement(game.version, s.platform), path)
+	if err != nil {
+		return preparedGame{}, fmt.Errorf("core: Java for %q: %w", id, err)
+	}
+	return game, ctx.Err()
+}
+
+func (s *service) installBase(h task.Handle, root, id string, layer *install.Layer) (preparedGame, error) {
 	if _, err := instance.VersionDir(root, id); err != nil {
 		return preparedGame{}, fmt.Errorf("core: version directory: %w", err)
 	}
@@ -123,15 +145,234 @@ func (s *service) prepare(h task.Handle, root, id, path string) (preparedGame, e
 		}
 		p = runtimeRequirement(v, p).Platform
 	}
-	if err := s.installer.Install(ctx, install.Request{Root: root, VersionID: id, Platform: p}, h); err != nil {
+	if err := s.installer.Install(ctx, install.Request{Root: root, VersionID: id, Platform: p, Layer: layer}, h); err != nil {
 		if ctx.Err() != nil {
 			return preparedGame{}, ctx.Err()
 		}
 		return preparedGame{}, fmt.Errorf("core: install %q: %w", id, err)
 	}
-	rt, err := s.ensureJava(h, runtimeRequirement(bound.version, s.platform), path)
+	return preparedGame{version: bound.version, platform: p}, ctx.Err()
+}
+
+func (s *service) installGame(h task.Handle, req InstallRequest) error {
+	ctx := h.Context()
+	cfg, err := s.Settings()
 	if err != nil {
-		return preparedGame{}, fmt.Errorf("core: Java for %q: %w", id, err)
+		return fmt.Errorf("core: install settings: %w", err)
 	}
-	return preparedGame{version: bound.version, platform: p, runtime: rt}, ctx.Err()
+	id := modloader.VersionID(req.GameVersion, modloader.Version{Loader: req.Loader, Version: req.LoaderVersion})
+	_, err = instance.VersionDir(cfg.GameRoot, id)
+	if err != nil {
+		return err
+	}
+	if req.Loader == modloader.Vanilla {
+		if req.LoaderVersion != "" {
+			return errors.New("core: vanilla has no loader version")
+		}
+		if _, err := s.prepare(h, cfg.GameRoot, req.GameVersion, cfg.JavaPath); err != nil {
+			return err
+		}
+		return s.ensureInstance(ctx, id, req.InstanceName)
+	}
+	provider := s.providers[req.Loader]
+	if provider == nil {
+		return fmt.Errorf("core: unavailable loader %q", req.Loader)
+	}
+	temp, err := os.MkdirTemp("", "minego-loader-*")
+	if err != nil {
+		return fmt.Errorf("core: create loader workspace: %w", err)
+	}
+	defer os.RemoveAll(temp)
+	layer := &install.Layer{VersionID: id, TempDir: temp}
+	layer.Prepare = func(ctx context.Context, parent *meta.ClientJSON) (*install.LayerPlan, error) {
+		h.SetStage("loader-plan")
+		result, err := provider.Plan(ctx, modloader.PlanRequest{Root: cfg.GameRoot, GameVersion: req.GameVersion, LoaderVersion: req.LoaderVersion, VersionID: id, TempDir: temp})
+		if err != nil {
+			return nil, fmt.Errorf("core: plan %s: %w", id, err)
+		}
+		if result == nil || result.VersionID != id {
+			return nil, fmt.Errorf("core: loader returned wrong version for %q", id)
+		}
+		plan := &install.LayerPlan{VersionJSON: result.VersionJSON, Files: result.Files}
+		if len(result.Processors) > 0 {
+			plan.Generated = make(map[string]string)
+			for _, step := range result.Processors {
+				for path, hash := range step.Outputs {
+					plan.Generated[path] = hash
+				}
+			}
+			plan.Process = func(ctx context.Context) error {
+				req := runtimeRequirement(parent, s.platform)
+				rt, err := s.ensureJava(h, req, cfg.JavaPath)
+				if err != nil {
+					return err
+				}
+				return runLoaderProcessors(h, rt.Java, cfg.GameRoot, temp, req.Platform, result.Processors)
+			}
+		}
+		return plan, nil
+	}
+	if _, err := s.installBase(h, cfg.GameRoot, req.GameVersion, layer); err != nil {
+		return err
+	}
+	return s.ensureInstance(ctx, id, req.InstanceName)
+}
+
+func (s *service) ensureInstance(ctx context.Context, id, name string) error {
+	s.instanceMu.Lock()
+	defer s.instanceMu.Unlock()
+	instances, err := s.instances.List(ctx)
+	if err != nil {
+		return err
+	}
+	used := make(map[string]bool, len(instances))
+	for _, in := range instances {
+		if in.VersionID == id {
+			return nil
+		}
+		used[in.ID] = true
+	}
+	key := id
+	for n := 2; used[key]; n++ {
+		key = fmt.Sprintf("%s-%d", id, n)
+	}
+	return s.instances.Save(ctx, instance.Instance{ID: key, Name: cmp.Or(name, id), VersionID: id, Isolated: true})
+}
+
+// safeGameTarget rejects links below a trusted root before handing an
+// absolute filename to APIs that operate outside an os.Root.
+func safeGameTarget(root, path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fmt.Errorf("core: expected clean absolute processor path %q", path)
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) || strings.Contains(rel, ":") {
+		return fmt.Errorf("core: invalid install path %q", path)
+	}
+	for p := filepath.Join(root, rel); p != filepath.Clean(root); p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("core: symlink in install path %q", p)
+		}
+	}
+	return nil
+}
+
+type processorLog struct{ h task.Handle }
+
+func (l processorLog) Publish(e event.Event) {
+	if e.Kind == event.GameLog && e.Log != nil {
+		l.h.Log(e.Log.Level, "loader-processor", e.Log.Text)
+	}
+}
+
+func runLoaderProcessors(h task.Handle, javaPath, root, temp string, p platform.Platform, steps []modloader.Processor) error {
+	ctx := h.Context()
+	h.SetStage("loader-processors")
+	runner := launch.NewRunner(processorLog{h}, launch.RunnerOptions{})
+	for _, step := range steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		classpath := append([]string{step.Jar}, step.Classpath...)
+		for _, path := range classpath {
+			if safeGameTarget(root, path) != nil && safeGameTarget(temp, path) != nil {
+				return fmt.Errorf("core: invalid processor input %q", path)
+			}
+		}
+		for path, digest := range step.Outputs {
+			if safeGameTarget(root, path) != nil && safeGameTarget(temp, path) != nil {
+				return fmt.Errorf("core: invalid processor output %q", path)
+			}
+			if len(digest) != 40 || strings.Trim(digest, "0123456789abcdefABCDEF") != "" {
+				return fmt.Errorf("core: invalid processor SHA-1 for %q", path)
+			}
+		}
+		match, err := processorOutputs(ctx, step.Outputs)
+		if err != nil {
+			return err
+		}
+		if match {
+			continue
+		}
+		main, err := processorMain(step.Jar)
+		if err != nil {
+			return fmt.Errorf("core: main class of %q: %w", step.Jar, err)
+		}
+		cp := strings.Join(classpath, p.ClasspathSeparator())
+		args := append([]string{"-Djava.io.tmpdir=" + temp, "-cp", cp, main}, step.Args...)
+		proc, _, err := runner.Start(ctx, &launch.Command{Path: javaPath, Dir: temp, Args: args}, filepath.Base(step.Jar))
+		if err != nil {
+			return fmt.Errorf("core: start processor: %w", err)
+		}
+		stop := context.AfterFunc(ctx, func() { _ = proc.Kill() })
+		err = proc.Wait()
+		stop()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return fmt.Errorf("core: run processor %q: %w", step.Jar, err)
+		}
+		if len(step.Outputs) > 0 {
+			match, err = processorOutputs(ctx, step.Outputs)
+			if err != nil {
+				return err
+			}
+			if !match {
+				return fmt.Errorf("core: outputs of %q failed verification", step.Jar)
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+func processorOutputs(ctx context.Context, outputs map[string]string) (bool, error) {
+	for path, want := range outputs {
+		digests, err := fsutil.HashFile(ctx, path)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !strings.EqualFold(digests.SHA1, want) {
+			return false, nil
+		}
+	}
+	return len(outputs) > 0, nil
+}
+
+func processorMain(path string) (string, error) {
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return "", err
+	}
+	defer z.Close()
+	f, err := z.Open("META-INF/MANIFEST.MF")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	const limit = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > limit {
+		return "", errors.New("oversized processor manifest")
+	}
+	// Manifest continuation lines start with a single space. Main-Class
+	// belongs to the main attributes section, before the first blank line.
+	main, _, _ := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n\n")
+	for line := range strings.SplitSeq(strings.ReplaceAll(main, "\n ", ""), "\n") {
+		key, value, ok := strings.Cut(line, ": ")
+		if ok && strings.EqualFold(key, "Main-Class") && value != "" && !strings.HasPrefix(value, "-") && !strings.ContainsAny(value, " /\\\r\t\x00") {
+			return value, nil
+		}
+	}
+	return "", errors.New("manifest has no valid Main-Class")
 }

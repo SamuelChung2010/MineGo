@@ -46,41 +46,23 @@ func (v *vanilla) makePlan(ctx context.Context, req Request, dir string) (*insta
 	}
 	p := &installPlan{Plan: Plan{Version: version}, paths: make(map[string]int)}
 	client := version.Downloads["client"]
-	if err := p.add(dir, req.VersionID+".jar", client, v.mirror.Candidates); err != nil {
-		return nil, fmt.Errorf("install: plan client jar: %w", err)
-	}
-
-	libraries, err := gamePath(req.Root, "libraries")
-	if err != nil {
-		return nil, err
-	}
-	for _, lib := range meta.SelectLibraries(version, req.Platform) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	jarDir, jarID := dir, req.VersionID
+	if version.InheritsFrom != "" && version.Jar != "" {
+		if !pathSegment(version.Jar) {
+			return nil, fmt.Errorf("install: invalid inherited jar ID %q", version.Jar)
 		}
-		if lib.Artifact != nil || lib.Library.Downloads == nil || len(lib.Library.Natives) == 0 {
-			if err := p.addLibrary(libraries, lib.Library.URL, lib.Path, lib.Artifact, v.mirror.Candidates); err != nil {
-				return nil, fmt.Errorf("install: plan library %q: %w", lib.Library.Name, err)
-			}
-		}
-		if lib.NativeClassifier == "" {
-			continue
-		}
-		if err := p.addLibrary(libraries, lib.Library.URL, lib.NativePath, lib.NativeArtifact, v.mirror.Candidates); err != nil {
-			return nil, fmt.Errorf("install: plan native %q: %w", lib.Library.Name, err)
-		}
-		path, err := gamePath(libraries, lib.NativePath)
+		jarID = version.Jar
+		jarDir, err = gamePath(req.Root, "versions/"+jarID)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains(p.NativeJars, path) {
-			var exclude []string
-			if lib.Library.Extract != nil {
-				exclude = lib.Library.Extract.Exclude
-			}
-			p.natives = append(p.natives, nativeArchive{path: path, exclude: exclude})
-			p.NativeJars = append(p.NativeJars, path)
-		}
+	}
+	if err := p.add(jarDir, jarID+".jar", client, v.mirror.Candidates); err != nil {
+		return nil, fmt.Errorf("install: plan client jar: %w", err)
+	}
+
+	if err := v.planLibraries(ctx, req, p); err != nil {
+		return nil, err
 	}
 	if log, ok := version.Logging["client"]; ok {
 		if !pathSegment(log.File.ID) {
@@ -97,6 +79,42 @@ func (v *vanilla) makePlan(ctx context.Context, req Request, dir string) (*insta
 		}
 	}
 	return p, ctx.Err()
+}
+
+func (v *vanilla) planLibraries(ctx context.Context, req Request, p *installPlan) error {
+	libraries, err := gamePath(req.Root, "libraries")
+	if err != nil {
+		return err
+	}
+	for _, lib := range meta.SelectLibraries(p.Version, req.Platform) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if lib.Artifact != nil || lib.Library.Downloads == nil || len(lib.Library.Natives) == 0 {
+			if err := p.addLibrary(libraries, lib.Library.URL, lib.Path, lib.Artifact, v.mirror.Candidates); err != nil {
+				return fmt.Errorf("install: plan library %q: %w", lib.Library.Name, err)
+			}
+		}
+		if lib.NativeClassifier == "" {
+			continue
+		}
+		if err := p.addLibrary(libraries, lib.Library.URL, lib.NativePath, lib.NativeArtifact, v.mirror.Candidates); err != nil {
+			return fmt.Errorf("install: plan native %q: %w", lib.Library.Name, err)
+		}
+		path, err := gamePath(libraries, lib.NativePath)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(p.NativeJars, path) {
+			var exclude []string
+			if lib.Library.Extract != nil {
+				exclude = lib.Library.Extract.Exclude
+			}
+			p.natives = append(p.natives, nativeArchive{path: path, exclude: exclude})
+			p.NativeJars = append(p.NativeJars, path)
+		}
+	}
+	return ctx.Err()
 }
 
 func (p *installPlan) addLibrary(base, mavenURL, rel string, artifact *meta.LibraryArtifact, candidates func(string) []string) error {
