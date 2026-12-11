@@ -402,3 +402,45 @@ func statOf(t *testing.T, name string) os.FileInfo {
 	}
 	return info
 }
+
+// Names taken by something else are skipped without touching it, and a
+// directory another install is still setting up is not skipped past.
+func TestReserveModpackSkipsOthers(t *testing.T) {
+	e := newE2E(t)
+	e.settings(t)
+	pack := &modpack.Pack{Name: "Sky", GameVersion: e.w.release.ID}
+	const digest = "0123456789abcdef0123456789abcdef01234567"
+	versions := filepath.Join(e.root, "versions")
+	if err := os.MkdirAll(filepath.Join(versions, "Sky"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(versions, "Sky", "Sky.json"), []byte(`{"id":"Sky"}`))
+	writeFile(t, filepath.Join(versions, "Sky-2"), []byte("a file"))
+	id, _, release, err := e.s.reserveModpack(t.Context(), e.root, "Sky", pack, digest)
+	if err != nil || id != "Sky-3" {
+		t.Fatalf("reserve = %q, %v", id, err)
+	}
+	release()
+	if entries, _ := os.ReadDir(filepath.Join(versions, "Sky")); len(entries) != 1 {
+		t.Fatalf("an existing version was changed: %v", entries)
+	}
+
+	// Another install has created and locked "Busy" but written nothing yet.
+	busy := filepath.Join(versions, "Busy")
+	if err := os.Mkdir(busy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	held, ok, err := modpack.LockDir(busy)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if id, _, _, err := e.s.reserveModpack(t.Context(), e.root, "Busy", pack, digest); err == nil || !strings.Contains(err.Error(), "being set up") {
+		t.Fatalf("reserve while another sets up = %q, %v", id, err)
+	}
+	held()
+	if id, _, release, err := e.s.reserveModpack(t.Context(), e.root, "Busy", pack, digest); err != nil || id != "Busy" {
+		t.Fatalf("reserve after = %q, %v", id, err)
+	} else {
+		release()
+	}
+}
