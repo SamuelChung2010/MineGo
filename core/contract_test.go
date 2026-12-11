@@ -89,6 +89,50 @@ func TestIntegrationContentAPI(t *testing.T) {
 	}
 }
 
+func TestWorldsExcludesRemovedInstance(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	cfg, err := s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.GameRoot = filepath.Join(t.TempDir(), ".minecraft")
+	if err := s.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"versions/fabric-1.21.1/fabric-1.21.1.json": `{"id":"fabric-1.21.1"}`,
+		"saves/Shared/level.dat":                    "level",
+	} {
+		path := filepath.Join(cfg.GameRoot, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// An installed version without a saved profile still lists shared worlds.
+	if worlds, err := s.Worlds(ctx, "fabric-1.21.1"); err != nil || !slices.Equal(worlds, []string{"Shared"}) {
+		t.Fatalf("Worlds(fabric-1.21.1) = %q, %v; want [Shared]", worlds, err)
+	}
+
+	// A deleted or nonexistent instance must not list shared worlds.
+	if err := s.SaveInstance(ctx, instance.Instance{ID: "deleted-inst", Name: "Deleted", VersionID: "deleted-inst"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.instances.Delete(ctx, "deleted-inst"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"removed-instance", "deleted-inst"} {
+		if worlds, err := s.Worlds(ctx, id); !errors.Is(err, instance.ErrNotFound) {
+			t.Errorf("Worlds(%q) = %q, %v; want instance.ErrNotFound", id, worlds, err)
+		}
+	}
+}
+
 // InstallModpack still reports the task that will implement it.
 func TestInstallModpackNotImplementedYet(t *testing.T) {
 	s := newTestService(t)

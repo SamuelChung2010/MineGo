@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -450,6 +451,9 @@ func (s *service) instanceDir(ctx context.Context, id string) (root string, in i
 	}
 	in, err = s.instances.Get(ctx, id)
 	if errors.Is(err, instance.ErrNotFound) {
+		if err := versionInstalled(cfg.GameRoot, id); err != nil {
+			return "", in, "", fmt.Errorf("core: instance %q: %w", id, err)
+		}
 		in = instance.Instance{ID: id, Name: id, VersionID: id}
 	} else if err != nil {
 		return "", in, "", fmt.Errorf("core: load instance %q: %w", id, err)
@@ -459,6 +463,26 @@ func (s *service) instanceDir(ctx context.Context, id string) (root string, in i
 		return "", in, "", fmt.Errorf("core: game directory for %q: %w", id, err)
 	}
 	return cfg.GameRoot, in, dir, nil
+}
+
+// versionInstalled checks that an installed version without a saved instance
+// profile actually exists on disk under <gameRoot>/versions/<id>/<id>.json.
+func versionInstalled(gameRoot, id string) error {
+	verDir, err := instance.VersionDir(gameRoot, id)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(filepath.Join(verDir, id+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return instance.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return instance.ErrNotFound
+	}
+	return nil
 }
 
 func (s *service) InstallModpack(req ModpackRequest) task.ID {

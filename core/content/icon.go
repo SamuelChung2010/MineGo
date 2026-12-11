@@ -44,7 +44,10 @@ func (c *iconCache) get(ctx context.Context, raw string) ([]byte, error) {
 	path := ""
 	if c.dir != "" {
 		path = filepath.Join(c.dir, hex.EncodeToString(sum[:]))
-		if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
+		if b, hit, err := c.readCached(path, raw); hit {
+			if err != nil {
+				return nil, err
+			}
 			now := time.Now()
 			os.Chtimes(path, now, now) // recency for eviction; best effort
 			return b, nil
@@ -65,6 +68,30 @@ func (c *iconCache) get(ctx context.Context, raw string) ([]byte, error) {
 		last = err
 	}
 	return nil, last
+}
+
+// readCached reads a cached icon with a strict c.maxOne byte bound.
+func (c *iconCache) readCached(path, raw string) (b []byte, hit bool, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil, false, nil
+	}
+	if info.Size() > c.maxOne {
+		return nil, true, fmt.Errorf("content: icon %s is larger than %d bytes", raw, c.maxOne)
+	}
+	b, err = io.ReadAll(io.LimitReader(f, c.maxOne+1))
+	if err != nil || len(b) == 0 {
+		return nil, false, nil
+	}
+	if int64(len(b)) > c.maxOne {
+		return nil, true, fmt.Errorf("content: icon %s is larger than %d bytes", raw, c.maxOne)
+	}
+	return b, true, nil
 }
 
 // fetch downloads one icon, refusing what is too large or not an image.

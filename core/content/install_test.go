@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/SamuelChung2010/MineGo/core/internal/fsutil"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
@@ -324,5 +327,203 @@ func TestValidName(t *testing.T) {
 		if got := validName(name); got != want {
 			t.Errorf("validName(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+func linkDir(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+		if err != nil {
+			t.Fatalf("mklink /J %q %q: %v (%s)", link, target, err, strings.TrimSpace(string(out)))
+		}
+		t.Cleanup(func() { _ = os.Remove(link) })
+		return
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+}
+
+func TestInstallRejectsSymlinkOrJunctionOutsideInstance(t *testing.T) {
+	t.Run("mods directory outside instance", func(t *testing.T) {
+		f := newFake(t)
+		game := t.TempDir()
+		outside := t.TempDir()
+		linkDir(t, outside, filepath.Join(game, "mods"))
+
+		file := serveFile(f, "P", "escape.jar", []byte("mod"))
+		err := install(f.service(""), InstallRequest{GameDir: game, Type: Mod, File: file})
+		if !errors.Is(err, fsutil.ErrOutside) {
+			t.Fatalf("Install = %v, want fsutil.ErrOutside", err)
+		}
+		if f.count("/files/escape.jar") != 0 {
+			t.Fatal("escaped target started a download")
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("outside dir after rejected install: %v, %v", entries, err)
+		}
+	})
+
+	t.Run("datapacks directory outside instance", func(t *testing.T) {
+		f := newFake(t)
+		game := t.TempDir()
+		outside := t.TempDir()
+		worldDir := filepath.Join(game, "saves", "World 1")
+		if err := os.MkdirAll(worldDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkDir(t, outside, filepath.Join(worldDir, "datapacks"))
+
+		file := serveFile(f, "P", "pack.zip", []byte("pack"))
+		err := install(f.service(""), InstallRequest{GameDir: game, Type: Datapack, World: "World 1", File: file})
+		if !errors.Is(err, fsutil.ErrOutside) {
+			t.Fatalf("Install = %v, want fsutil.ErrOutside", err)
+		}
+		if f.count("/files/pack.zip") != 0 {
+			t.Fatal("escaped datapacks target started a download")
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("outside dir after rejected datapack install: %v, %v", entries, err)
+		}
+	})
+
+	t.Run("world directory outside instance", func(t *testing.T) {
+		f := newFake(t)
+		game := t.TempDir()
+		outside := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(game, "saves"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkDir(t, outside, filepath.Join(game, "saves", "World 1"))
+
+		file := serveFile(f, "P", "pack.zip", []byte("pack"))
+		err := install(f.service(""), InstallRequest{GameDir: game, Type: Datapack, World: "World 1", File: file})
+		if !errors.Is(err, fsutil.ErrOutside) {
+			t.Fatalf("Install = %v, want fsutil.ErrOutside", err)
+		}
+		if f.count("/files/pack.zip") != 0 {
+			t.Fatal("escaped world target started a download")
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("outside dir after rejected world install: %v, %v", entries, err)
+		}
+	})
+
+	t.Run("internal link stays allowed", func(t *testing.T) {
+		f := newFake(t)
+		game := t.TempDir()
+		realMods := filepath.Join(game, "real-mods")
+		if err := os.MkdirAll(realMods, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkDir(t, realMods, filepath.Join(game, "mods"))
+
+		file := serveFile(f, "P", "ok.jar", []byte("mod"))
+		if err := install(f.service(""), InstallRequest{GameDir: game, Type: Mod, File: file}); err != nil {
+			t.Fatalf("internal link rejected: %v", err)
+		}
+		if got := mustRead(t, filepath.Join(realMods, "ok.jar")); got != "mod" {
+			t.Fatalf("real-mods/ok.jar = %q, want %q", got, "mod")
+		}
+	})
+}
+
+func TestInstallDependencyMatchesInstanceLoader(t *testing.T) {
+	t.Run("fabric datapack skips forge jar and picks datapack zip", func(t *testing.T) {
+		f := newFake(t)
+		game := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(game, "saves", "world"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		addon := serveFile(f, "ADDON", "addon.zip", []byte("addon"))
+		forgeJar := serveFile(f, "TERRALITH", "terralith-forge.jar", []byte("forge jar"))
+		packZip := serveFile(f, "TERRALITH", "terralith-pack.zip", []byte("datapack zip"))
+		addon.Dependencies = []Dependency{{Modrinth, "TERRALITH", true}}
+
+		f.json("/modrinth/v2/project/TERRALITH", `{"title":"Terralith","project_type":"mod","loaders":["datapack","forge","fabric"]}`)
+		forgeVer := strings.Replace(modrinthVersion(forgeJar, "release", "2026-02-01T00:00:00Z"), `["fabric"]`, `["datapack","forge"]`, 1)
+		packVer := strings.Replace(modrinthVersion(packZip, "release", "2026-01-01T00:00:00Z"), `["fabric"]`, `["datapack"]`, 1)
+		f.json("/modrinth/v2/project/TERRALITH/version", "["+forgeVer+","+packVer+"]")
+
+		err := install(f.service(""), InstallRequest{
+			GameDir: game, GameVersion: "1.21.1", Loader: modloader.Fabric,
+			Type: Datapack, World: "world", File: addon, WithDependencies: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.count("/files/terralith-forge.jar") != 0 {
+			t.Fatal("downloaded Forge JAR for Fabric instance")
+		}
+		if _, err := os.Stat(filepath.Join(game, "mods", "terralith-forge.jar")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected Forge JAR in mods/: %v", err)
+		}
+		dpDir := filepath.Join(game, "saves", "world", "datapacks")
+		if got := mustRead(t, filepath.Join(dpDir, "terralith-pack.zip")); got != "datapack zip" {
+			t.Fatalf("datapack content = %q", got)
+		}
+	})
+
+	t.Run("fabric mod skips forge jar and picks fabric jar", func(t *testing.T) {
+		f := newFake(t)
+		game := t.TempDir()
+		root := serveFile(f, "ROOT", "root.jar", []byte("root"))
+		forgeDep := serveFile(f, "DEP", "dep-forge.jar", []byte("forge"))
+		fabricDep := serveFile(f, "DEP", "dep-fabric.jar", []byte("fabric"))
+		root.Dependencies = []Dependency{{Modrinth, "DEP", true}}
+
+		f.json("/modrinth/v2/project/DEP", `{"title":"Dep","project_type":"mod"}`)
+		forgeVer := strings.Replace(modrinthVersion(forgeDep, "release", "2026-02-01T00:00:00Z"), `["fabric"]`, `["forge"]`, 1)
+		fabricVer := modrinthVersion(fabricDep, "release", "2026-01-01T00:00:00Z")
+		f.json("/modrinth/v2/project/DEP/version", "["+forgeVer+","+fabricVer+"]")
+
+		err := install(f.service(""), InstallRequest{
+			GameDir: game, GameVersion: "1.21.1", Loader: modloader.Fabric,
+			Type: Mod, File: root, WithDependencies: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.count("/files/dep-forge.jar") != 0 {
+			t.Fatal("downloaded Forge dependency for Fabric instance")
+		}
+		if got := mustRead(t, filepath.Join(game, "mods", "dep-fabric.jar")); got != "fabric" {
+			t.Fatalf("mods/dep-fabric.jar = %q", got)
+		}
+	})
+}
+
+func TestInstallDependencyLimitCountsFailedProjects(t *testing.T) {
+	f := newFake(t)
+	root := serveFile(f, "ROOT", "root.jar", []byte("root"))
+	total := maxDependencies + 5
+	for i := range total {
+		root.Dependencies = append(root.Dependencies, Dependency{
+			Source:    Modrinth,
+			ProjectID: fmt.Sprintf("DEP%d", i),
+			Required:  true,
+		})
+	}
+	err := install(f.service(""), InstallRequest{
+		GameDir: t.TempDir(), GameVersion: "1.21.1", Loader: modloader.Fabric,
+		Type: Mod, File: root, WithDependencies: true,
+	})
+	want := fmt.Sprintf("more than %d dependencies", maxDependencies)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Install = %v, want error containing %q", err, want)
+	}
+	var lookups int
+	for i := range total {
+		lookups += f.count(fmt.Sprintf("/modrinth/v2/project/DEP%d", i))
+	}
+	if lookups != maxDependencies {
+		t.Fatalf("project lookups = %d, want %d", lookups, maxDependencies)
+	}
+	if f.count("/files/root.jar") != 0 {
+		t.Fatal("downloaded root file after exceeding dependency limit")
 	}
 }

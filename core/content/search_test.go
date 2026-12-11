@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core/modloader"
+	"github.com/SamuelChung2010/MineGo/core/netx"
 )
 
 const (
@@ -528,6 +529,32 @@ func TestImageCacheOnDisk(t *testing.T) {
 		if err != nil || !bytes.Equal(b, pngBytes) {
 			t.Fatalf("Image #%d = %d bytes, %v", i, len(b), err)
 		}
+	}
+	if f.count("/icon.png") != 1 {
+		t.Errorf("icon fetched %d times, want 1", f.count("/icon.png"))
+	}
+}
+
+func TestImageCacheEnforcesMaxOneOnDiskHit(t *testing.T) {
+	f := newFake(t)
+	f.handle("/icon.png", func(w http.ResponseWriter, _ *http.Request) { w.Write(pngBytes) })
+	cache := t.TempDir()
+	u := f.srv.URL + "/icon.png"
+
+	if b, err := f.service(cache).Image(context.Background(), u); err != nil || !bytes.Equal(b, pngBytes) {
+		t.Fatalf("initial Image = %d bytes, %v", len(b), err)
+	}
+	s2, err := New(Config{
+		HTTP:         f.srv.Client(),
+		CacheDir:     cache,
+		Files:        netx.Official,
+		MaxIconBytes: 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s2.Image(context.Background(), u); err == nil || !strings.Contains(err.Error(), "larger than 4 bytes") {
+		t.Fatalf("cached Image with smaller limit = %d bytes, %v; want size limit error", len(b), err)
 	}
 	if f.count("/icon.png") != 1 {
 		t.Errorf("icon fetched %d times, want 1", f.count("/icon.png"))

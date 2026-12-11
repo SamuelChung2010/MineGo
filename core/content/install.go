@@ -76,7 +76,7 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 	}
 	var files []download.File
 	for _, p := range plan {
-		f, exists, err := s.downloadFile(p.dir, p.file)
+		f, exists, err := s.downloadFile(req.GameDir, p.dir, p.file)
 		if err != nil {
 			return err
 		}
@@ -124,6 +124,7 @@ func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, er
 	}
 	var out []planned
 	var missing []string
+	attempted := 0
 	for len(queue) > 0 {
 		d := queue[0]
 		queue = queue[1:]
@@ -132,9 +133,10 @@ func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, er
 			continue
 		}
 		seen[key] = true
-		if len(out) >= maxDependencies {
+		if attempted >= maxDependencies {
 			return nil, fmt.Errorf("content: more than %d dependencies", maxDependencies)
 		}
+		attempted++
 		info, err := s.project(ctx, d.Source, d.ProjectID)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -186,13 +188,35 @@ func (s *Service) dependencyRelease(ctx context.Context, req InstallRequest, dep
 			return File{}, "", err
 		}
 		for _, f := range files {
-			modBuildInVanilla := typ == Datapack && req.Loader == modloader.Vanilla && strings.EqualFold(filepath.Ext(f.FileName), ".jar")
-			if f.Channel == Release && !modBuildInVanilla {
+			if compatibleDependencyFile(typ, f, req.Loader) {
 				return f, typ, nil
 			}
 		}
 	}
 	return File{}, "", fmt.Errorf("没有适用于 %s 的正式版", describe(req.GameVersion, req.Loader))
+}
+
+func compatibleDependencyFile(typ ProjectType, f File, loader modloader.Kind) bool {
+	if f.Channel != Release {
+		return false
+	}
+	switch typ {
+	case Datapack:
+		if strings.EqualFold(filepath.Ext(f.FileName), ".jar") {
+			return loader != modloader.Vanilla && slices.Contains(f.Loaders, loader)
+		}
+		return true
+	case Mod:
+		if loader == modloader.Vanilla {
+			return false
+		}
+		if len(f.Loaders) > 0 && !slices.Contains(f.Loaders, loader) {
+			return false
+		}
+		return true
+	default:
+		return true
+	}
 }
 
 func describe(gameVersion string, loader modloader.Kind) string {
@@ -238,20 +262,136 @@ func targetDir(gameDir string, t ProjectType, f File, world string) (string, err
 		if fi, err := os.Stat(worldDir); err != nil || !fi.IsDir() {
 			return "", fmt.Errorf("content: world %q does not exist", world)
 		}
-		return filepath.Join(worldDir, "datapacks"), nil
+		dir := filepath.Join(worldDir, "datapacks")
+		if err := checkRealWithin(gameDir, dir); err != nil {
+			return "", err
+		}
+		return dir, nil
 	case Modpack:
 		return "", errors.New("content: modpacks are installed as new instances, not into one")
 	default:
 		return "", fmt.Errorf("content: cannot install project type %q", t)
 	}
-	return fsutil.Within(gameDir, sub)
+	dir, err := fsutil.Within(gameDir, sub)
+	if err != nil {
+		return "", err
+	}
+	if err := checkRealWithin(gameDir, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// checkRealWithin verifies that dir still resolves inside gameDir after
+// following symlinks and Windows directory junctions along existing path
+// components.
+func checkRealWithin(gameDir, dir string) error {
+	realBase, err := resolveRealPath(gameDir)
+	if err != nil {
+		return fmt.Errorf("content: resolve instance directory %q: %w", gameDir, err)
+	}
+	realDir, err := resolveRealPath(dir)
+	if err != nil {
+		return fmt.Errorf("content: resolve target directory %q: %w", dir, err)
+	}
+	if _, err := fsutil.Within(realBase, realDir); err != nil {
+		return fmt.Errorf("content: target directory %q resolves outside instance directory: %w", dir, err)
+	}
+	return nil
+}
+
+// resolveRealPath resolves symlinks and Windows directory junctions along p,
+// including when trailing path components do not exist yet.
+func resolveRealPath(p string) (string, error) {
+	cur := filepath.Clean(p)
+	var missing []string
+	for {
+		_, err := os.Lstat(cur)
+		if err == nil {
+			resolved, err := evalAllLinks(cur)
+			if err != nil {
+				return "", err
+			}
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+const maxLinkHops = 64
+
+// evalAllLinks resolves symlinks and Windows directory junctions along
+// existing path p. On Windows, filepath.EvalSymlinks does not follow NTFS
+// directory junctions, whereas os.Readlink resolves both.
+func evalAllLinks(p string) (string, error) {
+	cur := filepath.Clean(p)
+	for range maxLinkHops {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err != nil {
+			return "", err
+		}
+		next, changed, err := followOneLink(resolved)
+		if err != nil {
+			return "", err
+		}
+		if !changed {
+			return resolved, nil
+		}
+		cur = next
+	}
+	return "", fmt.Errorf("too many links resolving %q", p)
+}
+
+func followOneLink(p string) (string, bool, error) {
+	var prefixes []string
+	for cur := filepath.Clean(p); ; {
+		prefixes = append(prefixes, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	for i := len(prefixes) - 1; i >= 0; i-- {
+		prefix := prefixes[i]
+		target, err := os.Readlink(prefix)
+		if err != nil {
+			continue
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(prefix), target)
+		}
+		if i == 0 {
+			return filepath.Clean(target), true, nil
+		}
+		rest, err := filepath.Rel(prefix, p)
+		if err != nil {
+			return "", false, err
+		}
+		return filepath.Clean(filepath.Join(target, rest)), true, nil
+	}
+	return p, false, nil
 }
 
 // downloadFile describes f for the download engine. exists is true when a
 // file of that name is already in dir: it is not downloaded again.
-func (s *Service) downloadFile(dir string, f File) (df download.File, exists bool, err error) {
+func (s *Service) downloadFile(gameDir, dir string, f File) (df download.File, exists bool, err error) {
 	if !validName(f.FileName) {
 		return df, false, fmt.Errorf("content: invalid file name %q", f.FileName)
+	}
+	if err := checkRealWithin(gameDir, dir); err != nil {
+		return df, false, err
 	}
 	path, err := fsutil.Within(dir, f.FileName)
 	if err != nil {
