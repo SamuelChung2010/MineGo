@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/SamuelChung2010/MineGo/core/account"
+	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/install"
@@ -16,6 +18,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/launch"
 	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/modloader"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
@@ -82,6 +85,8 @@ type service struct {
 	commands launch.Builder
 	// runner starts game processes and streams their output as events on bus.
 	runner launch.Runner
+	// launcherVersion is Deps.LauncherVersion, "0.0.0-dev" when empty.
+	launcherVersion string
 
 	cacheDir string
 	client   *http.Client
@@ -123,9 +128,16 @@ func newService(deps Deps) (*service, error) {
 	}
 
 	// Modules that fetch (meta, java, the download engine) all use client.
+	// It names MineGo with the app's version unless the settings name a
+	// User-Agent (ADR 0009).
+	version := cmp.Or(deps.LauncherVersion, "0.0.0-dev")
 	client := deps.HTTP
 	if client == nil {
-		c, err := netx.NewClient(cfg.Network, deps.Proxy)
+		network := cfg.Network
+		if network.UserAgent == "" {
+			network.UserAgent = netx.UserAgent(version)
+		}
+		c, err := netx.NewClient(network, deps.Proxy)
 		if err != nil {
 			return nil, fmt.Errorf("core: HTTP client: %w", err)
 		}
@@ -179,6 +191,7 @@ func newService(deps Deps) (*service, error) {
 		platform:           deps.Platform,
 		commands:           launch.NewBuilder(),
 		runner:             launch.NewRunner(bus, launch.RunnerOptions{Clock: clock}),
+		launcherVersion:    version,
 		cacheDir:           deps.Paths.Cache,
 		client:             client,
 		clock:              clock,
@@ -344,6 +357,55 @@ func (s *service) SaveSettings(cfg settings.Settings) error {
 		s.gameRoot = newRoot
 	}
 	return nil
+}
+
+// The methods below were added to API by task #49. Each returns, or fails
+// its task with, a notImplementedError that names the task wiring it.
+
+func (s *service) LoaderVersions(context.Context, modloader.Kind, string) ([]modloader.Version, error) {
+	return nil, &notImplementedError{"LoaderVersions", "tasks #13 (Fabric, Quilt) and #50 (Forge, NeoForge)"}
+}
+
+func (s *service) InstallGame(req InstallRequest) task.ID {
+	name := "安装 Minecraft " + req.GameVersion
+	if req.Loader != modloader.Vanilla {
+		name += " " + req.Loader.Name() + " " + req.LoaderVersion
+	}
+	return s.failNotImplemented(name, &notImplementedError{"InstallGame", "task #13"})
+}
+
+func (s *service) Worlds(context.Context, string) ([]string, error) {
+	return nil, &notImplementedError{"Worlds", "task #51"}
+}
+
+func (s *service) SearchContent(context.Context, content.Query) (*content.SearchResult, error) {
+	return nil, &notImplementedError{"SearchContent", "task #51"}
+}
+
+func (s *service) ContentCategories(context.Context, content.ProjectType) ([]content.Category, error) {
+	return nil, &notImplementedError{"ContentCategories", "task #51"}
+}
+
+func (s *service) ContentFiles(context.Context, content.Source, content.ProjectType, string, string, modloader.Kind) ([]content.File, error) {
+	return nil, &notImplementedError{"ContentFiles", "task #51"}
+}
+
+func (s *service) Image(context.Context, string) ([]byte, error) {
+	return nil, &notImplementedError{"Image", "task #51"}
+}
+
+func (s *service) InstallContent(req ContentRequest) task.ID {
+	return s.failNotImplemented("安装 "+req.File.DisplayName, &notImplementedError{"InstallContent", "task #51"})
+}
+
+func (s *service) InstallModpack(req ModpackRequest) task.ID {
+	return s.failNotImplemented("安装整合包 "+req.InstanceName, &notImplementedError{"InstallModpack", "task #54"})
+}
+
+// failNotImplemented starts a task that fails at once with err, so a method
+// that starts work keeps returning a task ID before its module is wired.
+func (s *service) failNotImplemented(name string, err *notImplementedError) task.ID {
+	return s.tasks.Start(name, func(task.Handle) error { return err })
 }
 
 // notImplementedError is the error of an API method whose module is not

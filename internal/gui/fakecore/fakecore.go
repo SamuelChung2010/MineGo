@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/java"
@@ -58,16 +59,50 @@ type Options struct {
 	InstancesErr    error
 	SettingsErr     error
 	SaveSettingsErr error
+
+	// Latency delays every method that takes a context, timed on Clock, so
+	// front ends show their loading states; a done context ends the wait
+	// with its error. Zero means no delay.
+	Latency time.Duration
+	// ExtraProjects adds that many generated projects to every content type,
+	// alternating between the sources, for long-list and paging tests.
+	ExtraProjects int
+	// FailSources lists the content sources whose searches fail. With
+	// content.AllSources the other source still answers and
+	// SearchResult.Failed names the failed one, with a message.
+	FailSources []content.Source
+	// FailFiles maps content file IDs (InstallContent's File.ID,
+	// InstallModpack's FileID) whose install fails partway to the reported
+	// ErrorInfo. InstallGame fails for FailVersions, keyed by the game
+	// version or by the version ID it installs.
+	FailFiles map[string]*event.ErrorInfo
+	// InitialWorlds maps instance IDs to their saves, most recently played
+	// first. Nil gives the default instances a few demo saves.
+	InitialWorlds map[string][]string
+
+	LoaderVersionsErr error
+	// ContentErr fails SearchContent, ContentCategories and ContentFiles.
+	ContentErr error
+	ImageErr   error
+	WorldsErr  error
 }
 
 // DemoOptions returns options suitable for running the desktop GUI with
-// realistic simulated progress, including one version configured to simulate a
-// checksum failure.
+// realistic simulated progress and latency, including one version and one
+// content file configured to simulate a checksum failure.
 func DemoOptions() Options {
 	return Options{
 		StepInterval: 350 * time.Millisecond,
+		Latency:      300 * time.Millisecond,
 		FailVersions: map[string]*event.ErrorInfo{
 			"25w13a": {
+				Code:      "download.checksum",
+				Message:   "SHA-1 校验失败（模拟故障）",
+				Retryable: true,
+			},
+		},
+		FailFiles: map[string]*event.ErrorInfo{
+			demoFailingFileID(): {
 				Code:      "download.checksum",
 				Message:   "SHA-1 校验失败（模拟故障）",
 				Retryable: true,
@@ -81,6 +116,7 @@ type simTaskKind int
 const (
 	kindInstall simTaskKind = iota
 	kindLaunch
+	kindScript
 )
 
 type simTask struct {
@@ -88,8 +124,19 @@ type simTask struct {
 	kind       simTaskKind
 	targetID   string // versionID for install, instanceID for launch
 	step       int
+	script     []scriptStep // the steps of a kindScript task
 	cancelStop chan struct{}
 	stopOnce   sync.Once
+}
+
+// scriptStep is one Step of a kindScript task: the task reports stage and
+// progress, then fails with err if it is set. After the last step the task
+// succeeds and done, if set, runs with f.mu held.
+type scriptStep struct {
+	stage    string
+	progress event.Progress
+	err      *event.ErrorInfo
+	done     func()
 }
 
 func (t *simTask) stopTimer() {
@@ -129,6 +176,10 @@ type FakeCore struct {
 	javas        []java.Runtime
 	failVersions map[string]*event.ErrorInfo
 	failInsts    map[string]*event.ErrorInfo
+	failFiles    map[string]*event.ErrorInfo
+	projects     []*fakeProject
+	worlds       map[string][]string
+	installed    []core.ContentRequest
 	wg           sync.WaitGroup
 }
 
@@ -169,6 +220,21 @@ func New(opts Options) *FakeCore {
 			failI[k] = &cp
 		}
 	}
+	failF := make(map[string]*event.ErrorInfo, len(opts.FailFiles))
+	for k, v := range opts.FailFiles {
+		if v != nil {
+			cp := *v
+			failF[k] = &cp
+		}
+	}
+	worlds := defaultWorlds()
+	if opts.InitialWorlds != nil {
+		worlds = make(map[string][]string, len(opts.InitialWorlds))
+		for k, v := range opts.InitialWorlds {
+			worlds[k] = slices.Clone(v)
+		}
+	}
+	opts.FailSources = slices.Clone(opts.FailSources)
 
 	return &FakeCore{
 		opts:         opts,
@@ -181,6 +247,31 @@ func New(opts Options) *FakeCore {
 		javas:        javas,
 		failVersions: failV,
 		failInsts:    failI,
+		failFiles:    failF,
+		projects:     demoProjects(opts.ExtraProjects),
+		worlds:       worlds,
+	}
+}
+
+// wait waits Options.Latency, or until ctx is done.
+func (f *FakeCore) wait(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.opts.Latency <= 0 {
+		return nil
+	}
+	clock := f.opts.Clock
+	if clock == nil {
+		clock = event.SystemClock{}
+	}
+	t := clock.NewTimer(f.opts.Latency)
+	select {
+	case <-t.C():
+		return nil
+	case <-ctx.Done():
+		t.Stop()
+		return ctx.Err()
 	}
 }
 
@@ -289,7 +380,7 @@ func (f *FakeCore) Cancel(id task.ID) bool {
 
 // Versions returns a defensive copy of the simulated version list.
 func (f *FakeCore) Versions(ctx context.Context) (*core.VersionList, error) {
-	if err := ctx.Err(); err != nil {
+	if err := f.wait(ctx); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
@@ -423,8 +514,174 @@ func (f *FakeCore) Step(id task.ID) bool {
 		f.stepInstallLocked(t)
 	case kindLaunch:
 		f.stepLaunchLocked(t)
+	case kindScript:
+		f.stepScriptLocked(t)
 	}
 	return true
+}
+
+// startScript starts a kindScript task that runs script, one step per Step.
+// The task starts in stage "plan" with the first step's totals.
+func (f *FakeCore) startScript(prefix, name string, script []scriptStep) task.ID {
+	f.mu.Lock()
+	f.nextID++
+	id := task.ID(fmt.Sprintf("%s-%d", prefix, f.nextID))
+	st := &simTask{
+		info: task.Info{
+			ID:      id,
+			Name:    name,
+			Stage:   "plan",
+			State:   task.Running,
+			Started: time.Now(),
+			Progress: event.Progress{
+				ItemsTotal: script[0].progress.ItemsTotal,
+				BytesTotal: script[0].progress.BytesTotal,
+			},
+		},
+		kind:   kindScript,
+		script: script,
+	}
+	f.tasks = append(f.tasks, st)
+	f.taskIndex[id] = st
+	f.publishLocked(event.Event{
+		Kind:     event.TaskStarted,
+		TaskID:   string(id),
+		Name:     st.info.Name,
+		Stage:    st.info.Stage,
+		Progress: st.info.Progress,
+	})
+	shouldAuto := !f.opts.ManualStep && !f.closed
+	if shouldAuto {
+		st.cancelStop = make(chan struct{})
+		f.wg.Add(1)
+	}
+	f.mu.Unlock()
+
+	if shouldAuto {
+		go f.runAuto(st)
+	}
+	return id
+}
+
+func (f *FakeCore) stepScriptLocked(t *simTask) {
+	s := t.script[min(t.step, len(t.script))-1]
+	t.info.Stage = s.stage
+	if s.err != nil {
+		cp := *s.err
+		t.info.State = task.Failed
+		t.info.Ended = time.Now()
+		t.info.Err = &cp
+		t.info.Progress.BytesPerSec = 0
+		t.stopTimer()
+		f.publishLocked(event.Event{
+			Kind:   event.TaskFailed,
+			TaskID: string(t.info.ID),
+			Name:   t.info.Name,
+			Stage:  t.info.Stage,
+			Err:    &cp,
+		})
+		return
+	}
+	t.info.Progress = s.progress
+	progress := event.Event{
+		Kind:     event.TaskProgress,
+		TaskID:   string(t.info.ID),
+		Name:     t.info.Name,
+		Stage:    t.info.Stage,
+		Progress: t.info.Progress,
+	}
+	if t.step < len(t.script) {
+		f.publishLocked(progress)
+		return
+	}
+	if s.done != nil {
+		s.done()
+	}
+	t.info.State = task.Succeeded
+	t.info.Ended = time.Now()
+	t.stopTimer()
+	f.publishLocked(progress, event.Event{
+		Kind:     event.TaskFinished,
+		TaskID:   string(t.info.ID),
+		Name:     t.info.Name,
+		Stage:    t.info.Stage,
+		Progress: t.info.Progress,
+	})
+}
+
+// failScript is the script of a task that fails at its first step with the
+// given code and message.
+func failScript(code, message string) []scriptStep {
+	return []scriptStep{{stage: "plan", err: &event.ErrorInfo{Code: code, Message: message}}}
+}
+
+// downloadScript is the script of an install that downloads bytesTotal in
+// items files: a plan step, three download steps (the second fails with
+// fail when it is set), then postSteps post-process steps. The last step
+// runs done.
+func downloadScript(items int, bytesTotal int64, postSteps int, fail *event.ErrorInfo, done func()) []scriptStep {
+	p := func(items, total int, bytes, bytesTotal, speed int64) event.Progress {
+		return event.Progress{Items: int64(items), ItemsTotal: int64(total), Bytes: bytes, BytesTotal: bytesTotal, BytesPerSec: speed}
+	}
+	s := []scriptStep{
+		{stage: "plan", progress: p(0, items, 0, bytesTotal, 0)},
+		{stage: "download", progress: p(items/4, items, bytesTotal/4, bytesTotal, 8_500_000)},
+		{stage: "download", progress: p(items*2/3, items, bytesTotal*2/3, bytesTotal, 11_200_000), err: fail},
+		{stage: "download", progress: p(items, items, bytesTotal, bytesTotal, 0)},
+	}
+	for range postSteps {
+		s = append(s, scriptStep{stage: "post-process", progress: p(items, items, bytesTotal, bytesTotal, 0)})
+	}
+	s[len(s)-1].done = done
+	return s
+}
+
+// markVersionLocked records versionID as installed and complete; inheritsFrom
+// is the vanilla version a loader version builds on.
+func (f *FakeCore) markVersionLocked(versionID, inheritsFrom string) {
+	vType := "release"
+	for _, av := range f.versions.Available {
+		if av.ID == versionID || (inheritsFrom != "" && av.ID == inheritsFrom) {
+			if av.Type != "" {
+				vType = av.Type
+			}
+			break
+		}
+	}
+	for i := range f.versions.Installed {
+		if f.versions.Installed[i].ID == versionID {
+			f.versions.Installed[i].Complete = true
+			return
+		}
+	}
+	f.versions.Installed = append(f.versions.Installed, meta.InstalledVersion{
+		ID:           versionID,
+		Type:         vType,
+		InheritsFrom: inheritsFrom,
+		Complete:     true,
+	})
+}
+
+// newInstanceLocked adds an isolated instance of versionID whose ID is base,
+// or base-2, base-3… when that is taken, and returns its ID.
+func (f *FakeCore) newInstanceLocked(base, name, versionID string) string {
+	id := base
+	for n := 2; slices.ContainsFunc(f.instances, func(in instance.Instance) bool { return in.ID == id }); n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	if name == "" {
+		name = versionID
+	}
+	f.instances = append(f.instances, instance.Instance{ID: id, Name: name, VersionID: versionID, Isolated: true})
+	return id
+}
+
+func (f *FakeCore) instanceLocked(id string) (instance.Instance, bool) {
+	i := slices.IndexFunc(f.instances, func(in instance.Instance) bool { return in.ID == id })
+	if i < 0 {
+		return instance.Instance{}, false
+	}
+	return f.instances[i], true
 }
 
 // StepAll advances every currently running task by one step and returns the
@@ -549,30 +806,7 @@ func (f *FakeCore) stepInstallLocked(t *simTask) {
 }
 
 func (f *FakeCore) markInstalledLocked(versionID string) {
-	vType := "release"
-	for _, av := range f.versions.Available {
-		if av.ID == versionID {
-			if av.Type != "" {
-				vType = av.Type
-			}
-			break
-		}
-	}
-	foundInstalled := false
-	for i := range f.versions.Installed {
-		if f.versions.Installed[i].ID == versionID {
-			f.versions.Installed[i].Complete = true
-			foundInstalled = true
-			break
-		}
-	}
-	if !foundInstalled {
-		f.versions.Installed = append(f.versions.Installed, meta.InstalledVersion{
-			ID:       versionID,
-			Type:     vType,
-			Complete: true,
-		})
-	}
+	f.markVersionLocked(versionID, "")
 
 	if f.opts.NoInstanceOnInstall {
 		return
@@ -728,7 +962,7 @@ func (f *FakeCore) stepLaunchLocked(t *simTask) {
 
 // Instances returns a defensive copy of all instances.
 func (f *FakeCore) Instances(ctx context.Context) ([]instance.Instance, error) {
-	if err := ctx.Err(); err != nil {
+	if err := f.wait(ctx); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
@@ -741,7 +975,7 @@ func (f *FakeCore) Instances(ctx context.Context) ([]instance.Instance, error) {
 
 // SaveInstance updates an existing instance or appends a new one.
 func (f *FakeCore) SaveInstance(ctx context.Context, in instance.Instance) error {
-	if err := ctx.Err(); err != nil {
+	if err := f.wait(ctx); err != nil {
 		return err
 	}
 	f.mu.Lock()
@@ -760,7 +994,7 @@ func (f *FakeCore) SaveInstance(ctx context.Context, in instance.Instance) error
 
 // JavaRuntimes returns a defensive copy of simulated discovered Java runtimes.
 func (f *FakeCore) JavaRuntimes(ctx context.Context) ([]java.Runtime, error) {
-	if err := ctx.Err(); err != nil {
+	if err := f.wait(ctx); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()

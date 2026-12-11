@@ -63,7 +63,7 @@ func (s *service) Launch(id string) task.ID {
 		h.SetStage("launch")
 		cmd, err := s.commands.Build(game.version, game.platform, launch.Options{
 			Root: cfg.GameRoot, GameDir: dir, Account: player, Runtime: game.runtime,
-			MaxMemoryMB: memory, ExtraJVMArgs: in.JVMArgs, LauncherName: "MineGo", LauncherVersion: "0.0.0",
+			MaxMemoryMB: memory, ExtraJVMArgs: in.JVMArgs, LauncherName: "MineGo", LauncherVersion: s.launcherVersion,
 		})
 		if err != nil {
 			return fmt.Errorf("core: build command for %q: %w", id, err)

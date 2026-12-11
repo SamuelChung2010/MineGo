@@ -18,6 +18,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
+	"github.com/SamuelChung2010/MineGo/internal/version"
 )
 
 // testCLI is a cli writing to buffers, with the user's directories in a
@@ -136,8 +137,8 @@ func TestPaths(t *testing.T) {
 		t.Fatalf("status %d, stderr:\n%s", code, c.err.String())
 	}
 	want := core.Paths{Data: filepath.Join(c.dir, "config", "MineGo"), Cache: filepath.Join(c.dir, "cache", "MineGo")}
-	if f.deps.Paths != want || f.deps.Platform != platform.Current() || f.deps.Proxy == nil {
-		t.Errorf("Core got %+v, want paths %+v, this platform and the system proxy", f.deps, want)
+	if f.deps.Paths != want || f.deps.Platform != platform.Current() || f.deps.Proxy == nil || f.deps.LauncherVersion != version.Launcher {
+		t.Errorf("Core got %+v, want paths %+v, this platform, the system proxy and version %s", f.deps, want, version.Launcher)
 	}
 
 	c = newCLI(t, f.newCore)

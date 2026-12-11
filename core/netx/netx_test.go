@@ -1,6 +1,7 @@
 package netx
 
 import (
+	"cmp"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -58,23 +59,32 @@ func TestProxyModes(t *testing.T) {
 	}
 }
 
+// The User-Agent is the one registered with MCIM (ADR 0009), unless the
+// settings name another.
 func TestUserAgent(t *testing.T) {
-	var got string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.Header.Get("User-Agent")
-	}))
-	defer srv.Close()
-	c, err := NewClient(Config{ProxyMode: ProxyNone}, nil)
-	if err != nil {
-		t.Fatal(err)
+	for version, want := range map[string]string{"0.1.0-alpha.1": "MineGo/0.1.0-alpha.1", "": "MineGo/0.0.0-dev"} {
+		if got := UserAgent(version); got != want {
+			t.Errorf("UserAgent(%q) = %q, want %q", version, got, want)
+		}
 	}
-	resp, err := c.Get(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if got != DefaultUserAgent {
-		t.Errorf("User-Agent %q, want %q", got, DefaultUserAgent)
+	for _, setting := range []string{"", "Custom/1.0"} {
+		var got string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("User-Agent")
+		}))
+		c, err := NewClient(Config{ProxyMode: ProxyNone, UserAgent: setting}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.Get(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		srv.Close() // waits for the handler
+		if want := cmp.Or(setting, "MineGo/0.0.0-dev"); got != want {
+			t.Errorf("with UserAgent %q in the settings, sent %q, want %q", setting, got, want)
+		}
 	}
 }
 

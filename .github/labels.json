@@ -19,6 +19,7 @@
 
   { "name": "machine:m1", "color": "c5def5", "description": "Runs on m1 (docs/MACHINES.md)" },
   { "name": "machine:m2", "color": "c5def5", "description": "Runs on m2 (docs/MACHINES.md)" },
+  { "name": "machine:m3", "color": "c5def5", "description": "Runs on m3 (docs/MACHINES.md)" },
 
   { "name": "priority:p0", "color": "b60205", "description": "Alpha cannot ship without it" },
   { "name": "priority:p1", "color": "d93f0b", "description": "Alpha should have it; cut if late" },
