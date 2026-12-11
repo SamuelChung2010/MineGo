@@ -186,8 +186,10 @@ func newService(deps Deps) (*service, error) {
 		tasks:     task.NewManager(bus, task.Options{Clock: clock}),
 		downloads: downloads,
 		providers: map[modloader.Kind]modloader.Provider{
-			modloader.Fabric: modloader.NewFabric(client, netx.BMCLAPI),
-			modloader.Quilt:  modloader.NewQuilt(client, netx.BMCLAPI),
+			modloader.Fabric:   modloader.NewFabric(client, netx.BMCLAPI),
+			modloader.Quilt:    modloader.NewQuilt(client, netx.BMCLAPI),
+			modloader.Forge:    modloader.NewForge(client, netx.BMCLAPI, downloads, deps.Platform),
+			modloader.NeoForge: modloader.NewNeoForge(client, netx.BMCLAPI, downloads, deps.Platform),
 		},
 		javas:              javas,
 		javaSlot:           make(chan struct{}, 1),
