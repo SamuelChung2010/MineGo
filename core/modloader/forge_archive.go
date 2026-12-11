@@ -91,6 +91,7 @@ func parseForgeProfile(z *zip.Reader, game, id string) (*forgeProfile, *meta.Cli
 
 // forgePath checks portable archive and Maven paths, including existing links.
 func forgePath(base, rel string) (string, error) {
+	base = filepath.Clean(base)
 	if !fs.ValidPath(rel) || rel == "." || strings.ContainsAny(rel, "\\:\x00") {
 		return "", fmt.Errorf("invalid relative path %q", rel)
 	}
