@@ -26,12 +26,16 @@ type forgeCatalog struct {
 }
 
 type forgeBuild struct {
-	version  string
-	released time.Time
-	stable   bool
+	version     string
+	released    time.Time
+	stable      bool
+	recommended bool
 }
 
-func (c forgeCatalog) repository() string {
+func (c forgeCatalog) repository(game string) string {
+	if c.neo && game == "1.20.1" {
+		return "https://maven.neoforged.net/releases/net/neoforged/forge"
+	}
 	if c.neo {
 		return neoMaven
 	}
@@ -54,12 +58,15 @@ func (c forgeCatalog) versions(ctx context.Context, game string) ([]forgeBuild, 
 	if !validBuildID(game) {
 		return nil, fmt.Errorf("invalid game version %q", game)
 	}
-	repo := c.repository()
+	repo := c.repository(game)
 	metadata := repo + "/maven-metadata.xml"
 	suffix := "/maven/net/minecraftforge/forge/maven-metadata.xml"
 	endpoint := "/forge/minecraft/"
 	if c.neo {
 		suffix = "/maven/net/neoforged/neoforge/maven-metadata.xml"
+		if game == "1.20.1" {
+			suffix = "/maven/net/neoforged/forge/maven-metadata.xml"
+		}
 		endpoint = "/neoforge/list/"
 	}
 	var failures []error
@@ -83,6 +90,15 @@ func (c forgeCatalog) versions(ctx context.Context, game string) ([]forgeBuild, 
 		}
 		if bmcl && len(builds) == 0 {
 			continue
+		}
+		if !c.neo && len(builds) > 0 {
+			recommended := c.recommendedForge(ctx, game, base, bmcl)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			for i := range builds {
+				builds[i].recommended = builds[i].version == recommended
+			}
 		}
 		slices.SortFunc(builds, func(a, b forgeBuild) int { return compareBuild(b.version, a.version) })
 		return slices.CompactFunc(builds, func(a, b forgeBuild) bool { return a.version == b.version }), nil
@@ -139,9 +155,42 @@ func (c forgeCatalog) bmclBuilds(data []byte, game string) ([]forgeBuild, error)
 			version += "-" + r.Branch
 		}
 		released, _ := time.Parse(time.RFC3339, r.Modified)
-		builds = append(builds, forgeBuild{version, released, releaseBuild(version)})
+		builds = append(builds, forgeBuild{version: version, released: released, stable: releaseBuild(version)})
 	}
 	return builds, nil
+}
+
+// Promotions are optional metadata: an unavailable recommendation must
+// not hide builds that the catalog has already returned successfully.
+func (c forgeCatalog) recommendedForge(ctx context.Context, game, base string, bmcl bool) string {
+	key := game + "-recommended"
+	if bmcl {
+		data, err := forgeMetadata(ctx, c.client, base+"/forge/promos", 4<<20)
+		var rows []struct {
+			Name  string
+			Build struct{ Version, Branch string }
+		}
+		if err == nil && json.Unmarshal(data, &rows) == nil {
+			for _, r := range rows {
+				if r.Name == key {
+					if r.Build.Branch != "" {
+						return r.Build.Version + "-" + r.Build.Branch
+					}
+					return r.Build.Version
+				}
+			}
+			return ""
+		}
+	}
+	const official = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
+	for _, u := range c.mirror.Candidates(official) {
+		data, err := forgeMetadata(ctx, c.client, u, 1<<20)
+		var doc struct{ Promos map[string]string }
+		if err == nil && json.Unmarshal(data, &doc) == nil && doc.Promos != nil {
+			return doc.Promos[key]
+		}
+	}
+	return ""
 }
 
 func (c forgeCatalog) mavenBuilds(data []byte, game string) ([]forgeBuild, error) {
@@ -157,7 +206,7 @@ func (c forgeCatalog) mavenBuilds(data []byte, game string) ([]forgeBuild, error
 		if !validBuildID(v) {
 			continue
 		}
-		if c.neo {
+		if c.neo && game != "1.20.1" {
 			if neoGame(v) != game {
 				continue
 			}

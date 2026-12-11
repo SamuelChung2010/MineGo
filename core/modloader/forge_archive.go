@@ -23,7 +23,8 @@ type forgeProfile struct {
 	Data            map[string]struct{ Client string }
 	// Earlier Forge installers embed the child JSON and universal jar directly.
 	Install     struct{ Minecraft, Path, FilePath string }
-	VersionInfo *meta.ClientJSON
+	VersionInfo json.RawMessage
+	childJSON   []byte
 }
 
 type forgeProcessor struct {
@@ -68,25 +69,35 @@ func parseForgeProfile(z *zip.Reader, game, id string) (*forgeProfile, *meta.Cli
 			return nil, nil, fmt.Errorf("installer targets %q, requested %q", parent, game)
 		}
 	}
-	child := profile.VersionInfo
-	if child == nil {
+	raw := profile.VersionInfo
+	if len(raw) == 0 {
 		name := strings.TrimPrefix(profile.JSON, "/")
 		if name == "" {
 			name = "version.json"
 		}
-		b, err := forgeEntry(z, name, 8<<20)
+		raw, err = forgeEntry(z, name, 8<<20)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read child metadata: %w", err)
 		}
-		if err = json.Unmarshal(b, &child); err != nil {
-			return nil, nil, fmt.Errorf("decode child metadata: %w", err)
-		}
 	}
-	if child == nil || child.MainClass == "" || child.InheritsFrom != "" && child.InheritsFrom != game {
+	var child meta.ClientJSON
+	if err = json.Unmarshal(raw, &child); err != nil {
+		return nil, nil, fmt.Errorf("decode child metadata: %w", err)
+	}
+	if child.MainClass == "" || child.InheritsFrom != "" && child.InheritsFrom != game {
 		return nil, nil, fmt.Errorf("invalid child metadata for %s", game)
 	}
 	child.ID, child.InheritsFrom = id, game
-	return &profile, child, nil
+	// Keep installer-specific fields, including unknown nested library and JVM
+	// metadata. Only the two identifiers belong to the launcher.
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		return nil, nil, err
+	}
+	fields["id"], _ = json.Marshal(id)
+	fields["inheritsFrom"], _ = json.Marshal(game)
+	profile.childJSON, err = json.Marshal(fields)
+	return &profile, &child, err
 }
 
 // forgePath checks portable archive and Maven paths, including existing links.

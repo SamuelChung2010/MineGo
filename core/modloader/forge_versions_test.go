@@ -24,6 +24,7 @@ func TestForgeCatalog(t *testing.T) {
 		{"first patch", "26.1.1", "broken mirror", true, []string{"26.1.1.9"}},
 		{"second patch", "26.1.2", `[{"version":"26.1.2.9","mcversion":"26.1.2"},{"version":"26.1.1.9","mcversion":"26.1.2"}]`, true, []string{"26.1.2.9"}},
 		{"legacy number", "1.21.1", "[]", true, []string{"21.1.3"}},
+		{"first NeoForge Maven artifact", "1.20.1", "[]", true, []string{"47.1.106"}},
 		{"forge fallback", "1.12.2", "[]", false, []string{"14.23.5.2864"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -32,13 +33,20 @@ func TestForgeCatalog(t *testing.T) {
 			if tc.neo {
 				endpoint = "/neoforge/list/" + tc.game
 				group = "/net/neoforged/neoforge"
+				if tc.game == "1.20.1" {
+					group = "/net/neoforged/forge"
+				}
 			}
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case endpoint:
 					fmt.Fprint(w, tc.mirrorRows)
+				case "/forge/promos":
+					fmt.Fprint(w, `[{"name":"1.20.1-recommended","build":{"version":"47.9"}}]`)
+				case "/official/promotions_slim.json":
+					fmt.Fprint(w, `{"promos":{"1.12.2-recommended":"14.23.5.2864"}}`)
 				case "/official/maven-metadata.xml":
-					fmt.Fprint(w, "<metadata><versioning><versions><version>"+strings.Join([]string{"1.12.2-14.23.5.2864", "21.1.3", "26.1.0.2", "26.1.0.10", "26.1.1.9", "26.1.2.9"}, "</version><version>")+"</version></versions></versioning></metadata>")
+					fmt.Fprint(w, "<metadata><versioning><versions><version>"+strings.Join([]string{"1.20.1-47.1.106", "1.12.2-14.23.5.2864", "21.1.3", "26.1.0.2", "26.1.0.10", "26.1.1.9", "26.1.2.9"}, "</version><version>")+"</version></versions></versioning></metadata>")
 				default:
 					t.Errorf("unexpected path %q", r.URL.Path)
 					http.NotFound(w, r)
@@ -46,6 +54,9 @@ func TestForgeCatalog(t *testing.T) {
 			}))
 			defer s.Close()
 			c := forgeCatalog{s.Client(), forgeMirrorFunc(func(u string) []string {
+				if strings.HasSuffix(u, "/promotions_slim.json") {
+					return []string{s.URL + "/official/promotions_slim.json"}
+				}
 				if !strings.HasSuffix(u, group+"/maven-metadata.xml") {
 					t.Fatalf("unexpected URL %s", u)
 				}
@@ -57,6 +68,9 @@ func TestForgeCatalog(t *testing.T) {
 			}
 			var got []string
 			for _, b := range builds {
+				if b.recommended != (b.version == "47.9" || b.version == "14.23.5.2864") {
+					t.Errorf("recommendation: %+v", b)
+				}
 				got = append(got, b.version)
 			}
 			if !reflect.DeepEqual(got, tc.want) {

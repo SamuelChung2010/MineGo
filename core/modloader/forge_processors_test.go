@@ -185,7 +185,7 @@ func TestIntegrationForgeProcessors(t *testing.T) {
 }
 
 func TestForgeLegacyProfile(t *testing.T) {
-	b := forgeTestJar(t, map[string][]byte{"install_profile.json": []byte(`{"install":{"minecraft":"1.12.2","path":"test:forge:1","filePath":"universal.jar"},"versionInfo":{"mainClass":"legacy.Main","minecraftArguments":"--tweakClass legacy.Tweak"}}`)})
+	b := forgeTestJar(t, map[string][]byte{"install_profile.json": []byte(`{"install":{"minecraft":"1.12.2","path":"test:forge:1","filePath":"universal.jar"},"versionInfo":{"mainClass":"legacy.Main","minecraftArguments":"--tweakClass legacy.Tweak","vendor":{"unknown":[1,2]}}}`)})
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
 		t.Fatal(err)
@@ -196,5 +196,12 @@ func TestForgeLegacyProfile(t *testing.T) {
 	}
 	if _, _, err = parseForgeProfile(z, "1.20.1", "wrong"); err == nil {
 		t.Fatal("accepted wrong parent")
+	}
+	var child struct {
+		ID, InheritsFrom string
+		Vendor           struct{ Unknown []int }
+	}
+	if err = json.Unmarshal(p.childJSON, &child); err != nil || child.ID != "local" || child.InheritsFrom != "1.12.2" || !slices.Equal(child.Vendor.Unknown, []int{1, 2}) {
+		t.Fatalf("child JSON: %s, %v", p.childJSON, err)
 	}
 }

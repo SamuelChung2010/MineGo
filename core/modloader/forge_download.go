@@ -22,10 +22,12 @@ func (c forgeCatalog) installerURL(game, version string) (string, error) {
 		if neoGame(version) != game {
 			return "", fmt.Errorf("NeoForge %q does not target %s", version, game)
 		}
-		artifact = "neoforge"
-		build = version
+		if game != "1.20.1" {
+			artifact = "neoforge"
+			build = version
+		}
 	}
-	return c.repository() + "/" + build + "/" + artifact + "-" + build + "-installer.jar", nil
+	return c.repository(game) + "/" + build + "/" + artifact + "-" + build + "-installer.jar", nil
 }
 
 func (c forgeCatalog) fetchInstaller(ctx context.Context, engine download.Engine, game, version, path string, h task.Handle) error {

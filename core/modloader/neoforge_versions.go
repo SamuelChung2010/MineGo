@@ -19,6 +19,10 @@ func neoGame(version string) string {
 	if err != nil {
 		return ""
 	}
+	// NeoForge's original 1.20.1 builds kept Forge's 47.x numbering.
+	if major == 47 && len(parts) == 3 {
+		return "1.20.1"
+	}
 	if major >= 26 {
 		if len(parts) != 4 {
 			return ""
