@@ -69,10 +69,27 @@ func (v *vanilla) Install(ctx context.Context, req Request, h task.Handle) error
 	}
 	defer unlock()
 
+	if layer := req.Layer; layer != nil && (layer.Prepare == nil || !pathSegment(layer.VersionID) || layer.VersionID == req.VersionID) {
+		return fmt.Errorf("install: invalid child of %q", req.VersionID)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("install: create version directory: %w", err)
 	}
-	marker := filepath.Join(dir, ".incomplete")
+	marker, err := gamePath(dir, ".incomplete")
+	if err != nil {
+		return err
+	}
+	// A launch-time repair cannot replay an unfinished installer. Only a
+	// successful layer install may clear its processor completion marker.
+	if info, err := os.Stat(marker); err == nil && info.Size() == int64(len(pendingLayer)) {
+		data, err := os.ReadFile(marker)
+		if err != nil {
+			return err
+		}
+		if string(data) == pendingLayer {
+			return fmt.Errorf("install: retry InstallGame to complete %q", req.VersionID)
+		}
+	}
 	if err := fsutil.WriteFileAtomic(marker, nil, 0o644); err != nil {
 		return fmt.Errorf("install: write incomplete marker: %w", err)
 	}
@@ -80,6 +97,9 @@ func (v *vanilla) Install(ctx context.Context, req Request, h task.Handle) error
 	p, err := v.makePlan(ctx, req, dir)
 	if err != nil {
 		return err
+	}
+	if req.Layer != nil && p.Version.InheritsFrom != "" {
+		return fmt.Errorf("install: %q is not a vanilla parent", req.VersionID)
 	}
 	h.SetTotal(int64(len(p.Files)), p.Bytes)
 	if err := p.saveIndex(); err != nil {
@@ -104,18 +124,34 @@ func (v *vanilla) Install(ctx context.Context, req Request, h task.Handle) error
 	if err := p.finish(ctx, req.Root, dir); err != nil {
 		return err
 	}
-	data, err := json.Marshal(p.Version)
-	if err != nil {
-		return fmt.Errorf("install: encode version JSON: %w", err)
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := fsutil.WriteFileAtomic(filepath.Join(dir, req.VersionID+".json"), data, 0o644); err != nil {
-		return fmt.Errorf("install: write version JSON: %w", err)
+	// An installed child already has its raw profile. Writing the merged
+	// document back would add inherited arguments again on every launch.
+	file := filepath.Join(dir, req.VersionID+".json")
+	_, statErr := os.Stat(file)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
+	}
+	if p.Version.InheritsFrom == "" || errors.Is(statErr, os.ErrNotExist) {
+		// A custom repository may supply only the resolved version. If
+		// there is no raw child on disk, save it as a standalone document.
+		version := *p.Version
+		version.InheritsFrom = ""
+		data, err := json.Marshal(&version)
+		if err != nil {
+			return fmt.Errorf("install: encode version JSON: %w", err)
+		}
+		if err := fsutil.WriteFileAtomic(file, data, 0644); err != nil {
+			return fmt.Errorf("install: write version JSON: %w", err)
+		}
 	}
 	if err := os.Remove(marker); err != nil {
 		return fmt.Errorf("install: remove incomplete marker: %w", err)
+	}
+	if req.Layer != nil {
+		return v.installLayer(ctx, req, p, h)
 	}
 	return nil
 }
