@@ -29,7 +29,6 @@ package modpack
 
 import (
 	"archive/zip"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -165,6 +164,12 @@ type mrIndex struct {
 	Dependencies map[string]string `json:"dependencies"`
 }
 
+// The digests of empty content.
+const (
+	emptySHA1   = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+	emptySHA512 = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+)
+
 // mrLoader maps an .mrpack dependency key to its loader.
 func mrLoader(key string) (modloader.Kind, bool) {
 	switch key {
@@ -230,6 +235,11 @@ func parseModrinth(data []byte) (*Pack, error) {
 		if !isHex(file.SHA512, 128) {
 			return nil, fmt.Errorf("modpack: %q has no valid SHA-512", f.Path)
 		}
+		// The download engine reads a size of 0 as unknown: an empty file
+		// must say so by its hashes too.
+		if file.Size == 0 && (file.SHA1 != emptySHA1 || file.SHA512 != emptySHA512) {
+			return nil, fmt.Errorf("modpack: %q has size 0 but hashes of content", f.Path)
+		}
 		if err := checkFile(file); err != nil {
 			return nil, err
 		}
@@ -294,10 +304,17 @@ func parseCurseForge(data []byte) (*Pack, error) {
 	if m.Minecraft.Version == "" {
 		return nil, errors.New("modpack: manifest.json names no Minecraft version")
 	}
-	// Check the name as given: only a trailing "/" is dropped.
-	overrides := cmp.Or(strings.TrimSuffix(m.Overrides, "/"), "overrides")
-	if err := checkRel(overrides); err != nil {
-		return nil, err
+	// Only a missing name means the default. A name given is checked as
+	// given, except that one trailing "/" is allowed.
+	overrides := "overrides"
+	if m.Overrides != "" {
+		if strings.HasPrefix(m.Overrides, "/") {
+			return nil, fmt.Errorf("%w: overrides %q", ErrUnsafePath, m.Overrides)
+		}
+		overrides = strings.TrimSuffix(m.Overrides, "/")
+		if err := checkRel(overrides); err != nil {
+			return nil, err
+		}
 	}
 	p := &Pack{
 		Format:      CurseForge,

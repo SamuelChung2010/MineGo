@@ -99,9 +99,6 @@ type service struct {
 	// packDownloads fetches modpack files into Paths.Cache: like content
 	// installs, without the persistent hash cache.
 	packDownloads download.Engine
-	// modpackActive holds the version IDs modpack installs are writing to;
-	// instanceMu protects it.
-	modpackActive map[string]bool
 
 	cacheDir string
 	client   *http.Client
@@ -548,7 +545,7 @@ func (s *service) installModpack(h task.Handle, req ModpackRequest) error {
 	}
 	defer release()
 	// The pack must not replace the installer's own files in its directory.
-	reserved := []string{".incomplete", modpackMarker, id + ".json", id + ".jar"}
+	reserved := []string{".incomplete", modpackMarker, modpack.LockFile, id + ".json", id + ".jar"}
 
 	h.SetStage("modpack-files")
 	files := make([]download.File, 0, len(pack.Files))
@@ -664,16 +661,19 @@ func (s *service) fetchModpack(h task.Handle, req ModpackRequest) (string, error
 	return target, nil
 }
 
-// reserveModpack picks the version ID and directory of a pack, and makes
-// this task their only writer until release is called. The ID is
-// modpack.VersionName(name), with a "-2", "-3"… suffix while
-// it is taken: by a version directory, an instance, the pack's own game or
-// loader version, or another modpack install. A directory whose
+// reserveModpack picks the version ID and directory of a pack and takes
+// the directory's install lock (modpack.LockDir), held until release is
+// called, so one install at a time writes there, across services and
+// processes. The ID is modpack.VersionName(name), with a "-2", "-3"…
+// suffix while it is taken: by an existing version directory, an instance,
+// or the pack's own game or loader version, compared without case as
+// Windows and macOS compare names. An existing directory whose
 // modpackMarker holds digest is an unfinished install of the same file and
-// is reused; while another task is installing it, reserveModpack fails. A
-// new directory gets the marker and an ".incomplete" marker, so it lists as
-// incomplete until the install succeeds. Every directory from the game
-// root down is checked not to be a link before anything is written.
+// is reused; while another install holds its lock, reserveModpack fails. A
+// directory it creates gets the marker and an ".incomplete" marker, so it
+// lists as incomplete until the install succeeds. Every directory from the
+// game root down, and the marker itself, is checked not to be a link
+// before anything is read or written.
 func (s *service) reserveModpack(ctx context.Context, root, name string, pack *modpack.Pack, digest string) (string, string, func(), error) {
 	s.instanceMu.Lock()
 	defer s.instanceMu.Unlock()
@@ -682,22 +682,18 @@ func (s *service) reserveModpack(ctx context.Context, root, name string, pack *m
 		return "", "", nil, err
 	}
 	used := map[string]bool{
-		pack.GameVersion: true,
-		modloader.VersionID(pack.GameVersion, modloader.Version{Loader: pack.Loader, Version: pack.LoaderVersion}): true,
+		strings.ToLower(pack.GameVersion): true,
+		strings.ToLower(modloader.VersionID(pack.GameVersion, modloader.Version{Loader: pack.Loader, Version: pack.LoaderVersion})): true,
 	}
 	for _, in := range list {
-		used[in.ID], used[in.VersionID] = true, true
+		used[strings.ToLower(in.ID)], used[strings.ToLower(in.VersionID)] = true, true
 	}
-	if s.modpackActive == nil {
-		s.modpackActive = make(map[string]bool)
+	versions, err := modpack.Target(root, "versions")
+	if err != nil {
+		return "", "", nil, err
 	}
-	claim := func(id, dir string) (string, string, func(), error) {
-		s.modpackActive[id] = true
-		return id, dir, func() {
-			s.instanceMu.Lock()
-			defer s.instanceMu.Unlock()
-			delete(s.modpackActive, id)
-		}, nil
+	if err := os.MkdirAll(versions, 0o755); err != nil {
+		return "", "", nil, fmt.Errorf("core: create versions directory: %w", err)
 	}
 	base := modpack.VersionName(name)
 	for n := 1; n < 1000; n++ {
@@ -705,7 +701,7 @@ func (s *service) reserveModpack(ctx context.Context, root, name string, pack *m
 		if n > 1 {
 			id = fmt.Sprintf("%s-%d", base, n)
 		}
-		if used[id] {
+		if used[strings.ToLower(id)] {
 			continue
 		}
 		if _, err := instance.VersionDir(root, id); err != nil {
@@ -715,34 +711,45 @@ func (s *service) reserveModpack(ctx context.Context, root, name string, pack *m
 		if err != nil {
 			return "", "", nil, err
 		}
-		marker := filepath.Join(dir, modpackMarker)
-		_, err = os.Lstat(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return "", "", nil, fmt.Errorf("core: create modpack version: %w", err)
-			}
-			if _, err := modpack.Target(root, "versions/"+id+"/"+modpackMarker); err != nil {
-				return "", "", nil, err
-			}
-			if err := fsutil.WriteFileAtomic(filepath.Join(dir, ".incomplete"), nil, 0o644); err != nil {
-				return "", "", nil, err
-			}
-			if err := fsutil.WriteFileAtomic(marker, []byte(digest), 0o644); err != nil {
-				return "", "", nil, err
-			}
-			return claim(id, dir)
+		created := true
+		if err := os.Mkdir(dir, 0o755); errors.Is(err, os.ErrExist) {
+			created = false
+		} else if err != nil {
+			return "", "", nil, fmt.Errorf("core: create modpack version: %w", err)
 		}
+		if _, err := modpack.Target(root, "versions/"+id); err != nil {
+			return "", "", nil, err
+		}
+		release, ok, err := modpack.LockDir(dir)
 		if err != nil {
 			return "", "", nil, err
 		}
-		data, err := os.ReadFile(marker)
-		same := err == nil && string(data) == digest
-		if same && s.modpackActive[id] {
+		marker, err := modpack.ReadMarker(dir, modpackMarker, int64(len(digest)+1))
+		if err != nil {
+			if ok {
+				release()
+			}
+			return "", "", nil, err
+		}
+		switch {
+		case !ok && marker == digest:
 			return "", "", nil, fmt.Errorf("core: modpack %q is already being installed", name)
+		case !ok:
+			continue
+		case marker == digest:
+			return id, dir, release, nil
+		case created && marker == "":
+			if err := fsutil.WriteFileAtomic(filepath.Join(dir, ".incomplete"), nil, 0o644); err != nil {
+				release()
+				return "", "", nil, err
+			}
+			if err := fsutil.WriteFileAtomic(filepath.Join(dir, modpackMarker), []byte(digest), 0o644); err != nil {
+				release()
+				return "", "", nil, err
+			}
+			return id, dir, release, nil
 		}
-		if same {
-			return claim(id, dir)
-		}
+		release()
 	}
 	return "", "", nil, fmt.Errorf("core: no free version name for modpack %q", name)
 }

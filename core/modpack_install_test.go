@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/SamuelChung2010/MineGo/core/content"
+	"github.com/SamuelChung2010/MineGo/core/modpack"
 )
 
 func sha512Hex(data []byte) string {
@@ -342,4 +343,62 @@ func TestIntegrationInstallModpackFromSource(t *testing.T) {
 	if err := waitTask(t, e, e.s, ModpackRequest{Source: content.Modrinth, ProjectID: "PACK0001", FileID: "missing"}); err == nil {
 		t.Fatal("installed a file the project does not have")
 	}
+}
+
+// One install at a time holds a pack's directory, whichever Core service
+// asks and however the name is spelled; a marker that is a link is refused.
+func TestReserveModpackExclusive(t *testing.T) {
+	e := newE2E(t)
+	e.settings(t)
+	pack := &modpack.Pack{Name: "Sky", GameVersion: e.w.release.ID}
+	const digest = "0123456789abcdef0123456789abcdef01234567"
+	id, dir, release, err := e.s.reserveModpack(t.Context(), e.root, "Sky", pack, digest)
+	if err != nil || id != "Sky" {
+		t.Fatalf("reserve = %q, %v", id, err)
+	}
+	other, err := newService(e.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []*service{e.s, other} {
+		if _, _, _, err := s.reserveModpack(t.Context(), e.root, "Sky", pack, digest); err == nil || !strings.Contains(err.Error(), "already being installed") {
+			t.Fatalf("second reservation: %v", err)
+		}
+	}
+	// "sky" is the same directory where names ignore case, else another.
+	if id2, dir2, release2, err := e.s.reserveModpack(t.Context(), e.root, "sky", pack, digest); err == nil {
+		if a, b := statOf(t, dir), statOf(t, dir2); os.SameFile(a, b) {
+			t.Fatalf("%q and %q share a directory", id, id2)
+		}
+		release2()
+	} else if !strings.Contains(err.Error(), "already being installed") {
+		t.Fatal(err)
+	}
+	release()
+	if _, _, release, err := other.reserveModpack(t.Context(), e.root, "Sky", pack, digest); err != nil {
+		t.Fatalf("resume after release: %v", err)
+	} else {
+		release()
+	}
+
+	linked := filepath.Join(e.root, "versions", "Linked")
+	if err := os.MkdirAll(linked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := writeFile(t, filepath.Join(t.TempDir(), "secret"), []byte(digest))
+	if err := os.Symlink(secret, filepath.Join(linked, modpackMarker)); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	if _, _, _, err := e.s.reserveModpack(t.Context(), e.root, "Linked", pack, digest); !errors.Is(err, modpack.ErrUnsafePath) {
+		t.Fatalf("linked marker: %v", err)
+	}
+}
+
+func statOf(t *testing.T, name string) os.FileInfo {
+	t.Helper()
+	info, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info
 }

@@ -209,3 +209,62 @@ func VersionName(name string) string {
 	}
 	return s
 }
+
+// LockFile is the file in a pack's version directory that LockDir locks.
+const LockFile = ".minego-modpack.lock"
+
+// LockDir takes the install lock of dir, a pack's version directory already
+// checked by the caller (see Target): an exclusive lock on dir/LockFile, so
+// one install at a time writes there, across Core services and processes,
+// and whatever spelling of its name reaches it. ok is false when another
+// install holds it. The lock is held until release is called; the file
+// stays.
+func LockDir(dir string) (release func(), ok bool, err error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, false, fmt.Errorf("modpack: open %q: %w", dir, err)
+	}
+	defer root.Close()
+	if info, err := root.Lstat(LockFile); err == nil && !info.Mode().IsRegular() {
+		return nil, false, fmt.Errorf("%w: %q is not a regular file", ErrUnsafePath, LockFile)
+	}
+	f, err := root.OpenFile(LockFile, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, false, fmt.Errorf("modpack: open install lock: %w", err)
+	}
+	ok, err = tryLock(f)
+	if err != nil || !ok {
+		f.Close()
+		return nil, false, err
+	}
+	// Closing the file releases the lock.
+	return func() { f.Close() }, true, nil
+}
+
+// ReadMarker reads name in dir (checked by the caller, see Target) as a
+// marker of at most limit bytes. It returns "" when the file is missing,
+// and fails when it is a link or not a regular file.
+func ReadMarker(dir, name string, limit int64) (string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: %q is not a regular file", ErrUnsafePath, name)
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit))
+	return string(data), err
+}

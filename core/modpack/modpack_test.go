@@ -104,6 +104,7 @@ func TestOpenModrinthRejects(t *testing.T) {
 		"sha512 only":   {with(mrFile("mods/a.jar", "required"), "hashes", map[string]string{"sha512": goodSHA512})},
 		"bad hash":      {with(mrFile("mods/a.jar", "required"), "hashes", map[string]string{"sha1": goodSHA1, "sha512": "zz"})},
 		"no size":       {with(mrFile("mods/a.jar", "required"), "fileSize", nil)},
+		"zero size":     {with(mrFile("mods/a.jar", "required"), "fileSize", 0)},
 		"no download":   {with(mrFile("mods/a.jar", "required"), "downloads", []string{})},
 		"http download": {with(mrFile("mods/a.jar", "required"), "downloads", []string{"http://cdn.modrinth.com/x"})},
 		"file download": {with(mrFile("mods/a.jar", "required"), "downloads", []string{"file:///etc/passwd"})},
@@ -114,6 +115,12 @@ func TestOpenModrinthRejects(t *testing.T) {
 				t.Fatal("accepted")
 			}
 		})
+	}
+	empty := mrFile("config/empty.txt", "required")
+	empty["fileSize"] = 0
+	empty["hashes"] = map[string]string{"sha1": emptySHA1, "sha512": emptySHA512}
+	if pack, err := Open(zipFile(t, map[string]string{"modrinth.index.json": mrIndexJSON(t, []map[string]any{empty}, map[string]string{"minecraft": "1.20.1"})})); err != nil || pack.Files[0].Size != 0 {
+		t.Fatalf("empty file: %v", err)
 	}
 	p := zipFile(t, map[string]string{"modrinth.index.json": mrIndexJSON(t, nil, map[string]string{"minecraft": "1.20.1", "forge": "1", "fabric-loader": "2"})})
 	if _, err := Open(p); err == nil {
@@ -139,7 +146,7 @@ func TestOpenCurseForge(t *testing.T) {
 	if _, err := Open(zipFile(t, map[string]string{"manifest.json": bad})); !errors.Is(err, ErrUnsafePath) {
 		t.Fatalf("unsafe overrides: %v", err)
 	}
-	for _, raw := range []string{`"/overrides"`, `"C:/x"`, `"a\\\\b"`} {
+	for _, raw := range []string{`"/"`, `"//"`, `"/overrides"`, `"C:/x"`, `"a\\\\b"`} {
 		bad := strings.Replace(manifest, `"overrides":"overrides"`, `"overrides":`+raw, 1)
 		if _, err := Open(zipFile(t, map[string]string{"manifest.json": bad})); !errors.Is(err, ErrUnsafePath) {
 			t.Errorf("overrides %s: %v", raw, err)
@@ -334,4 +341,21 @@ func TestCurseForgeResolve(t *testing.T) {
 	if !errors.As(err, &missing) || strings.Join(missing.Files, ";") != "2/2000001 (Faithful 32x.zip);9/99;4/3000003 (pack.zip)" {
 		t.Fatalf("missing: %v", err)
 	}
+}
+
+func TestLockDir(t *testing.T) {
+	dir := t.TempDir()
+	release, ok, err := LockDir(dir)
+	if err != nil || !ok {
+		t.Fatalf("first lock: %v %v", ok, err)
+	}
+	if _, ok, err := LockDir(dir); err != nil || ok {
+		t.Fatalf("second lock while held: %v %v", ok, err)
+	}
+	release()
+	release, ok, err = LockDir(dir)
+	if err != nil || !ok {
+		t.Fatalf("lock after release: %v %v", ok, err)
+	}
+	release()
 }
