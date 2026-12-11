@@ -18,99 +18,108 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
 
-type processorPaths struct {
-	root, installer, temp, game, java string
-	platform                          platform.Platform
-}
-
-func (p processorPaths) run(ctx context.Context, profile *forgeProfile, h task.Handle) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !validBuildID(p.game) {
-		return fmt.Errorf("invalid processor game version %q", p.game)
-	}
-	for _, field := range []*string{&p.root, &p.installer, &p.temp} {
-		abs, err := filepath.Abs(*field)
-		if err != nil {
-			return err
-		}
-		*field = abs
-	}
-	if err := instance.EnsureLauncherProfiles(p.root); err != nil {
-		return err
-	}
-	if len(profile.Processors) == 0 {
-		return nil
-	}
-	if p.java == "" {
-		return fmt.Errorf("missing processor Java executable")
-	}
-	var err error
-	p.java, err = filepath.Abs(p.java)
+func planForgeProcessors(ctx context.Context, profile *forgeProfile, archive *zip.Reader, root, installer, temp, game string) ([]Processor, error) {
+	jar, err := forgePath(root, "versions/"+game+"/"+game+".jar")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err = os.MkdirAll(p.temp, 0700); err != nil {
-		return err
-	}
-	p.temp, err = os.MkdirTemp(p.temp, "forge-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(p.temp)
-	archive, err := zip.OpenReader(p.installer)
-	if err != nil {
-		return err
-	}
-	defer archive.Close()
-	jar, err := forgePath(p.root, "versions/"+p.game+"/"+p.game+".jar")
-	if err != nil {
-		return err
-	}
-	values := map[string]string{"SIDE": "client", "ROOT": p.root, "MINECRAFT_VERSION": p.game, "LIBRARY_DIR": filepath.Join(p.root, "libraries"), "MINECRAFT_JAR": jar, "INSTALLER": p.installer}
+	values := map[string]string{"SIDE": "client", "ROOT": root, "MINECRAFT_VERSION": game, "LIBRARY_DIR": filepath.Join(root, "libraries"), "MINECRAFT_JAR": jar, "INSTALLER": installer}
 	for key, d := range profile.Data {
 		if _, reserved := values[key]; reserved {
-			return fmt.Errorf("reserved processor data key %q", key)
+			return nil, fmt.Errorf("reserved processor data key %q", key)
 		}
 		value := d.Client
 		switch {
 		case strings.HasPrefix(value, "/"):
 			entry := strings.TrimPrefix(value, "/")
-			target, err := forgePath(p.temp, entry)
+			target, err := forgePath(temp, "processor-data/"+entry)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			if err = extractForgeEntry(&archive.Reader, entry, target, nil); err != nil {
-				return err
+			if err = extractForgeEntry(archive, entry, target, nil); err != nil {
+				return nil, err
 			}
 			value = target
 		case strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]"):
-			value, err = forgeLibrary(p.root, value[1:len(value)-1])
+			value, err = forgeLibrary(root, value[1:len(value)-1])
 			if err != nil {
-				return err
+				return nil, err
 			}
 		case len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'':
 			value = value[1 : len(value)-1]
 		}
 		values[key] = value
 	}
-	for _, proc := range profile.Processors {
-		if !proc.client() {
+
+	var steps []Processor
+	for _, spec := range profile.Processors {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !spec.client() || spec.downloadsMappings() {
 			continue
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		jar, err := forgeLibrary(root, spec.Jar)
+		if err != nil {
+			return nil, err
 		}
-		if err := p.runOne(ctx, proc, values, h); err != nil {
-			return fmt.Errorf("Forge processor %s: %w", proc.Jar, err)
+		step := Processor{Jar: jar}
+		for _, coord := range spec.Classpath {
+			path, err := forgeLibrary(root, coord)
+			if err != nil {
+				return nil, err
+			}
+			if path != jar && !slices.Contains(step.Classpath, path) {
+				step.Classpath = append(step.Classpath, path)
+			}
 		}
+		for _, arg := range spec.Args {
+			value, err := expandForgeArg(arg, root, values)
+			if err != nil {
+				return nil, err
+			}
+			step.Args = append(step.Args, value)
+		}
+		for name, hash := range spec.Outputs {
+			target, err := expandForgeArg(name, root, values)
+			if err != nil {
+				return nil, err
+			}
+			if !filepath.IsAbs(target) {
+				return nil, fmt.Errorf("relative processor output %q", name)
+			}
+			rel, err := filepath.Rel(root, target)
+			if err != nil {
+				return nil, err
+			}
+			target, err = forgePath(root, filepath.ToSlash(rel))
+			if err != nil {
+				return nil, err
+			}
+			digest, err := expandForgeArg(hash, root, values)
+			if err != nil {
+				return nil, err
+			}
+			if !validForgeSHA1(digest) {
+				return nil, fmt.Errorf("invalid processor output digest for %q", name)
+			}
+			if step.Outputs == nil {
+				step.Outputs = make(map[string]string)
+			}
+			step.Outputs[target] = strings.ToLower(digest)
+		}
+		steps = append(steps, step)
 	}
-	return nil
+	return steps, nil
 }
 
 func (proc forgeProcessor) client() bool {
 	return len(proc.Sides) == 0 || slices.Contains(proc.Sides, "client")
+}
+
+func (proc forgeProcessor) downloadsMappings() bool {
+	i := slices.Index(proc.Args, "--task")
+	return i >= 0 && i+1 < len(proc.Args) && proc.Args[i+1] == "DOWNLOAD_MOJMAPS"
 }
 
 func expandForgeArg(s, root string, values map[string]string) (string, error) {
@@ -134,76 +143,60 @@ func expandForgeArg(s, root string, values map[string]string) (string, error) {
 	}
 }
 
-func (p processorPaths) runOne(ctx context.Context, proc forgeProcessor, values map[string]string, h task.Handle) error {
-	var args []string
-	for _, arg := range proc.Args {
-		value, err := expandForgeArg(arg, p.root, values)
-		if err != nil {
-			return err
-		}
-		args = append(args, value)
+// RunForgeProcessors executes the planned client steps in order with the
+// selected runtime. The caller keeps tempDir alive and owns the child's
+// .incomplete marker until the last output has been verified.
+func RunForgeProcessors(ctx context.Context, steps []Processor, javaPath, gameRoot, tempDir string, p platform.Platform, h task.Handle) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if slices.Contains(args, "DOWNLOAD_MOJMAPS") {
-		// The plan fetches client_mappings through the download engine. Never
-		// let the Java tool open its own connection for this processor.
-		output, err := forgeMappingOutput(args, p.root)
-		if err != nil {
-			return err
-		}
-		info, err := os.Stat(output)
-		if err != nil {
-			return fmt.Errorf("planned client mappings: %w", err)
-		}
-		if !info.Mode().IsRegular() || info.Size() == 0 {
-			return fmt.Errorf("missing client mappings")
-		}
+	root, err := filepath.Abs(gameRoot)
+	if err != nil {
+		return err
+	}
+	if err = instance.EnsureLauncherProfiles(root); err != nil {
+		return err
+	}
+	if len(steps) == 0 {
 		return nil
 	}
-	outputs := map[string]string{}
-	for name, hash := range proc.Outputs {
-		file, err := expandForgeArg(name, p.root, values)
-		if err != nil {
-			return err
-		}
-		target, err := fsutil.Within(p.root, file)
-		if err != nil {
-			return err
-		}
-		digest, err := expandForgeArg(hash, p.root, values)
-		if err != nil {
-			return err
-		}
-		if !validForgeSHA1(digest) {
-			return fmt.Errorf("invalid output digest for %q", name)
-		}
-		outputs[target] = digest
+	if javaPath == "" || tempDir == "" {
+		return fmt.Errorf("missing processor Java executable or working directory")
 	}
-	ok, err := forgeOutputsMatch(ctx, outputs)
+	javaPath, err = filepath.Abs(javaPath)
+	if err != nil {
+		return err
+	}
+	tempDir, err = filepath.Abs(tempDir)
+	if err != nil {
+		return err
+	}
+	h.SetStage("forge-processors")
+	runner := launch.NewRunner(forgeLog{h}, launch.RunnerOptions{})
+	for _, step := range steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := runForgeStep(ctx, runner, step, javaPath, tempDir, p); err != nil {
+			return fmt.Errorf("Forge processor %s: %w", filepath.Base(step.Jar), err)
+		}
+	}
+	return nil
+}
+
+func runForgeStep(ctx context.Context, runner launch.Runner, step Processor, javaPath, temp string, p platform.Platform) error {
+	ok, err := forgeOutputsMatch(ctx, step.Outputs)
 	if err != nil || ok {
 		return err
 	}
-	procJar, err := forgeLibrary(p.root, proc.Jar)
+	main, err := forgeMainClass(step.Jar)
 	if err != nil {
 		return err
 	}
-	main, err := forgeMainClass(procJar)
-	if err != nil {
-		return err
-	}
-	cp := []string{procJar}
-	for _, coord := range proc.Classpath {
-		file, err := forgeLibrary(p.root, coord)
-		if err != nil {
-			return err
-		}
-		if !slices.Contains(cp, file) {
-			cp = append(cp, file)
-		}
-	}
-	cmd := &launch.Command{Path: p.java, Dir: p.temp, Args: append([]string{"-Djava.io.tmpdir=" + p.temp, "-cp", strings.Join(cp, p.platform.ClasspathSeparator()), main}, args...)}
-	h.SetStage("forge-processors")
-	runner := launch.NewRunner(forgeLog{h}, launch.RunnerOptions{})
-	child, _, err := runner.Start(ctx, cmd, proc.Jar)
+	cp := append([]string{step.Jar}, step.Classpath...)
+	args := []string{"-Djava.io.tmpdir=" + temp, "-cp", strings.Join(cp, p.ClasspathSeparator()), main}
+	cmd := &launch.Command{Path: javaPath, Dir: temp, Args: append(args, step.Args...)}
+	child, _, err := runner.Start(ctx, cmd, filepath.Base(step.Jar))
 	if err != nil {
 		return err
 	}
@@ -216,8 +209,8 @@ func (p processorPaths) runOne(ctx context.Context, proc forgeProcessor, values 
 	if err != nil {
 		return err
 	}
-	if len(outputs) > 0 {
-		ok, err = forgeOutputsMatch(ctx, outputs)
+	if len(step.Outputs) > 0 {
+		ok, err = forgeOutputsMatch(ctx, step.Outputs)
 		if err != nil {
 			return err
 		}
@@ -250,18 +243,6 @@ func forgeOutputsMatch(ctx context.Context, outputs map[string]string) (bool, er
 		}
 	}
 	return len(outputs) > 0, nil
-}
-
-func forgeMappingOutput(args []string, root string) (string, error) {
-	i := slices.Index(args, "--output")
-	if i < 0 || i+1 >= len(args) {
-		return "", fmt.Errorf("DOWNLOAD_MOJMAPS has no output")
-	}
-	rel, err := filepath.Rel(root, args[i+1])
-	if err != nil {
-		return "", err
-	}
-	return forgePath(root, filepath.ToSlash(rel))
 }
 
 func forgeMainClass(path string) (string, error) {

@@ -121,8 +121,8 @@ func TestIntegrationForgeProcessors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { z.Close() })
 	profile, child, err := parseForgeProfile(&z.Reader, "1.20.1", "1.20.1-forge-47")
-	z.Close()
 	if err != nil || child.ID != "1.20.1-forge-47" || child.InheritsFrom != "1.20.1" || child.Arguments.Game[1].Value[0] != "forgeclient" {
 		t.Fatalf("child = %+v, %v", child, err)
 	}
@@ -132,8 +132,15 @@ func TestIntegrationForgeProcessors(t *testing.T) {
 	}
 	t.Setenv("MINEGO_TEST_FORGE_PROCESSOR", "1")
 	h := &processorLog{Handle: task.Nop(t.Context()), started: make(chan struct{})}
-	p := processorPaths{root: "游戏 目录", temp: "临时 目录", installer: "安装器.jar", game: "1.20.1", java: exe, platform: platform.Current()}
-	if err = p.run(t.Context(), profile, h); err != nil {
+	steps, err := planForgeProcessors(t.Context(), profile, &z.Reader, root, installer, temp, "1.20.1")
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("steps: %+v, %v", steps, err)
+	}
+	p := platform.Current()
+	run := func(ctx context.Context) error {
+		return RunForgeProcessors(ctx, steps, exe, "游戏 目录", "临时 目录", p, h)
+	}
+	if err = run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var args []string
@@ -149,28 +156,28 @@ func TestIntegrationForgeProcessors(t *testing.T) {
 	}
 	lib, _ := forgeLibrary(root, "test:lib:2")
 	mapping, _ := forgeLibrary(root, "test:mappings:1@txt")
-	if len(args) == 0 || filepath.Dir(args[0]) != temp {
+	if len(args) == 0 || args[0] != temp {
 		t.Fatalf("processor cwd/arguments: %q", args)
 	}
 	work := args[0]
-	want := []string{work, "-Djava.io.tmpdir=" + work, "-cp", procJar + p.platform.ClasspathSeparator() + lib, "client.Processor", root, filepath.Join(root, "libraries"), "1.20.1", filepath.Join(root, "versions", "1.20.1", "1.20.1.jar"), "client", filepath.Join(work, "data", "client.lzma"), installer, mapping, root + "/out.jar"}
+	want := []string{work, "-Djava.io.tmpdir=" + work, "-cp", procJar + p.ClasspathSeparator() + lib, "client.Processor", root, filepath.Join(root, "libraries"), "1.20.1", filepath.Join(root, "versions", "1.20.1", "1.20.1.jar"), "client", filepath.Join(work, "processor-data", "data", "client.lzma"), installer, mapping, root + "/out.jar"}
 	if !slices.Equal(args, want) {
 		t.Fatalf("processor arguments\n got %q\nwant %q", args, want)
 	}
 	count := len(h.lines)
-	if err = p.run(t.Context(), profile, h); err != nil || len(h.lines) != count {
+	if err = run(t.Context()); err != nil || len(h.lines) != count {
 		t.Fatalf("verified processor ran again: %v", err)
 	}
 	if _, err = os.Stat(filepath.Join(root, "launcher_profiles.json")); err != nil {
 		t.Fatal(err)
 	}
-	profile.Processors[1].Outputs = nil
-	profile.Processors[1].Args = []string{"--wait"}
+	steps[0].Outputs = nil
+	steps[0].Args = []string{"--wait"}
 	h = &processorLog{Handle: task.Nop(t.Context()), started: make(chan struct{})}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- p.run(ctx, profile, h) }()
+	go func() { done <- run(ctx) }()
 	select {
 	case <-h.started:
 		cancel()

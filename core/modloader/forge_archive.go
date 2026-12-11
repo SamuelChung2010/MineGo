@@ -96,6 +96,12 @@ func parseForgeProfile(z *zip.Reader, game, id string) (*forgeProfile, *meta.Cli
 	}
 	fields["id"], _ = json.Marshal(id)
 	fields["inheritsFrom"], _ = json.Marshal(game)
+	// The pipeline installs vanilla once under its own ID. The child has
+	// no duplicate client jar under its new version directory.
+	if child.Jar == "" {
+		child.Jar = game
+		fields["jar"], _ = json.Marshal(game)
+	}
 	profile.childJSON, err = json.Marshal(fields)
 	return &profile, &child, err
 }
@@ -153,9 +159,11 @@ func extractForgeEntry(z *zip.Reader, entry, target string, artifact *meta.Libra
 		if artifact.Size > 0 && int64(len(b)) != artifact.Size {
 			return fmt.Errorf("embedded %q size mismatch", entry)
 		}
-		if artifact.SHA1 != "" && !strings.EqualFold(fmt.Sprintf("%x", sha1.Sum(b)), artifact.SHA1) {
+		hash := fmt.Sprintf("%x", sha1.Sum(b))
+		if artifact.SHA1 != "" && !strings.EqualFold(hash, artifact.SHA1) {
 			return fmt.Errorf("embedded %q SHA-1 mismatch", entry)
 		}
+		artifact.Size, artifact.SHA1 = int64(len(b)), hash
 	}
 	if err = os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 		return err

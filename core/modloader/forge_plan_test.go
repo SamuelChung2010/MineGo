@@ -1,8 +1,11 @@
 package modloader
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha1"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -63,20 +66,33 @@ func TestIntegrationForgeInstallerDownload(t *testing.T) {
 	eng := download.New(server.Client(), download.Options{})
 	h := task.Nop(t.Context())
 	dir := t.TempDir()
-	jarPath := filepath.Join(dir, "安装器.jar")
+	temp := filepath.Join(dir, "临时")
+	t.Chdir(dir)
 	root := filepath.Join(dir, "游戏 目录")
-	if err := c.fetchInstaller(t.Context(), eng, game, "47", jarPath, h); err != nil {
+
+	mapping := meta.Download{URL: "https://example.test/client.txt", SHA1: fmt.Sprintf("%x", sha1.Sum(maps)), Size: int64(len(maps))}
+	parent := meta.ClientJSON{ID: game, Downloads: map[string]meta.Download{"client_mappings": mapping}}
+	b, _ := json.Marshal(parent)
+	parentDir := filepath.Join(root, "versions", game)
+	if err := os.MkdirAll(parentDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	mapping := meta.Download{URL: "https://example.test/client.txt", SHA1: fmt.Sprintf("%x", sha1.Sum(maps)), Size: int64(len(maps))}
-	plan, err := c.readPlan(t.Context(), jarPath, game, "child", root, platform.Current(), mapping)
+	if err := os.WriteFile(filepath.Join(parentDir, game+".json"), b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	provider := NewForge(c.client, c.mirror, eng, platform.Current())
+	plan, err := provider.Plan(t.Context(), PlanRequest{GameVersion: game, LoaderVersion: "47", VersionID: "child", Root: "游戏 目录", TempDir: "临时"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.files) != 2 || len(plan.child.Libraries) != 1 {
+	var childVersion meta.ClientJSON
+	if err = json.Unmarshal(plan.VersionJSON, &childVersion); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 2 || len(plan.Processors) != 0 || len(childVersion.Libraries) != 1 || childVersion.Libraries[0].Downloads.Artifact.Path == "" || childVersion.Libraries[0].Downloads.Artifact.URL == "" || childVersion.Libraries[0].Downloads.Artifact.SHA1 != fmt.Sprintf("%x", sha1.Sum(embedded)) {
 		t.Fatalf("plan: %+v", plan)
 	}
-	if _, err = eng.Fetch(t.Context(), plan.files, h); err != nil {
+	if _, err = eng.Fetch(t.Context(), plan.Files, h); err != nil {
 		t.Fatal(err)
 	}
 	for coord, want := range map[string]string{"test:tool:1": string(remote), "test:universal:1": string(embedded), "test:mappings:1@txt": string(maps)} {
@@ -88,8 +104,7 @@ func TestIntegrationForgeInstallerDownload(t *testing.T) {
 	}
 	// The mappings processor must consume the verified planned file without
 	// launching Java; an unusable executable proves it made no subprocess.
-	p := processorPaths{root: root, temp: dir, installer: jarPath, game: game, java: "absent", platform: platform.Current()}
-	if err = p.run(t.Context(), plan.profile, h); err != nil {
+	if err = RunForgeProcessors(t.Context(), plan.Processors, "absent", root, temp, platform.Current(), h); err != nil {
 		t.Fatal(err)
 	}
 	corruptOfficial.Store(true)
@@ -120,8 +135,16 @@ func TestForgeRejectsUnverifiedEmbeddedLibrary(t *testing.T) {
 			if err := os.WriteFile(jar, b, 0644); err != nil {
 				t.Fatal(err)
 			}
-			c := forgeCatalog{}
-			if _, err := c.readPlan(t.Context(), jar, "1.12.2", "child", dir, platform.Current(), meta.Download{}); err == nil {
+			z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile, version, err := parseForgeProfile(z, "1.12.2", "child")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := forgeProvider{}
+			if _, _, err = p.planLibraries(t.Context(), z, profile, version, dir); err == nil {
 				t.Fatal("accepted invalid library")
 			}
 			path, _ := forgeLibrary(dir, tc.coord)
