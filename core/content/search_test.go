@@ -1,0 +1,378 @@
+package content
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SamuelChung2010/MineGo/core/modloader"
+)
+
+const (
+	mrSearch = "/modrinth/v2/search"
+	cfSearch = "/curseforge/v1/mods/search"
+)
+
+func searchFake(t *testing.T) *fakeMCIM {
+	f := newFake(t)
+	f.file(mrSearch, "modrinth-search.json")
+	f.file(cfSearch, "curseforge-search.json")
+	return f
+}
+
+func wantQuery(t *testing.T, got url.Values, want map[string]string) {
+	t.Helper()
+	for k, v := range want {
+		if got.Get(k) != v {
+			t.Errorf("query %s = %q, want %q", k, got.Get(k), v)
+		}
+	}
+	for k := range got {
+		if _, ok := want[k]; !ok {
+			t.Errorf("unexpected query parameter %s=%q", k, got.Get(k))
+		}
+	}
+}
+
+func TestSearchModrinth(t *testing.T) {
+	f := searchFake(t)
+	s := f.service("")
+	res, err := s.Search(context.Background(), Query{
+		Type: Mod, Text: "sodium", GameVersion: "1.21.1", Loader: modloader.Fabric,
+		Source: Modrinth, Category: "server", Sort: SortDownloads, Offset: 20, Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.count(cfSearch) != 0 {
+		t.Error("CurseForge searched for a Modrinth-only search")
+	}
+	wantQuery(t, f.queries(mrSearch)[0], map[string]string{
+		"query":  "sodium",
+		"facets": `[["project_type:mod"],["versions:1.21.1"],["categories:fabric"],["categories:management","categories:economy","categories:minigame","categories:social"]]`,
+		"index":  "downloads", "offset": "20", "limit": "10",
+	})
+	if res.Total != 113 || len(res.Projects) != 2 || len(res.Failed) != 0 {
+		t.Fatalf("result = total %d, %d projects, failed %v", res.Total, len(res.Projects), res.Failed)
+	}
+	p := res.Projects[0]
+	if p.Source != Modrinth || p.ID != "AANobbMI" || p.Slug != "sodium" || p.Type != Mod || p.Title != "Sodium" ||
+		p.PageURL != "https://modrinth.com/mod/sodium" || p.IconURL == "" || p.Author == "" || p.Downloads == 0 || p.Updated.IsZero() {
+		t.Errorf("project = %+v", p)
+	}
+	if !slices.Equal(p.Loaders, []modloader.Kind{modloader.Fabric, modloader.NeoForge, modloader.Quilt}) ||
+		!slices.Equal(p.Categories, []string{"optimization"}) || p.GameVersions[0] != "26.4" || p.GameVersions[len(p.GameVersions)-1] != "1.16.3" {
+		t.Errorf("project loaders %v, categories %v, versions %v", p.Loaders, p.Categories, p.GameVersions)
+	}
+}
+
+func TestSearchCurseForge(t *testing.T) {
+	f := searchFake(t)
+	s := f.service("")
+	res, err := s.Search(context.Background(), Query{
+		Type: Mod, Text: "jei", GameVersion: "1.20.1", Loader: modloader.Forge,
+		Source: CurseForge, Category: "information", Sort: SortUpdated, Offset: 9990, Limit: 50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, f.queries(cfSearch)[0], map[string]string{
+		"gameId": "432", "classId": "6", "searchFilter": "jei", "gameVersion": "1.20.1", "modLoaderType": "1",
+		"categoryId": "423", "sortField": "3", "sortOrder": "desc", "index": "9990", "pageSize": "10",
+	})
+	if res.Total != 573 || len(res.Projects) != 2 {
+		t.Fatalf("result = total %d, %d projects", res.Total, len(res.Projects))
+	}
+	p := res.Projects[1]
+	if p.Source != CurseForge || p.ID != "238222" || p.Slug != "jei" || p.Author != "mezz" || p.Downloads != 656209967 ||
+		p.PageURL != "https://www.curseforge.com/minecraft/mc-mods/jei" || !strings.Contains(p.IconURL, "/thumbnails/") {
+		t.Errorf("project = %+v", p)
+	}
+	if !slices.Equal(p.Categories, []string{"information", "library"}) ||
+		!slices.Equal(p.Loaders, []modloader.Kind{modloader.NeoForge, modloader.Fabric, modloader.Forge}) ||
+		!slices.Equal(p.GameVersions, []string{"26.4", "1.20.1"}) {
+		t.Errorf("project categories %v, loaders %v, versions %v", p.Categories, p.Loaders, p.GameVersions)
+	}
+	if res.Projects[0].Downloads != 45123000 {
+		t.Errorf("float download count = %d", res.Projects[0].Downloads)
+	}
+
+	// Past CurseForge's 10,000 results there is nothing to ask for.
+	res, err = s.Search(context.Background(), Query{Type: Mod, Source: CurseForge, Offset: 10000})
+	if err != nil || len(res.Projects) != 0 || f.count(cfSearch) != 1 {
+		t.Errorf("offset 10000: %v, %v, %d requests", res, err, f.count(cfSearch))
+	}
+}
+
+func TestSearchAllSourcesMergesAndDedupes(t *testing.T) {
+	f := searchFake(t)
+	res, err := f.service("").Search(context.Background(), Query{Type: Mod, Limit: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range res.Projects {
+		got = append(got, string(p.Source)+":"+p.Slug)
+	}
+	// CurseForge's Sodium is Modrinth's Sodium: Modrinth's is kept.
+	if want := []string{"modrinth:sodium", "modrinth:sodium-extra", "curseforge:jei"}; !slices.Equal(got, want) {
+		t.Errorf("projects = %q, want %q", got, want)
+	}
+	if res.Total != 113+573 || len(res.Failed) != 0 {
+		t.Errorf("total %d, failed %v", res.Total, res.Failed)
+	}
+	if f.queries(mrSearch)[0].Get("limit") != "50" || f.queries(cfSearch)[0].Get("pageSize") != "50" {
+		t.Errorf("limit not capped at MaxLimit: %v %v", f.queries(mrSearch), f.queries(cfSearch))
+	}
+}
+
+func TestSearchOneSourceFails(t *testing.T) {
+	f := searchFake(t)
+	f.status(cfSearch, http.StatusBadGateway)
+	res, err := f.service("").Search(context.Background(), Query{Type: Mod})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Projects) != 2 || res.Total != 113 || len(res.Failed) != 1 || res.Failed[0].Source != CurseForge || !strings.Contains(res.Failed[0].Message, "502") {
+		t.Errorf("result = %d projects, total %d, failed %+v", len(res.Projects), res.Total, res.Failed)
+	}
+
+	f.status(mrSearch, http.StatusInternalServerError)
+	if _, err := f.service("").Search(context.Background(), Query{Type: Mod}); err == nil {
+		t.Error("every source failed: no error")
+	}
+	// Searching CurseForge alone fails with its error.
+	if _, err := f.service("").Search(context.Background(), Query{Type: Mod, Source: CurseForge}); err == nil {
+		t.Error("CurseForge failed: no error")
+	}
+}
+
+func TestSearchModrinthFallsBackToOfficial(t *testing.T) {
+	f := newFake(t)
+	f.status(mrSearch, http.StatusNotFound) // MCIM has not cached it yet
+	f.file("/official/v2/search", "modrinth-search.json")
+	s := f.service("")
+	s.modrinth.bases = append(s.modrinth.bases, f.srv.URL+"/official/v2")
+	res, err := s.Search(context.Background(), Query{Type: Mod, Source: Modrinth})
+	if err != nil || len(res.Projects) != 2 {
+		t.Fatalf("Search = %v, %v", res, err)
+	}
+	if f.count(mrSearch) != 1 || f.count("/official/v2/search") != 1 {
+		t.Errorf("requests: mirror %d, official %d", f.count(mrSearch), f.count("/official/v2/search"))
+	}
+}
+
+func TestSearchSkipsSourcesWithoutTheCategory(t *testing.T) {
+	f := searchFake(t)
+	s := f.service("")
+	if _, err := s.Search(context.Background(), Query{Type: Mod, Category: "information"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Search(context.Background(), Query{Type: Mod, Category: "game-mechanics"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(mrSearch) != 1 || f.count(cfSearch) != 1 {
+		t.Errorf("requests: Modrinth %d, CurseForge %d; want 1 each", f.count(mrSearch), f.count(cfSearch))
+	}
+	if q := f.queries(mrSearch)[0].Get("facets"); q != `[["project_type:mod"],["categories:game-mechanics"]]` {
+		t.Errorf("facets = %s", q)
+	}
+}
+
+func TestSearchLoaderOnlyFiltersMods(t *testing.T) {
+	f := searchFake(t)
+	res, err := f.service("").Search(context.Background(), Query{Type: ResourcePack, Loader: modloader.Fabric})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := f.queries(mrSearch)[0].Get("facets"); q != `[["project_type:resourcepack"]]` {
+		t.Errorf("facets = %s", q)
+	}
+	if q := f.queries(cfSearch)[0]; q.Has("modLoaderType") || q.Get("classId") != "12" {
+		t.Errorf("CurseForge query = %v", q)
+	}
+	for _, p := range res.Projects {
+		if len(p.Loaders) != 0 || p.Type != ResourcePack {
+			t.Errorf("%s: type %s, loaders %v", p.Slug, p.Type, p.Loaders)
+		}
+	}
+}
+
+func TestSearchRejectsBadQueries(t *testing.T) {
+	s := searchFake(t).service("")
+	for _, q := range []Query{{Type: "plugin"}, {Type: Mod, Source: "hangar"}, {Type: Mod, Category: "nope"}} {
+		if _, err := s.Search(context.Background(), q); err == nil {
+			t.Errorf("Search(%+v): no error", q)
+		}
+	}
+}
+
+func TestFilesModrinth(t *testing.T) {
+	f := newFake(t)
+	f.file("/modrinth/v2/project/AANobbMI/version", "modrinth-versions.json")
+	f.json("/modrinth/v2/versions", `[{"id":"PINNED01","project_id":"PINPROJ1","files":[]}]`)
+	files, err := f.service("").Files(context.Background(), Modrinth, Mod, "AANobbMI", "1.21.1", modloader.Fabric)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, f.queries("/modrinth/v2/project/AANobbMI/version")[0], map[string]string{
+		"loaders": `["fabric"]`, "game_versions": `["1.21.1"]`, "include_changelog": "false",
+	})
+	if got := f.queries("/modrinth/v2/versions"); len(got) != 1 || got[0].Get("ids") != `["PINNED01"]` {
+		t.Errorf("version lookups = %v", got)
+	}
+	if len(files) != 2 {
+		t.Fatalf("%d files, want 2 (a version without files is skipped)", len(files))
+	}
+	beta, rel := files[0], files[1]
+	if beta.ID != "NEWBETA1" || beta.Channel != Beta || beta.SHA1 != "ddd" || beta.FileName != "sodium-fabric-0.6.1-beta.1+mc1.21.1.jar" {
+		t.Errorf("newest file = %+v", beta)
+	}
+	wantDeps := []Dependency{{Modrinth, "P7dR8mSH", true}, {Modrinth, "YL57xq9U", false}, {Modrinth, "PINPROJ1", true}}
+	if !slices.Equal(beta.Dependencies, wantDeps) {
+		t.Errorf("dependencies = %+v, want %+v", beta.Dependencies, wantDeps)
+	}
+	if rel.ID != "OLDREL01" || rel.Channel != Release || rel.FileName != "sodium-fabric-0.6.0+mc1.21.1.jar" || rel.Size != 1000 ||
+		rel.SHA512 != "aaa2" || !slices.Equal(rel.Loaders, []modloader.Kind{modloader.Fabric, modloader.Quilt}) || rel.ProjectID != "AANobbMI" {
+		t.Errorf("primary file not chosen: %+v", rel)
+	}
+
+	// A data pack lists its data pack files, whatever the loader.
+	f.json("/modrinth/v2/project/DP/version", `[]`)
+	if _, err := f.service("").Files(context.Background(), Modrinth, Datapack, "DP", "", modloader.Fabric); err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, f.queries("/modrinth/v2/project/DP/version")[0], map[string]string{"loaders": `["datapack"]`, "include_changelog": "false"})
+}
+
+func TestFilesCurseForge(t *testing.T) {
+	f := newFake(t)
+	f.file("/curseforge/v1/mods/238222/files", "curseforge-files.json")
+	s := f.service("")
+	files, err := s.Files(context.Background(), CurseForge, Mod, "238222", "1.20.1", modloader.Forge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, f.queries("/curseforge/v1/mods/238222/files")[0], map[string]string{
+		"gameVersion": "1.20.1", "modLoaderType": "1", "index": "0", "pageSize": "50",
+	})
+	var ids []string
+	for _, x := range files {
+		ids = append(ids, x.ID)
+	}
+	if !slices.Equal(ids, []string{"9882487", "9827054", "9000002"}) { // unavailable 9000001 dropped
+		t.Fatalf("files = %q", ids)
+	}
+	x := files[0]
+	if x.ProjectID != "238222" || x.Channel != Release || x.SHA1 != "b937806f542099faf1b8df9b88ab425158a55183" || x.SHA512 != "" ||
+		x.Size != 6629966 || !strings.HasPrefix(x.URL, "https://edge.forgecdn.net/") ||
+		!slices.Equal(x.GameVersions, []string{"1.20.1"}) || !slices.Equal(x.Loaders, []modloader.Kind{modloader.Forge}) {
+		t.Errorf("file = %+v", x)
+	}
+	if want := []Dependency{{CurseForge, "1689768", true}, {CurseForge, "1700987", false}}; !slices.Equal(x.Dependencies, want) {
+		t.Errorf("dependencies = %+v", x.Dependencies)
+	}
+	if files[1].Channel != Beta || files[1].SHA1 != "e0a97aaf1b4c8a3abd011ebac10e82c8c1f7e3ce" || files[2].Channel != Alpha || files[2].URL != "" {
+		t.Errorf("older files = %+v", files[1:])
+	}
+	if _, err := s.Files(context.Background(), CurseForge, Mod, "../1", "", ""); err == nil {
+		t.Error("non-numeric CurseForge ID: no error")
+	}
+	if _, err := s.Files(context.Background(), "hangar", Mod, "1", "", ""); err == nil {
+		t.Error("unknown source: no error")
+	}
+}
+
+// pngBytes is a tiny body that sniffs as image/png.
+var pngBytes = append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{1}, 92)...)
+
+type testMirror func(string) []string
+
+func (m testMirror) Candidates(u string) []string { return m(u) }
+
+func TestImageCacheOnDisk(t *testing.T) {
+	f := newFake(t)
+	f.handle("/icon.png", func(w http.ResponseWriter, _ *http.Request) { w.Write(pngBytes) })
+	cache := t.TempDir()
+	u := f.srv.URL + "/icon.png"
+	for i := range 2 {
+		// A new Service (a restarted app) still finds the icon on disk.
+		b, err := f.service(cache).Image(context.Background(), u)
+		if err != nil || !bytes.Equal(b, pngBytes) {
+			t.Fatalf("Image #%d = %d bytes, %v", i, len(b), err)
+		}
+	}
+	if f.count("/icon.png") != 1 {
+		t.Errorf("icon fetched %d times, want 1", f.count("/icon.png"))
+	}
+}
+
+func TestImageRejects(t *testing.T) {
+	f := newFake(t)
+	f.handle("/big.png", func(w http.ResponseWriter, _ *http.Request) { w.Write(bytes.Repeat(pngBytes, 3)) })
+	f.handle("/page.html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte("<html><body>not an icon</body></html>"))
+	})
+	s := f.service(t.TempDir())
+	s.icons.maxOne = int64(len(pngBytes)) * 2
+	for _, u := range []string{f.srv.URL + "/big.png", f.srv.URL + "/page.html", f.srv.URL + "/missing.png", "file:///etc/passwd", "ftp://example.com/a.png", "/relative.png"} {
+		if b, err := s.Image(context.Background(), u); err == nil {
+			t.Errorf("Image(%s) = %d bytes, want an error", u, len(b))
+		}
+	}
+	entries, _ := os.ReadDir(filepath.Join(s.icons.dir))
+	if len(entries) != 0 {
+		t.Errorf("rejected icons cached: %d files", len(entries))
+	}
+}
+
+func TestImageTriesMirrorCandidates(t *testing.T) {
+	f := newFake(t)
+	f.handle("/mirror/icon.png", func(w http.ResponseWriter, _ *http.Request) { w.Write(pngBytes) })
+	s := f.service("")
+	s.icons.files = testMirror(func(u string) []string { return []string{u, f.srv.URL + "/mirror/icon.png"} })
+	if b, err := s.Image(context.Background(), f.srv.URL+"/down/icon.png"); err != nil || !bytes.Equal(b, pngBytes) {
+		t.Fatalf("Image = %d bytes, %v", len(b), err)
+	}
+}
+
+func TestImageCacheEvictsLeastRecentlyUsed(t *testing.T) {
+	f := newFake(t)
+	f.handle("/icon.png", func(w http.ResponseWriter, _ *http.Request) { w.Write(pngBytes) })
+	s := f.service(t.TempDir())
+	size := int64(len(pngBytes))
+	s.icons.maxAll = 3 * size
+	path := func(n int) string {
+		sum := sha256.Sum256([]byte(iconURL(f, n)))
+		return filepath.Join(s.icons.dir, hex.EncodeToString(sum[:]))
+	}
+	old := time.Now().Add(-time.Hour)
+	for n := range 3 {
+		if _, err := s.Image(context.Background(), iconURL(f, n)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path(n), old.Add(time.Duration(n)*time.Minute), old.Add(time.Duration(n)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Image(context.Background(), iconURL(f, 3)); err != nil { // over 3×size: evict to 3/4 of it
+		t.Fatal(err)
+	}
+	for n, want := range []bool{false, false, true, true} {
+		if _, err := os.Stat(path(n)); (err == nil) != want {
+			t.Errorf("icon %d cached = %v, want %v", n, err == nil, want)
+		}
+	}
+}
+
+func iconURL(f *fakeMCIM, n int) string { return f.srv.URL + "/icon.png?n=" + string(rune('0'+n)) }
