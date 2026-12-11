@@ -194,20 +194,10 @@ func (c *modrinthClient) files(ctx context.Context, t ProjectType, projectID, ga
 	if err != nil {
 		return nil, err
 	}
-	// Dependencies may name only a version; find their projects in one request.
-	var pinned []string
-	for _, ver := range versions {
-		if len(ver.Files) == 0 {
-			continue
-		}
-		for _, d := range ver.Dependencies {
-			if (d.DependencyType == "required" || d.DependencyType == "optional") && d.ProjectID == "" && d.VersionID != "" {
-				pinned = append(pinned, d.VersionID)
-			}
-		}
-	}
-	projectOf, err := c.versionProjects(ctx, pinned)
-	if err != nil {
+	// A failed pin lookup must not hide unrelated builds. Files with unresolved
+	// required pins are marked below and resolved again if chosen for install.
+	projectOf, _ := c.versionProjects(ctx, versions)
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	files := make([]File, 0, len(versions))
@@ -215,11 +205,7 @@ func (c *modrinthClient) files(ctx context.Context, t ProjectType, projectID, ga
 		if len(ver.Files) == 0 {
 			continue
 		}
-		f, err := ver.file(projectOf)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, f)
+		files = append(files, ver.file(projectOf))
 	}
 	slices.SortStableFunc(files, func(a, b File) int { return b.Published.Compare(a.Published) })
 	return files, nil
@@ -227,7 +213,18 @@ func (c *modrinthClient) files(ctx context.Context, t ProjectType, projectID, ga
 
 // versionProjects maps version IDs to their project IDs with one batch
 // request. No IDs, no request.
-func (c *modrinthClient) versionProjects(ctx context.Context, versionIDs []string) (map[string]string, error) {
+func (c *modrinthClient) versionProjects(ctx context.Context, builds []mrVersion) (map[string]string, error) {
+	var versionIDs []string
+	for _, build := range builds {
+		if len(build.Files) == 0 {
+			continue
+		}
+		for _, d := range build.Dependencies {
+			if (d.DependencyType == "required" || d.DependencyType == "optional") && d.ProjectID == "" && d.VersionID != "" {
+				versionIDs = append(versionIDs, d.VersionID)
+			}
+		}
+	}
 	if len(versionIDs) == 0 {
 		return nil, nil
 	}
@@ -250,7 +247,7 @@ func (c *modrinthClient) versionProjects(ctx context.Context, versionIDs []strin
 
 // file turns a version into its primary file; projectOf names the projects
 // of dependencies given only by version. The caller skips versions without files.
-func (v mrVersion) file(projectOf map[string]string) (File, error) {
+func (v mrVersion) file(projectOf map[string]string) File {
 	pf := v.Files[0]
 	for _, f := range v.Files {
 		if f.Primary {
@@ -274,6 +271,16 @@ func (v mrVersion) file(projectOf map[string]string) (File, error) {
 		Channel:       Channel(v.VersionType),
 		Published:     v.DatePublished,
 	}
+	deps, missing := v.dependencies(projectOf)
+	if len(missing) > 0 {
+		// An empty project ID survives the public File's JSON round trip.
+		deps = append(deps, Dependency{Source: Modrinth, Required: true})
+	}
+	f.Dependencies = deps
+	return f
+}
+
+func (v mrVersion) dependencies(projectOf map[string]string) (deps []Dependency, missing []string) {
 	for _, d := range v.Dependencies {
 		var required bool
 		switch d.DependencyType {
@@ -289,17 +296,37 @@ func (v mrVersion) file(projectOf map[string]string) (File, error) {
 		}
 		if project == "" {
 			if required {
-				return File{}, fmt.Errorf("content: Modrinth file %s: cannot resolve required dependency version %q", v.ID, d.VersionID)
+				missing = append(missing, d.VersionID)
 			}
 			continue
 		}
-		if i := slices.IndexFunc(f.Dependencies, func(x Dependency) bool { return x.ProjectID == project }); i >= 0 {
-			f.Dependencies[i].Required = f.Dependencies[i].Required || required
+		if i := slices.IndexFunc(deps, func(x Dependency) bool { return x.ProjectID == project }); i >= 0 {
+			deps[i].Required = deps[i].Required || required
 			continue
 		}
-		f.Dependencies = append(f.Dependencies, Dependency{Source: Modrinth, ProjectID: project, Required: required})
+		deps = append(deps, Dependency{Source: Modrinth, ProjectID: project, Required: required})
 	}
-	return f, nil
+	return deps, missing
+}
+
+// resolveFileDependencies retries incomplete metadata for the selected build.
+func (c *modrinthClient) resolveFileDependencies(ctx context.Context, f File) ([]Dependency, error) {
+	v, err := getFirst[mrVersion](ctx, c.http, c.bases, "/version/"+url.PathEscape(f.ID))
+	if err != nil {
+		return nil, fmt.Errorf("content: resolve dependencies of Modrinth file %s: %w", f.ID, err)
+	}
+	if v.ID != f.ID || v.ProjectID != f.ProjectID || len(v.Files) == 0 {
+		return nil, fmt.Errorf("content: unexpected metadata for Modrinth file %s", f.ID)
+	}
+	projectOf, err := c.versionProjects(ctx, []mrVersion{v})
+	if err != nil {
+		return nil, fmt.Errorf("content: Modrinth file %s: %w", f.ID, err)
+	}
+	deps, missing := v.dependencies(projectOf)
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("content: Modrinth file %s: cannot resolve required dependency versions %q", f.ID, missing)
+	}
+	return deps, nil
 }
 
 // loaderApplies reports whether a project type is filtered by mod loader.

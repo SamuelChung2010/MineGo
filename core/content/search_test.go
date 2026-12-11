@@ -296,11 +296,48 @@ func TestFilesModrinth(t *testing.T) {
 
 func TestMissingModrinthDependencyVersion(t *testing.T) {
 	f := newFake(t)
-	f.file("/modrinth/v2/project/P/version", "modrinth-versions.json")
+	release := serveFile(f, "P", "good.jar", []byte("good"))
+	beta := serveFile(f, "P", "beta.jar", []byte("beta"))
+	bad := strings.Replace(modrinthVersion(beta, "beta", "2025-01-01T00:00:00Z", "PIN"), `"project_id":"PIN"`, `"version_id":"PIN"`, 1)
+	f.json("/modrinth/v2/project/P/version", "["+bad+","+modrinthVersion(release, "release", "2024-01-01T00:00:00Z")+"]")
+	f.json("/modrinth/v2/version/beta.jar", bad)
+	f.status("/modrinth/v2/versions", http.StatusServiceUnavailable)
+	s := f.service("")
+	files, err := s.Files(t.Context(), Modrinth, Mod, "P", "1.21.1", modloader.Fabric)
+	if err != nil || len(files) != 2 || files[0].ID != beta.ID || files[1].ID != release.ID {
+		t.Fatalf("listing both builds during pin lookup failure: %v, %v", files, err)
+	}
+	req := InstallRequest{GameDir: t.TempDir(), Type: Mod, Loader: modloader.Fabric, File: files[1], WithDependencies: true}
+	if err := install(s, req); err != nil || f.count("/files/good.jar") != 1 {
+		t.Fatalf("installing unaffected release: %v", err)
+	}
+	root := serveFile(f, "ROOT", "root.jar", []byte("root"))
+	root.Dependencies = []Dependency{{Modrinth, "P", true}}
+	f.json("/modrinth/v2/project/P", `{"project_type":"mod","title":"P"}`)
+	req.GameDir, req.File = t.TempDir(), root
+	if err := install(s, req); err != nil || f.count("/files/good.jar") != 2 || f.count("/modrinth/v2/version/beta.jar") != 0 {
+		t.Fatalf("selecting the healthy release as a required dependency: %v", err)
+	}
+	// Preserve the unresolved dependency when a caller serializes the selection.
+	data, err := json.Marshal(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.File = File{}
+	if err := json.Unmarshal(data, &req.File); err != nil {
+		t.Fatal(err)
+	}
 	f.json("/modrinth/v2/versions", "[]")
-	_, err := f.service("").Files(t.Context(), Modrinth, Mod, "P", "1.21.1", modloader.Fabric)
-	if err == nil || !strings.Contains(err.Error(), "PINNED01") || !strings.Contains(err.Error(), "NEWBETA1") {
-		t.Fatalf("expected unresolved required version and referencing file, got %v", err)
+	err = install(s, req)
+	if err == nil || !strings.Contains(err.Error(), "PIN") || !strings.Contains(err.Error(), beta.ID) || f.count("/files/beta.jar") != 0 {
+		t.Fatalf("installing unresolved build: %v", err)
+	}
+	dep := serveFile(f, "D", "dep.jar", []byte("dep"))
+	f.json("/modrinth/v2/versions", `[{"id":"PIN","project_id":"D"}]`)
+	f.json("/modrinth/v2/project/D", `{"project_type":"mod","title":"Dep"}`)
+	f.json("/modrinth/v2/project/D/version", "["+modrinthVersion(dep, "release", "2024-01-01T00:00:00Z")+"]")
+	if err := install(s, req); err != nil || f.count("/files/beta.jar") != 1 || f.count("/files/dep.jar") != 1 {
+		t.Fatalf("retrying after pin becomes available: %v", err)
 	}
 }
 
@@ -371,6 +408,67 @@ func TestCurseForgeCategoryUnionPages(t *testing.T) {
 	page, err = s.Search(t.Context(), q)
 	if err != nil || len(page.Projects) != 2 || page.Projects[0].ID != "51" || page.Projects[1].ID != "52" || page.Total != 52 || page.HasMore {
 		t.Fatalf("last page: %+v, %v", page, err)
+	}
+}
+
+func TestCurseForgeCategoryRequestsOverlap(t *testing.T) {
+	f := newFake(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{}, 6)
+	proceed := make(chan struct{})
+	f.handle(cfSearch, func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-proceed:
+			w.Write([]byte(`{"data":[],"pagination":{"totalCount":0}}`))
+		case <-r.Context().Done():
+		}
+	})
+	s := f.service("")
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Search(ctx, Query{Type: ResourcePack, Source: CurseForge, Category: "resolution"})
+		done <- err
+	}()
+	for range curseForgeCategoryWorkers {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("first category requests did not overlap")
+		}
+	}
+	close(proceed)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCurseForgeUnfilteredBrowseBudget(t *testing.T) {
+	f := newFake(t)
+	const path = "/curseforge/v1/mods/100/files"
+	const total = 201
+	f.handle(path, func(w http.ResponseWriter, r *http.Request) {
+		start, _ := strconv.Atoi(r.URL.Query().Get("index"))
+		size, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
+		var rows []cfFile
+		for i := start; i < min(start+size, total); i++ {
+			channel := 2
+			if i == total-1 {
+				channel = 1
+			}
+			rows = append(rows, cfFile{ID: i + 1, ModID: 100, IsAvailable: true, ReleaseType: channel})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": rows, "pagination": map[string]int{"index": start, "totalCount": total}})
+	})
+	s := f.service("")
+	files, err := s.Files(t.Context(), CurseForge, Mod, "100", "", modloader.Fabric)
+	if err != nil || len(files) != 200 || f.count(path) != 4 {
+		t.Fatalf("browse returned %d files in %d requests: %v", len(files), f.count(path), err)
+	}
+	file, _, err := s.dependencyRelease(t.Context(), InstallRequest{Loader: modloader.Fabric}, Dependency{CurseForge, "100", true}, projectInfo{Type: Mod}, false)
+	if err != nil || file.ID != "201" || f.count(path) != 9 {
+		t.Fatalf("dependency release = %s, requests = %d, err = %v", file.ID, f.count(path), err)
 	}
 }
 

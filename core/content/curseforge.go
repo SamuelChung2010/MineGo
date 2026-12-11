@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core/modloader"
@@ -26,6 +27,9 @@ const (
 	// pass curseForgeMaxResults.
 	curseForgeMaxPage    = 50
 	curseForgeMaxResults = 10000
+	// Unfiltered version browsing reads at most 200 upstream rows.
+	curseForgeBrowsePages     = 4
+	curseForgeCategoryWorkers = 4
 )
 
 // ErrNoDistribution is returned for a CurseForge file whose author does not
@@ -203,25 +207,56 @@ func (c *curseForgeClient) searchCategories(ctx context.Context, q Query, catego
 		done     bool
 	}
 	streams := make([]stream, len(categories))
+	loadPage := func(ctx context.Context, i int) (int, error) {
+		s := &streams[i]
+		query := q
+		query.Offset, query.Limit = s.consumed, curseForgeMaxPage
+		page, err := c.search(ctx, query, categories[i])
+		if err != nil {
+			return 0, err
+		}
+		s.buffer, s.done = page.Projects, !page.HasMore
+		if len(s.buffer) == 0 && !s.done {
+			return 0, fmt.Errorf("content: empty CurseForge category page at %d before end of list", s.consumed)
+		}
+		return page.Total, nil
+	}
+
+	// The merge needs the first hit and total of every category. Fetch those
+	// pages with bounded concurrency, retaining category order for ties.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	workers := min(curseForgeCategoryWorkers, len(categories))
+	totals := make([]int, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Go(func() {
+			for i := w; i < len(streams) && ctx.Err() == nil; i += workers {
+				total, err := loadPage(ctx, i)
+				if err != nil {
+					cancel(err)
+					return
+				}
+				totals[w] += total
+			}
+		})
+	}
+	wg.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
 	seen := make(map[string]bool)
 	res := &SearchResult{}
+	for _, total := range totals {
+		res.Total += total // upper bound until the union is exhausted
+	}
 	for len(seen) < curseForgeMaxResults {
 		best := -1
 		for i := range streams {
 			s := &streams[i]
 			if len(s.buffer) == 0 && !s.done {
-				query := q
-				query.Offset, query.Limit = s.consumed, curseForgeMaxPage
-				page, err := c.search(ctx, query, categories[i])
-				if err != nil {
+				if _, err := loadPage(ctx, i); err != nil {
 					return nil, err
-				}
-				if s.consumed == 0 {
-					res.Total += page.Total // upper bound until the union is exhausted
-				}
-				s.buffer, s.done = page.Projects, !page.HasMore
-				if len(s.buffer) == 0 && !s.done {
-					return nil, fmt.Errorf("content: empty CurseForge category page at %d before end of list", s.consumed)
 				}
 			}
 			if len(s.buffer) == 0 {
@@ -335,7 +370,7 @@ func (c *curseForgeClient) mod(ctx context.Context, id string) (cfMod, error) {
 
 // files lists a mod's files, newest first, for gameVersion
 // and loader ("" = any).
-func (c *curseForgeClient) files(ctx context.Context, t ProjectType, modID, gameVersion string, loader modloader.Kind) ([]File, error) {
+func (c *curseForgeClient) files(ctx context.Context, t ProjectType, modID, gameVersion string, loader modloader.Kind, maxPages int) ([]File, error) {
 	if _, err := strconv.Atoi(modID); err != nil {
 		return nil, fmt.Errorf("content: CurseForge mod ID %q is not a number", modID)
 	}
@@ -347,7 +382,7 @@ func (c *curseForgeClient) files(ctx context.Context, t ProjectType, modID, game
 		v.Set("modLoaderType", strconv.Itoa(lt))
 	}
 	files := []File{}
-	for offset := 0; offset < curseForgeMaxResults; {
+	for offset, page := 0, 0; offset < curseForgeMaxResults && (maxPages == 0 || page < maxPages); page++ {
 		v.Set("index", strconv.Itoa(offset))
 		limit := min(curseForgeMaxPage, curseForgeMaxResults-offset)
 		v.Set("pageSize", strconv.Itoa(limit))

@@ -104,13 +104,24 @@ func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, er
 		fromDatapack bool
 	}
 	var queue []pending
-	enqueue := func(t ProjectType, f File) {
+	enqueue := func(t ProjectType, f File) error {
 		fromDatapack := t == Datapack && !strings.EqualFold(filepath.Ext(f.FileName), ".jar")
-		for _, dep := range f.Dependencies {
+		deps := f.Dependencies
+		if f.Source == Modrinth && slices.ContainsFunc(deps, func(d Dependency) bool { return d.Required && d.ProjectID == "" }) {
+			var err error
+			deps, err = s.modrinth.resolveFileDependencies(ctx, f)
+			if err != nil {
+				return err
+			}
+		}
+		for _, dep := range deps {
 			queue = append(queue, pending{dep, fromDatapack})
 		}
+		return nil
 	}
-	enqueue(req.Type, req.File)
+	if err := enqueue(req.Type, req.File); err != nil {
+		return nil, err
+	}
 	var out []planned
 	var missing []string
 	for len(queue) > 0 {
@@ -146,7 +157,9 @@ func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, er
 			continue
 		}
 		out = append(out, planned{f, dir})
-		enqueue(typ, f)
+		if err := enqueue(typ, f); err != nil {
+			return nil, err
+		}
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("content: required dependencies cannot be installed: %s", strings.Join(missing, "；"))
@@ -168,7 +181,7 @@ func (s *Service) dependencyRelease(ctx context.Context, req InstallRequest, dep
 			}
 			break
 		}
-		files, err := s.Files(ctx, dep.Source, typ, dep.ProjectID, req.GameVersion, req.Loader)
+		files, err := s.projectFiles(ctx, dep.Source, typ, dep.ProjectID, req.GameVersion, req.Loader, 0)
 		if err != nil {
 			return File{}, "", err
 		}

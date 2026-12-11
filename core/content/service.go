@@ -241,8 +241,17 @@ func compareProjects(sort Sort, a, b Project) int {
 
 // Files lists a project's files for gameVersion and loader ("" = any),
 // newest first. The loader only filters mods and modpacks; data packs list
-// their data pack files.
+// their data pack files. For CurseForge, browsing without a game version
+// reads up to four pages. Select a game version to include older builds.
 func (s *Service) Files(ctx context.Context, source Source, t ProjectType, projectID, gameVersion string, loader modloader.Kind) ([]File, error) {
+	maxPages := 0
+	if gameVersion == "" {
+		maxPages = curseForgeBrowsePages
+	}
+	return s.projectFiles(ctx, source, t, projectID, gameVersion, loader, maxPages)
+}
+
+func (s *Service) projectFiles(ctx context.Context, source Source, t ProjectType, projectID, gameVersion string, loader modloader.Kind, maxPages int) ([]File, error) {
 	if projectID == "" {
 		return nil, errors.New("content: no project ID")
 	}
@@ -250,7 +259,7 @@ func (s *Service) Files(ctx context.Context, source Source, t ProjectType, proje
 	case Modrinth:
 		return s.modrinth.files(ctx, t, projectID, gameVersion, loader)
 	case CurseForge:
-		return s.curseforge.files(ctx, t, projectID, gameVersion, loader)
+		return s.curseforge.files(ctx, t, projectID, gameVersion, loader, maxPages)
 	}
 	return nil, fmt.Errorf("content: unknown source %q", source)
 }
