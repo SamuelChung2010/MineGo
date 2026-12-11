@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
 	"github.com/SamuelChung2010/MineGo/core/platform"
+	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
 
@@ -161,23 +163,46 @@ func (s *service) installGame(h task.Handle, req InstallRequest) error {
 		return fmt.Errorf("core: install settings: %w", err)
 	}
 	id := modloader.VersionID(req.GameVersion, modloader.Version{Loader: req.Loader, Version: req.LoaderVersion})
-	_, err = instance.VersionDir(cfg.GameRoot, id)
-	if err != nil {
+	if err := s.installVersion(h, cfg, req.GameVersion, req.Loader, req.LoaderVersion, id); err != nil {
 		return err
 	}
-	if req.Loader == modloader.Vanilla {
-		if req.LoaderVersion != "" {
-			return errors.New("core: vanilla has no loader version")
-		}
-		if _, err := s.prepare(h, cfg.GameRoot, req.GameVersion, cfg.JavaPath); err != nil {
+	return s.ensureInstance(ctx, id, req.InstanceName)
+}
+
+// installVersion installs game with loader under the version ID id: the
+// game version itself for plain vanilla, otherwise a version inheriting from
+// game. A modpack passes its own id; a vanilla modpack gets a child version
+// with no loader files.
+func (s *service) installVersion(h task.Handle, cfg settings.Settings, game string, loader modloader.Kind, loaderVersion, id string) error {
+	if _, err := instance.VersionDir(cfg.GameRoot, id); err != nil {
+		return err
+	}
+	if loader == modloader.Vanilla && loaderVersion != "" {
+		return errors.New("core: vanilla has no loader version")
+	}
+	if loader == modloader.Vanilla && id == game {
+		_, err := s.prepare(h, cfg.GameRoot, game, cfg.JavaPath)
+		return err
+	}
+	if loader == modloader.Vanilla {
+		data, err := json.Marshal(map[string]string{"id": id, "inheritsFrom": game, "type": "release"})
+		if err != nil {
 			return err
 		}
-		return s.ensureInstance(ctx, id, req.InstanceName)
+		layer := &install.Layer{VersionID: id, Prepare: func(context.Context, *meta.ClientJSON) (*install.LayerPlan, error) {
+			return &install.LayerPlan{VersionJSON: data}, nil
+		}}
+		_, err = s.installBase(h, cfg.GameRoot, game, layer)
+		return err
 	}
-	provider := s.providers[req.Loader]
+	provider := s.providers[loader]
 	if provider == nil {
-		return fmt.Errorf("core: unavailable loader %q", req.Loader)
+		return fmt.Errorf("core: unavailable loader %q", loader)
 	}
+	req := struct {
+		GameVersion, LoaderVersion string
+		Loader                     modloader.Kind
+	}{game, loaderVersion, loader}
 	temp, err := os.MkdirTemp("", "minego-loader-*")
 	if err != nil {
 		return fmt.Errorf("core: create loader workspace: %w", err)
@@ -219,10 +244,8 @@ func (s *service) installGame(h task.Handle, req InstallRequest) error {
 		}
 		return plan, nil
 	}
-	if _, err := s.installBase(h, cfg.GameRoot, req.GameVersion, layer); err != nil {
-		return err
-	}
-	return s.ensureInstance(ctx, id, req.InstanceName)
+	_, err = s.installBase(h, cfg.GameRoot, req.GameVersion, layer)
+	return err
 }
 
 func (s *service) ensureInstance(ctx context.Context, id, name string) error {

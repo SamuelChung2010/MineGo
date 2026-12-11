@@ -57,7 +57,7 @@ func TestContractMethodsNotImplementedYet(t *testing.T) {
 		id   task.ID
 	}{
 		{"安装 Sodium 0.6.5", s.InstallContent(ContentRequest{InstanceID: "inst-1.20.1", Type: content.Mod, File: content.File{DisplayName: "Sodium 0.6.5"}})},
-		{"安装整合包 我的包", s.InstallModpack(ModpackRequest{Path: "pack.mrpack", InstanceName: "我的包"})},
+		{"安装整合包 我的包", s.InstallModpack(ModpackRequest{Source: content.Modrinth, ProjectID: "1KVo5zza", FileID: "f1", InstanceName: "我的包"})},
 	} {
 		end := rec.waitEnd(t, c.id)
 		if last := end[len(end)-1]; last.Kind != event.TaskFailed || last.Err == nil || last.Err.Code != CodeNotImplemented {

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/SamuelChung2010/MineGo/core/account"
@@ -15,10 +17,12 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/install"
 	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/internal/fsutil"
 	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/launch"
 	"github.com/SamuelChung2010/MineGo/core/meta"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
+	"github.com/SamuelChung2010/MineGo/core/modpack"
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/settings"
@@ -413,7 +417,140 @@ func (s *service) InstallContent(req ContentRequest) task.ID {
 }
 
 func (s *service) InstallModpack(req ModpackRequest) task.ID {
-	return s.failNotImplemented("安装整合包 "+req.InstanceName, &notImplementedError{"InstallModpack", "task #54"})
+	label := cmp.Or(req.InstanceName, strings.TrimSuffix(filepath.Base(req.Path), filepath.Ext(req.Path)), req.ProjectID)
+	if req.Path == "" {
+		return s.failNotImplemented("安装整合包 "+label, &notImplementedError{"InstallModpack from a content source", "task #51"})
+	}
+	return s.tasks.Start("安装整合包 "+label, func(h task.Handle) error { return s.installModpack(h, req) })
+}
+
+// modpackMarker, in a modpack's version directory, holds the SHA-1 of the
+// pack file being installed there, so installing the same file again after
+// a cancel or a failure resumes in that directory instead of taking a new
+// one.
+const modpackMarker = ".minego-modpack"
+
+// installModpack installs a local modpack file (package modpack says how).
+func (s *service) installModpack(h task.Handle, req ModpackRequest) error {
+	ctx := h.Context()
+	cfg, err := s.Settings()
+	if err != nil {
+		return fmt.Errorf("core: modpack settings: %w", err)
+	}
+	h.SetStage("modpack-read")
+	pack, err := modpack.Open(req.Path)
+	if err != nil {
+		return err
+	}
+	digest, err := fsutil.HashFile(ctx, req.Path)
+	if err != nil {
+		return fmt.Errorf("core: hash modpack: %w", err)
+	}
+	if len(pack.CurseForgeFiles) > 0 {
+		h.SetStage("modpack-resolve")
+		files, err := modpack.CurseForgeAPI{HTTP: s.client}.Resolve(ctx, pack.CurseForgeFiles)
+		if err != nil {
+			return err
+		}
+		pack.Files = append(pack.Files, files...)
+	}
+	name := cmp.Or(req.InstanceName, pack.Name, "modpack")
+	id, dir, err := s.reserveModpack(ctx, cfg.GameRoot, name, pack, digest.SHA1)
+	if err != nil {
+		return err
+	}
+	h.SetStage("modpack-files")
+	files := make([]download.File, 0, len(pack.Files))
+	for _, f := range pack.Files {
+		path, err := modpack.Target(dir, f.Path)
+		if err != nil {
+			return err
+		}
+		files = append(files, download.File{Path: path, URLs: f.URLs, Size: f.Size, Hash: download.Hash{SHA1: f.SHA1, SHA512: f.SHA512}, Required: true})
+	}
+	if len(files) > 0 {
+		if _, err := s.downloads.Fetch(ctx, files, h); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("core: download modpack files: %w", err)
+		}
+	}
+	h.SetStage("modpack-overrides")
+	if _, err := modpack.ExtractOverrides(ctx, req.Path, dir, pack.Overrides); err != nil {
+		return err
+	}
+	if err := s.installVersion(h, cfg, pack.GameVersion, pack.Loader, pack.LoaderVersion, id); err != nil {
+		return err
+	}
+	s.instanceMu.Lock()
+	defer s.instanceMu.Unlock()
+	if _, err := s.instances.Get(ctx, id); err == nil {
+		return nil
+	} else if !errors.Is(err, instance.ErrNotFound) {
+		return err
+	}
+	return s.instances.Save(ctx, instance.Instance{ID: id, Name: name, VersionID: id, Isolated: true})
+}
+
+// reserveModpack picks the version ID and directory of a modpack named name:
+// modpack.DirName(name), with a "-2", "-3"… suffix while that is taken by a
+// version directory, an instance, or the pack's own game or loader version.
+// A directory that holds an unfinished install of the same file (its
+// ".incomplete" marker and a modpackMarker with digest) is reused. A new
+// directory is created with both markers, so the version lists as
+// incomplete until the install succeeds.
+func (s *service) reserveModpack(ctx context.Context, root, name string, pack *modpack.Pack, digest string) (string, string, error) {
+	s.instanceMu.Lock()
+	defer s.instanceMu.Unlock()
+	list, err := s.instances.List(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	used := map[string]bool{
+		pack.GameVersion: true,
+		modloader.VersionID(pack.GameVersion, modloader.Version{Loader: pack.Loader, Version: pack.LoaderVersion}): true,
+	}
+	for _, in := range list {
+		used[in.ID], used[in.VersionID] = true, true
+	}
+	base := modpack.DirName(name)
+	for n := 1; n < 1000; n++ {
+		id := base
+		if n > 1 {
+			id = fmt.Sprintf("%s-%d", base, n)
+		}
+		if used[id] {
+			continue
+		}
+		dir, err := instance.VersionDir(root, id)
+		if err != nil {
+			return "", "", err
+		}
+		marker := filepath.Join(dir, modpackMarker)
+		_, err = os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return "", "", fmt.Errorf("core: create modpack version: %w", err)
+			}
+			if err := fsutil.WriteFileAtomic(filepath.Join(dir, ".incomplete"), nil, 0o644); err != nil {
+				return "", "", err
+			}
+			if err := fsutil.WriteFileAtomic(marker, []byte(digest), 0o644); err != nil {
+				return "", "", err
+			}
+			return id, dir, nil
+		}
+		if err != nil {
+			return "", "", err
+		}
+		if data, err := os.ReadFile(marker); err == nil && string(data) == digest {
+			if _, err := os.Stat(filepath.Join(dir, ".incomplete")); err == nil {
+				return id, dir, nil
+			}
+		}
+	}
+	return "", "", fmt.Errorf("core: no free version name for modpack %q", name)
 }
 
 // failNotImplemented starts a task that fails at once with err, so a method
