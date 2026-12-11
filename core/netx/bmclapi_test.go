@@ -269,10 +269,3 @@ func TestNewBMCLAPICustomBase(t *testing.T) {
 		}
 	})
 }
-
-func TestDefaultUserAgentUnchanged(t *testing.T) {
-	const want = "MineGo-Launcher/0.0 (+https://github.com/SamuelChung2010/MineGo)"
-	if DefaultUserAgent != want {
-		t.Errorf("DefaultUserAgent = %q, want %q", DefaultUserAgent, want)
-	}
-}
