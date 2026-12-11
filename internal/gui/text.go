@@ -44,25 +44,31 @@ func stageLabel(stage string) string {
 // errorHints say in plain words what a failure code means for the user and
 // what to try. Core's own message stays visible next to the hint.
 var errorHints = map[string]string{
-	"download.network":       "网络连接失败，请检查网络或代理设置",
-	"download.http":          "网络连接失败，请检查网络或代理设置",
-	"meta.network":           "网络连接失败，请检查网络或代理设置",
-	"meta.http_error":        "网络连接失败，请检查网络或代理设置",
-	"java.http":              "网络连接失败，请检查网络或代理设置",
-	"download.stall":         "下载速度过慢或停滞，请检查网络后重试",
-	"download.slow":          "下载速度过慢或停滞，请检查网络后重试",
-	"download.checksum":      "文件校验失败，请重试",
-	"download.size":          "文件校验失败，请重试",
-	"meta.invalid_checksum":  "文件校验失败，请重试",
-	"java.checksum":          "文件校验失败，请重试",
-	"meta.version_not_found": "找不到该版本",
-	"launch.start_failed":    "无法启动游戏进程",
-	"launch.job_failed":      "无法启动游戏进程",
-	"launch.exited":          "游戏异常退出",
-	"launch.killed":          "游戏进程被终止",
-	"launch.signaled":        "游戏进程被终止",
-	"task.panic":             "启动器内部错误",
-	"core.not-implemented":   "此功能尚未完成",
+	"download.network":        "网络连接失败，请检查网络或代理设置",
+	"download.http":           "网络连接失败，请检查网络或代理设置",
+	"meta.network":            "网络连接失败，请检查网络或代理设置",
+	"meta.http_error":         "网络连接失败，请检查网络或代理设置",
+	"java.http":               "网络连接失败，请检查网络或代理设置",
+	"download.stall":          "下载速度过慢或停滞，请检查网络后重试",
+	"download.slow":           "下载速度过慢或停滞，请检查网络后重试",
+	"download.checksum":       "文件校验失败，请重试",
+	"download.size":           "文件校验失败，请重试",
+	"meta.invalid_checksum":   "文件校验失败，请重试",
+	"java.checksum":           "文件校验失败，请重试",
+	"meta.version_not_found":  "找不到该版本",
+	"launch.start_failed":     "无法启动游戏进程",
+	"launch.job_failed":       "无法启动游戏进程",
+	"launch.exited":           "游戏异常退出",
+	"launch.killed":           "游戏进程被终止",
+	"launch.signaled":         "游戏进程被终止",
+	"task.panic":              "启动器内部错误",
+	"core.not-implemented":    "此功能尚未完成",
+	"content.no-download-url": "作者不允许第三方下载，请前往项目页手动下载",
+	"content.world-required":  "安装数据包前请先选择目标存档",
+	"content.world-not-found": "找不到目标存档",
+	"content.bad-type":        "资源类型不匹配",
+	"modpack.bad-file":        "整合包文件格式不受支持",
+	"modpack.not-found":       "找不到该整合包文件",
 }
 
 // errorHint returns the hint for a failure code, or "".
@@ -118,3 +124,6 @@ func isGameEvent(k event.Kind) bool {
 
 // Task #52: BMCLAPI download source attribution shown on game and loader download pages.
 const downloadSourceAttribution = "下载来源：BMCLAPI（bangbang93，bmclapidoc.bangbang93.com），失败时自动回退官方源"
+
+// Task #53: MCIM data source attribution shown on community content search and detail pages.
+const communitySourceAttribution = "数据来源：MCIM（Modrinth / CurseForge 镜像）"
