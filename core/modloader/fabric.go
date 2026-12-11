@@ -21,11 +21,11 @@ type loaderMeta struct {
 	client *http.Client
 	mirror netx.Mirror
 	base   string
-	prefix string
+	kind   Kind
 }
 
 func fabricMeta(client *http.Client, mirror netx.Mirror) loaderMeta {
-	return loaderMeta{client, mirror, "https://meta.fabricmc.net/v2/versions/loader", "fabric-loader-"}
+	return loaderMeta{client, mirror, "https://meta.fabricmc.net/v2/versions/loader", Fabric}
 }
 
 type metaRelease struct {
@@ -73,7 +73,7 @@ func (m loaderMeta) profile(ctx context.Context, game, loader string) ([]byte, e
 		if err := json.Unmarshal(data, &header); err != nil {
 			return nil, err
 		}
-		if header.ID != m.prefix+loader+"-"+game || header.InheritsFrom != game || header.MainClass == "" || len(header.Libraries) == 0 {
+		if header.ID != string(m.kind)+"-loader-"+loader+"-"+game || header.InheritsFrom != game || header.MainClass == "" || len(header.Libraries) == 0 {
 			return nil, fmt.Errorf("unexpected launcher profile %q (parent %q)", header.ID, header.InheritsFrom)
 		}
 		return data, nil
@@ -131,10 +131,14 @@ func readLoaderResponse[T any](ctx context.Context, client *http.Client, method,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return zero, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return zero, loaderHTTPStatus(resp.StatusCode)
 	}
 	return read(resp)
 }
+
+type loaderHTTPStatus int
+
+func (s loaderHTTPStatus) Error() string { return fmt.Sprintf("HTTP %d", int(s)) }
 
 func loaderResponseBody(resp *http.Response, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))

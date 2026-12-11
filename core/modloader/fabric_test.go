@@ -43,9 +43,6 @@ func TestLoaderVersionsFromMeta(t *testing.T) {
 	mux.HandleFunc("/mirror/meta.quiltmc.org/v3/versions/loader/26.3", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("[{\"loader\":{\"version\":\"0.30.2\"}},{\"loader\":{\"version\":\"0.31.0-beta.6\"}}]"))
 	})
-	mux.HandleFunc("/mirror/meta.quiltmc.org/v3/versions/loader", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("[{\"version\":\"0.31.1\"},{\"version\":\"0.31.0-beta.6\"},{\"version\":\"0.30.2\"}]"))
-	})
 	s := httptest.NewServer(mux)
 	defer s.Close()
 	m := localSources(s.URL)
@@ -54,8 +51,8 @@ func TestLoaderVersionsFromMeta(t *testing.T) {
 	if err != nil || !slices.Equal(f, []metaRelease{{"0.20.1", true}, {"0.19.0", false}}) {
 		t.Fatalf("Fabric versions: %v, %v", f, err)
 	}
-	q, err := quiltMeta(s.Client(), m).quiltVersions(t.Context(), "26.3")
-	if err != nil || !slices.Equal(q, []metaRelease{{"0.31.0-beta.6", false}, {"0.30.2", true}}) {
+	q, err := quiltMeta(s.Client(), m).Versions(t.Context(), "26.3")
+	if err != nil || len(q) != 2 || q[0].Version != "0.31.0-beta.6" || q[0].Stable || q[1].Version != "0.30.2" || !q[1].Stable {
 		t.Fatalf("Quilt versions: %v, %v", q, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -90,6 +87,17 @@ func TestLoaderProfilesMatchLaunchGoldens(t *testing.T) {
 			mux := http.NewServeMux()
 			mux.HandleFunc("/mirror"+path, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{\"id\":\"wrong\"}")) })
 			mux.HandleFunc("/origin"+path, func(w http.ResponseWriter, r *http.Request) { w.Write(profile) })
+			mux.HandleFunc("/mirror/", func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodHead {
+					w.Header().Set("Content-Length", "18")
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, ".sha1") {
+					w.Write([]byte(strings.Repeat("a", 40)))
+					return
+				}
+				http.NotFound(w, r)
+			})
 			s := httptest.NewServer(mux)
 			defer s.Close()
 			m := fabricMeta(s.Client(), localSources(s.URL))
@@ -100,10 +108,31 @@ func TestLoaderProfilesMatchLaunchGoldens(t *testing.T) {
 			if err != nil || !bytes.Equal(raw, profile) {
 				t.Fatalf("upstream profile mismatch: %v", err)
 			}
-			id := tc.kind + "-loader-" + tc.version + "-26.3"
+			upstreamID := tc.kind + "-loader-" + tc.version + "-26.3"
+			id := VersionID("26.3", Version{Loader: m.Kind(), Version: tc.version})
+			result, err := m.Plan(t.Context(), PlanRequest{GameVersion: "26.3", LoaderVersion: tc.version, VersionID: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var child meta.ClientJSON
+			if err := json.Unmarshal(result.VersionJSON, &child); err != nil {
+				t.Fatal(err)
+			}
+			if child.ID != id || result.VersionID != id || child.InheritsFrom != "26.3" || len(child.Libraries) == 0 {
+				t.Fatalf("wrong child: %+v", child)
+			}
+			for _, lib := range child.Libraries {
+				if lib.Downloads == nil || lib.Downloads.Artifact == nil {
+					t.Fatalf("missing artifact for %s", lib.Name)
+				}
+				a := lib.Downloads.Artifact
+				if a.URL == "" || a.Path == "" || len(a.SHA1) != 40 || a.Size <= 0 {
+					t.Fatalf("incomplete artifact for %s: %+v", lib.Name, a)
+				}
+			}
 			fixtures := filepath.Join("..", "launch", "testdata")
 			v, err := meta.ResolveInheritance(t.Context(), id, func(_ context.Context, key string) (map[string]any, error) {
-				data := raw
+				data := result.VersionJSON
 				if key != id {
 					data = readFixture(t, filepath.Join(fixtures, "versions", key, key+".json"))
 				}
@@ -126,10 +155,10 @@ func TestLoaderProfilesMatchLaunchGoldens(t *testing.T) {
 				t.Fatal(err)
 			}
 			var want []string
-			if err := json.Unmarshal(readFixture(t, filepath.Join(fixtures, "golden", id+".json")), &want); err != nil {
+			if err := json.Unmarshal(readFixture(t, filepath.Join(fixtures, "golden", upstreamID+".json")), &want); err != nil {
 				t.Fatal(err)
 			}
-			repl := strings.NewReplacer("<root>", root, "<java>", opt.Runtime.Javaw)
+			repl := strings.NewReplacer("<root>", root, "<java>", opt.Runtime.Javaw, upstreamID, id)
 			for i := range want {
 				want[i] = repl.Replace(want[i])
 			}

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/meta"
@@ -35,35 +34,26 @@ func (m loaderMeta) profileLibraries(ctx context.Context, profile []byte) ([]met
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		artifact, err := m.loaderArtifact(ctx, lib.Name, lib.URL, lib.Size, lib.SHA1)
+		normalized, err := NormalizeLibrary(lib.Library, lib.SHA1, lib.Size)
 		if err != nil {
+			return nil, err
+		}
+		art := normalized.Downloads.Artifact
+		if art == nil {
+			return nil, fmt.Errorf("modloader: missing artifact for %q", lib.Name)
+		}
+		if err := m.completeArtifact(ctx, art); err != nil {
 			return nil, fmt.Errorf("modloader: plan library %q: %w", lib.Name, err)
 		}
-		lib.Downloads = &meta.LibraryDownloads{Artifact: artifact}
-		libraries = append(libraries, lib.Library)
+		libraries = append(libraries, normalized)
 	}
 	return libraries, nil
 }
 
-func (m loaderMeta) loaderArtifact(ctx context.Context, name, repo string, size int64, sha1 string) (*meta.LibraryArtifact, error) {
-	path, err := meta.MavenPath(name)
-	if err != nil {
-		return nil, err
-	}
-	if repo == "" {
-		repo = "https://libraries.minecraft.net/"
-	}
-	u, err := url.Parse(repo)
-	if err != nil {
-		return nil, err
-	}
-	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("invalid Maven repository URL")
-	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/" + path
-	official := u.String()
-	if sha1 == "" {
-		sha1, err = loaderRequest(ctx, m, http.MethodGet, official+".sha1", func(resp *http.Response) (string, error) {
+func (m loaderMeta) completeArtifact(ctx context.Context, art *meta.LibraryArtifact) error {
+	var err error
+	if art.SHA1 == "" {
+		art.SHA1, err = loaderRequest(ctx, m, http.MethodGet, art.URL+".sha1", func(resp *http.Response) (string, error) {
 			data, err := loaderResponseBody(resp, 1024)
 			if err != nil {
 				return "", err
@@ -75,26 +65,23 @@ func (m loaderMeta) loaderArtifact(ctx context.Context, name, repo string, size 
 			return loaderSHA1(fields[0])
 		})
 	} else {
-		sha1, err = loaderSHA1(sha1)
+		art.SHA1, err = loaderSHA1(art.SHA1)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if size < 0 {
-		return nil, errors.New("negative library size")
+	if art.Size < 0 {
+		return errors.New("negative library size")
 	}
-	if size == 0 {
-		size, err = loaderRequest(ctx, m, http.MethodHead, official, func(resp *http.Response) (int64, error) {
+	if art.Size == 0 {
+		art.Size, err = loaderRequest(ctx, m, http.MethodHead, art.URL, func(resp *http.Response) (int64, error) {
 			if resp.ContentLength <= 0 {
 				return 0, errors.New("missing library size")
 			}
 			return resp.ContentLength, nil
 		})
-		if err != nil {
-			return nil, err
-		}
 	}
-	return &meta.LibraryArtifact{Path: path, URL: official, Size: size, SHA1: sha1}, nil
+	return err
 }
 
 func loaderSHA1(value string) (string, error) {
