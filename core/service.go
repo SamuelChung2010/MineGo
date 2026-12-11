@@ -71,6 +71,7 @@ type service struct {
 	// downloads is the one engine every file goes through (install, Java
 	// runtimes): its concurrency limits and hash cache are process-wide.
 	downloads download.Engine
+	providers map[modloader.Kind]modloader.Provider
 	// javas discovers local and MineGo-managed Java runtimes and installs
 	// Mojang's official runtimes through downloads and client.
 	javas     *java.DefaultManager
@@ -180,9 +181,13 @@ func newService(deps Deps) (*service, error) {
 	}
 	bus := event.NewBus(event.BusOptions{Clock: clock})
 	svc := &service{
-		bus:                bus,
-		tasks:              task.NewManager(bus, task.Options{Clock: clock}),
-		downloads:          downloads,
+		bus:       bus,
+		tasks:     task.NewManager(bus, task.Options{Clock: clock}),
+		downloads: downloads,
+		providers: map[modloader.Kind]modloader.Provider{
+			modloader.Forge:    modloader.NewForge(client, netx.BMCLAPI, downloads, deps.Platform),
+			modloader.NeoForge: modloader.NewNeoForge(client, netx.BMCLAPI, downloads, deps.Platform),
+		},
 		javas:              javas,
 		javaSlot:           make(chan struct{}, 1),
 		settings:           settingsStore,
@@ -362,7 +367,10 @@ func (s *service) SaveSettings(cfg settings.Settings) error {
 // The methods below were added to API by task #49. Each returns, or fails
 // its task with, a notImplementedError that names the task wiring it.
 
-func (s *service) LoaderVersions(context.Context, modloader.Kind, string) ([]modloader.Version, error) {
+func (s *service) LoaderVersions(ctx context.Context, kind modloader.Kind, game string) ([]modloader.Version, error) {
+	if p := s.providers[kind]; p != nil {
+		return p.Versions(ctx, game)
+	}
 	return nil, &notImplementedError{"LoaderVersions", "tasks #13 (Fabric, Quilt) and #50 (Forge, NeoForge)"}
 }
 
