@@ -28,6 +28,9 @@ type Settings struct {
 	MaxMemoryMB int `json:"maxMemoryMB,omitempty"`
 	// Language is a BCP 47 tag ("zh-CN", "en"); empty follows the system.
 	Language string `json:"language,omitempty"`
+	// Theme is the interface's appearance: "light", "dark", or empty to
+	// follow the system.
+	Theme string `json:"theme,omitempty"`
 	// SelectedInstance is the instance the launch button starts.
 	SelectedInstance string `json:"selectedInstance,omitempty"`
 	// OfflineName is the player name of the default offline account.

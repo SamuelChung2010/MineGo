@@ -235,6 +235,7 @@ type Model struct {
 	maxMemoryMB         *ui.Signal[float64]
 	proxyMode           *ui.Signal[int] // 0: system, 1: none, 2: manual
 	proxyURL            *ui.Signal[string]
+	themeMode           *ui.Signal[int] // 0: system, 1: light, 2: dark
 	settingsNotice      *ui.Signal[string]
 	settingsNoticeError *ui.Signal[bool]
 
@@ -303,6 +304,7 @@ func NewModel(api core.API) *Model {
 		maxMemoryMB:         ui.NewSignal(4096.0),
 		proxyMode:           ui.NewSignal(0),
 		proxyURL:            ui.NewSignal(""),
+		themeMode:           ui.NewSignal(0),
 		settingsNotice:      ui.NewSignal(""),
 		settingsNoticeError: ui.NewSignal(false),
 
@@ -831,6 +833,7 @@ func (m *Model) applySettingsToSignals(st settings.Settings) {
 		m.proxyMode.Set(0)
 	}
 	m.proxyURL.Set(st.Network.ProxyURL)
+	m.themeMode.Set(themeModeOf(st.Theme))
 	if st.OfflineName != "" {
 		m.offlineName.Set(st.OfflineName)
 	}
@@ -1284,6 +1287,11 @@ func (m *Model) View() {
 		return n
 	})
 
+	// The appearance the user chose (settings page), or the system's.
+	ui.Watch(m.themeMode.Get, func(mode, _ int) {
+		c.SetTheme(themeFor(mode))
+	})
+
 	ui.Row().Style(rootStyle).Children(func() {
 		// PCL-style left navigation sidebar.
 		ui.Column().Style(sidebarWrapStyle).Children(func() {
@@ -1404,6 +1412,31 @@ func (m *Model) selectedInstancePeek() (instance.Instance, bool) {
 	return insts[0], true
 }
 
+// themeNames are settings.Settings.Theme for each themeMode.
+var themeNames = [...]string{"", "light", "dark"}
+
+// themeModeOf returns the themeMode of a saved Theme; unknown values
+// follow the system.
+func themeModeOf(name string) int {
+	for i, n := range themeNames {
+		if n == name {
+			return i
+		}
+	}
+	return 0
+}
+
+// themeFor returns the window theme of a themeMode; nil follows the system.
+func themeFor(mode int) *ui.Theme {
+	switch mode {
+	case 1:
+		return ui.LightTheme()
+	case 2:
+		return ui.DarkTheme()
+	}
+	return nil
+}
+
 func (m *Model) buildSettingsFromSignals() settings.Settings {
 	st := m.baseSettings
 	if st.Schema == 0 {
@@ -1429,6 +1462,7 @@ func (m *Model) buildSettingsFromSignals() settings.Settings {
 		st.Network.ProxyMode = netx.ProxySystem
 	}
 	st.Network.ProxyURL = strings.TrimSpace(m.proxyURL.Peek())
+	st.Theme = themeNames[m.themeMode.Peek()]
 	if inst, ok := m.selectedInstancePeek(); ok {
 		st.SelectedInstance = inst.ID
 	}

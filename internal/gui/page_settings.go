@@ -14,7 +14,7 @@ func (m *Model) settingsPage() {
 	ui.Row().Style(pageHeaderRowStyle).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
 			ui.Text("设置").Style(pageTitleStyle)
-			ui.Text("配置游戏目录、Java 运行时、内存分配与网络代理").Style(mutedStyle)
+			ui.Text("配置外观、游戏目录、Java 运行时、内存分配与网络代理").Style(mutedStyle)
 		})
 		ui.Button("重置").OnClick(m.reloadSettings)
 		ui.PrimaryButton("保存设置").
@@ -39,6 +39,13 @@ func (m *Model) settingsPage() {
 				return successTextStyle
 			}))
 		})
+	})
+
+	// Appearance: applies at once; "保存设置" keeps it, "重置" reverts it.
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Text("外观").Style(cardTitleStyle)
+		ui.Text("选择后立即生效，保存设置后重新打开 MineGo 仍保持").Style(captionStyle)
+		ui.Segmented(m.themeMode, "跟随系统", "浅色", "深色").Label("外观模式")
 	})
 
 	// Card 1: Game directory.
