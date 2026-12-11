@@ -14,6 +14,7 @@
 package netx
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -54,11 +55,18 @@ type Config struct {
 	ResponseHeaderTimeout time.Duration `json:"responseHeaderTimeout,omitempty"`
 }
 
-// DefaultUserAgent identifies MineGo to servers.
-const DefaultUserAgent = "MineGo-Launcher/0.0 (+https://github.com/SamuelChung2010/MineGo)"
+// UserAgent returns the User-Agent that identifies MineGo to servers unless
+// the settings name another: "MineGo/<version>", the name and form
+// registered with MCIM (ADR 0009). version is the app's version
+// (core.Deps.LauncherVersion); empty means a development build, "0.0.0-dev".
+func UserAgent(version string) string {
+	return "MineGo/" + cmp.Or(version, "0.0.0-dev")
+}
 
 // NewClient returns a client configured by cfg. system resolves the system
-// proxy for ProxySystem and may be nil.
+// proxy for ProxySystem and may be nil. The client sends cfg.UserAgent, or
+// UserAgent("") when it is empty (Core fills in the app's version first),
+// on requests that set none.
 func NewClient(cfg Config, system ProxyFunc) (*http.Client, error) {
 	proxy, err := proxyFor(cfg, system)
 	if err != nil {
@@ -80,7 +88,7 @@ func NewClient(cfg Config, system ProxyFunc) (*http.Client, error) {
 	t.MaxIdleConnsPerHost = 16
 	ua := cfg.UserAgent
 	if ua == "" {
-		ua = DefaultUserAgent
+		ua = UserAgent("")
 	}
 	return &http.Client{Transport: userAgent{ua: ua, next: t}}, nil
 }

@@ -13,6 +13,7 @@
 | [0006](0006-worktree-lifecycle.md) | 一任务一分支一工作树；devflow 管理；按 PR 判断合并 | 已采纳（Phase 0） |
 | [0007](0007-review-and-main-protection.md) | 共用 GitHub 身份下的审查记录；私有仓库的 main 保护替代流程 | 已采纳（Phase 0） |
 | [0008](0008-upgrade-mygo-beta10.md) | Alpha 前升级 MyGo 到 v1.0.0-beta.10 并锁定（修订 0001 的版本） | 已采纳（项目负责人，2026-12-10） |
+| [0009](0009-community-content-via-mcim.md) | 社区资源只经 MCIM（Modrinth 失败回退官方，CurseForge 不回退）；User-Agent 为 `MineGo/<版本>` | 已采纳（项目负责人，2026-12-11） |
 
 ## 模板
 
