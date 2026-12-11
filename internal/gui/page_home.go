@@ -120,7 +120,7 @@ func (m *Model) homePage() {
 					inst := selectedInst.Get()
 					if inst == nil {
 						if m.versionsError.Get() != "" {
-							return "获取版本列表失败，请检查网络后在「版本」页面点「刷新列表」"
+							return "获取版本列表失败，请检查网络后在「下载」页面点「刷新列表」"
 						}
 						return "还没有游戏实例：创建后点「启动游戏」，缺少的游戏文件会自动下载"
 					}
@@ -135,14 +135,39 @@ func (m *Model) homePage() {
 				}).Style(captionStyle)
 			})
 
-			// Offline player name.
-			ui.Column().Style(s.Grow(1), s.MinWidth(240), s.Gap(6)).Children(func() {
-				ui.Text("离线账户").Style(cardTitleStyle)
-				ui.TextInput(m.offlineName).
-					Placeholder("输入离线玩家名").
-					Label("离线玩家名").
-					Style(s.Width(s.Fill))
-				ui.Text("离线账户仅用于本地与离线测试，不连接正版验证服务器").Style(captionStyle)
+			// Account section: Microsoft (placeholder) / Offline toggle.
+			ui.Column().Style(s.Grow(1), s.MinWidth(240), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+					ui.Text("游戏账户").Style(cardTitleStyle)
+					ui.Segmented(m.accountMode, "正版", "离线").Label("账户类型")
+				})
+
+				ui.Show(func() bool { return m.accountMode.Get() == 0 }, func() {
+					ui.Column().Style(microsoftPlaceholderCardStyle).Children(func() {
+						ui.Button("微软登录即将推出").
+							Label("微软登录即将推出").
+							Disabled(true).
+							Style(s.Width(s.Fill))
+						ui.Text("正版微软登录将在后续版本推出，当前请切换至离线账户启动游戏").Style(captionStyle)
+					})
+				})
+
+				ui.Show(func() bool { return m.accountMode.Get() == 1 }, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Row().Style(accountRowStyle).Children(func() {
+							ui.Column().Style(avatarFrameStyle).Children(func() {
+								ui.Image(iconDefaultAvatar).
+									Label("默认皮肤头像").
+									Style(s.Width(s.Fill), s.Height(s.Fill))
+							})
+							ui.TextInput(m.offlineName).
+								Placeholder("输入离线玩家名").
+								Label("离线玩家名").
+								Style(s.Grow(1))
+						})
+						ui.Text("离线账户仅用于本地与离线测试，不连接正版验证服务器").Style(captionStyle)
+					})
+				})
 			})
 		})
 
@@ -170,7 +195,7 @@ func (m *Model) homePage() {
 				Label("启动游戏").
 				Style(primaryLaunchBtnStyle).
 				Disabled(func() bool {
-					return isLaunching.Get() || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get()
+					return isLaunching.Get() || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get() || m.accountMode.Get() == 0
 				}).
 				OnClick(m.startLaunch)
 
@@ -182,7 +207,7 @@ func (m *Model) homePage() {
 
 			ui.Spacer()
 
-			ui.Button("管理版本").OnClick(func() {
+			ui.Button("下载游戏").OnClick(func() {
 				m.page.Set(PageVersions)
 			})
 			ui.Button("查看下载").OnClick(func() {
@@ -240,6 +265,10 @@ func (m *Model) homePage() {
 }
 
 func (m *Model) startLaunch() {
+	if m.accountMode.Peek() == 0 {
+		m.launchNotice.Set("微软登录即将推出，请切换至离线账户")
+		return
+	}
 	if m.api != nil && !m.settingsLoaded.Peek() {
 		m.launchNotice.Set("正在加载配置，请稍候再启动")
 		return

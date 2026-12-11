@@ -115,3 +115,6 @@ func exitedCleanly(e event.Event) bool {
 func isGameEvent(k event.Kind) bool {
 	return k == event.GameStarted || k == event.GameLog || k == event.GameExited
 }
+
+// Task #52: BMCLAPI download source attribution shown on game and loader download pages.
+const downloadSourceAttribution = "下载来源：BMCLAPI（bangbang93，bmclapidoc.bangbang93.com），失败时自动回退官方源"
