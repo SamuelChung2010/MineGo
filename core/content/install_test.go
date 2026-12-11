@@ -432,6 +432,66 @@ func TestInstallRejectsSymlinkOrJunctionOutsideInstance(t *testing.T) {
 	})
 }
 
+func TestInstallRejectsTargetSwapDuringDownload(t *testing.T) {
+	t.Run("mods directory swapped mid-download", func(t *testing.T) {
+		f := newFake(t)
+		game := t.TempDir()
+		outside := t.TempDir()
+		modsDir := filepath.Join(game, "mods")
+		if err := os.MkdirAll(modsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		data := []byte("swapped mod payload")
+		file := serveFile(f, "P", "swap.jar", data)
+		f.handle("/files/swap.jar", func(w http.ResponseWriter, _ *http.Request) {
+			if err := os.Remove(modsDir); err != nil {
+				t.Errorf("remove mods dir: %v", err)
+			}
+			linkDir(t, outside, modsDir)
+			w.Write(data)
+		})
+
+		err := install(f.service(""), InstallRequest{GameDir: game, Type: Mod, File: file})
+		if !errors.Is(err, fsutil.ErrOutside) {
+			t.Fatalf("Install = %v, want fsutil.ErrOutside", err)
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("outside dir after mid-download swap: %v, %v", entries, err)
+		}
+	})
+
+	t.Run("datapacks directory swapped mid-download", func(t *testing.T) {
+		f := newFake(t)
+		game := t.TempDir()
+		outside := t.TempDir()
+		dpDir := filepath.Join(game, "saves", "World 1", "datapacks")
+		if err := os.MkdirAll(dpDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		data := []byte("swapped datapack payload")
+		file := serveFile(f, "P", "swap-pack.zip", data)
+		f.handle("/files/swap-pack.zip", func(w http.ResponseWriter, _ *http.Request) {
+			if err := os.Remove(dpDir); err != nil {
+				t.Errorf("remove datapacks dir: %v", err)
+			}
+			linkDir(t, outside, dpDir)
+			w.Write(data)
+		})
+
+		err := install(f.service(""), InstallRequest{GameDir: game, Type: Datapack, World: "World 1", File: file})
+		if !errors.Is(err, fsutil.ErrOutside) {
+			t.Fatalf("Install = %v, want fsutil.ErrOutside", err)
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("outside dir after mid-download datapack swap: %v, %v", entries, err)
+		}
+	})
+}
+
 func TestInstallDependencyMatchesInstanceLoader(t *testing.T) {
 	t.Run("fabric datapack skips forge jar and picks datapack zip", func(t *testing.T) {
 		f := newFake(t)

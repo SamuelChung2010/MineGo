@@ -3,12 +3,16 @@ package content
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,10 +45,12 @@ type InstallRequest struct {
 	WithDependencies bool
 }
 
-// planned is one file and the folder it goes into.
+// planned is one file and the folder it goes into, plus the verified
+// link-resolved path relative to the instance root.
 type planned struct {
-	file File
-	dir  string
+	file   File
+	dir    string
+	relDir string
 }
 
 // Install downloads req.File (and its required dependencies) into the
@@ -59,24 +65,35 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 	if s.downloads == nil {
 		return errors.New("content: Service has no download engine")
 	}
+	if !filepath.IsAbs(req.GameDir) {
+		return fmt.Errorf("content: game directory must be absolute, got %q", req.GameDir)
+	}
 	ctx := h.Context()
 	h.SetStage("prepare")
-	dir, err := targetDir(req.GameDir, req.Type, req.File, req.World)
+	realBase, err := resolveRealPath(req.GameDir)
+	if err != nil {
+		return fmt.Errorf("content: resolve instance directory %q: %w", req.GameDir, err)
+	}
+	dir, relDir, err := targetDir(req.GameDir, realBase, req.Type, req.File, req.World)
 	if err != nil {
 		return err
 	}
-	plan := []planned{{req.File, dir}}
+	plan := []planned{{req.File, dir, relDir}}
 	if req.WithDependencies {
 		h.SetStage("dependencies")
-		deps, err := s.dependencies(h, req)
+		deps, err := s.dependencies(h, req, realBase)
 		if err != nil {
 			return err
 		}
 		plan = append(plan, deps...)
 	}
-	var files []download.File
+	type stagedItem struct {
+		plan planned
+		df   download.File
+	}
+	var items []stagedItem
 	for _, p := range plan {
-		f, exists, err := s.downloadFile(req.GameDir, p.dir, p.file)
+		df, rel, exists, err := s.prepareDownload(realBase, p)
 		if err != nil {
 			return err
 		}
@@ -84,19 +101,51 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 			h.Log(event.Info, "content", "已存在，跳过："+p.file.FileName)
 			continue
 		}
-		files = append(files, f)
+		p.relDir = rel
+		items = append(items, stagedItem{plan: p, df: df})
 	}
-	if len(files) == 0 {
+	if len(items) == 0 {
 		return nil
 	}
+	if err := os.MkdirAll(realBase, 0o755); err != nil {
+		return fmt.Errorf("content: create instance directory %q: %w", req.GameDir, err)
+	}
+	baseRoot, err := os.OpenRoot(realBase)
+	if err != nil {
+		return fmt.Errorf("content: open instance directory %q: %w", req.GameDir, err)
+	}
+	defer baseRoot.Close()
+
+	stageDir, err := os.MkdirTemp("", "minego-content-*")
+	if err != nil {
+		return fmt.Errorf("content: create staging directory: %w", err)
+	}
+	defer os.RemoveAll(stageDir)
+
+	files := make([]download.File, len(items))
+	for i := range items {
+		items[i].df.Path = filepath.Join(stageDir, strconv.Itoa(i))
+		files[i] = items[i].df
+	}
 	h.SetStage("download")
-	_, err = s.downloads.Fetch(ctx, files, h)
-	return err
+	if _, err := s.downloads.Fetch(ctx, files, h); err != nil {
+		return err
+	}
+	for _, item := range items {
+		skipped, err := commitStagedFile(baseRoot, item.df.Path, item.plan.dir, item.plan.relDir, item.plan.file.FileName)
+		if err != nil {
+			return err
+		}
+		if skipped {
+			h.Log(event.Info, "content", "已存在，跳过："+item.plan.file.FileName)
+		}
+	}
+	return nil
 }
 
 // dependencies resolves the required dependencies of req.File, breadth
 // first, without repeating a project (or the file's own).
-func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, error) {
+func (s *Service) dependencies(h task.Handle, req InstallRequest, realBase string) ([]planned, error) {
 	ctx := h.Context()
 	seen := map[string]bool{string(req.File.Source) + "/" + req.File.ProjectID: true}
 	type pending struct {
@@ -153,12 +202,12 @@ func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, er
 			missing = append(missing, fmt.Sprintf("%s（%v）", info.Title, err))
 			continue
 		}
-		dir, err := targetDir(req.GameDir, typ, f, req.World)
+		dir, relDir, err := targetDir(req.GameDir, realBase, typ, f, req.World)
 		if err != nil {
 			missing = append(missing, fmt.Sprintf("%s（%v）", info.Title, err))
 			continue
 		}
-		out = append(out, planned{f, dir})
+		out = append(out, planned{f, dir, relDir})
 		if err := enqueue(typ, f); err != nil {
 			return nil, err
 		}
@@ -227,10 +276,11 @@ func describe(gameVersion string, loader modloader.Kind) string {
 	return s
 }
 
-// targetDir is the folder a file of type t goes into under gameDir.
-func targetDir(gameDir string, t ProjectType, f File, world string) (string, error) {
+// targetDir is the folder a file of type t goes into under gameDir, along with
+// its verified link-resolved path relative to realBase.
+func targetDir(gameDir, realBase string, t ProjectType, f File, world string) (string, string, error) {
 	if !filepath.IsAbs(gameDir) {
-		return "", fmt.Errorf("content: game directory must be absolute, got %q", gameDir)
+		return "", "", fmt.Errorf("content: game directory must be absolute, got %q", gameDir)
 	}
 	var sub string
 	switch t {
@@ -246,58 +296,60 @@ func targetDir(gameDir string, t ProjectType, f File, world string) (string, err
 			break
 		}
 		if world == "" {
-			return "", errors.New("content: a data pack needs a world (save) to go into")
+			return "", "", errors.New("content: a data pack needs a world (save) to go into")
 		}
 		if !validName(world) {
-			return "", fmt.Errorf("content: invalid world name %q", world)
+			return "", "", fmt.Errorf("content: invalid world name %q", world)
 		}
 		saves, err := fsutil.Within(gameDir, "saves")
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		worldDir, err := fsutil.Within(saves, world)
 		if err != nil {
-			return "", fmt.Errorf("content: world %q: %w", world, err)
+			return "", "", fmt.Errorf("content: world %q: %w", world, err)
 		}
 		if fi, err := os.Stat(worldDir); err != nil || !fi.IsDir() {
-			return "", fmt.Errorf("content: world %q does not exist", world)
+			return "", "", fmt.Errorf("content: world %q does not exist", world)
 		}
 		dir := filepath.Join(worldDir, "datapacks")
-		if err := checkRealWithin(gameDir, dir); err != nil {
-			return "", err
+		relDir, err := checkRealWithin(realBase, dir)
+		if err != nil {
+			return "", "", err
 		}
-		return dir, nil
+		return dir, relDir, nil
 	case Modpack:
-		return "", errors.New("content: modpacks are installed as new instances, not into one")
+		return "", "", errors.New("content: modpacks are installed as new instances, not into one")
 	default:
-		return "", fmt.Errorf("content: cannot install project type %q", t)
+		return "", "", fmt.Errorf("content: cannot install project type %q", t)
 	}
 	dir, err := fsutil.Within(gameDir, sub)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if err := checkRealWithin(gameDir, dir); err != nil {
-		return "", err
+	relDir, err := checkRealWithin(realBase, dir)
+	if err != nil {
+		return "", "", err
 	}
-	return dir, nil
+	return dir, relDir, nil
 }
 
-// checkRealWithin verifies that dir still resolves inside gameDir after
+// checkRealWithin verifies that dir still resolves inside realBase after
 // following symlinks and Windows directory junctions along existing path
-// components.
-func checkRealWithin(gameDir, dir string) error {
-	realBase, err := resolveRealPath(gameDir)
-	if err != nil {
-		return fmt.Errorf("content: resolve instance directory %q: %w", gameDir, err)
-	}
+// components, and returns the resolved path relative to realBase.
+func checkRealWithin(realBase, dir string) (string, error) {
 	realDir, err := resolveRealPath(dir)
 	if err != nil {
-		return fmt.Errorf("content: resolve target directory %q: %w", dir, err)
+		return "", fmt.Errorf("content: resolve target directory %q: %w", dir, err)
 	}
 	if _, err := fsutil.Within(realBase, realDir); err != nil {
-		return fmt.Errorf("content: target directory %q resolves outside instance directory: %w", dir, err)
+		return "", fmt.Errorf("content: target directory %q resolves outside instance directory: %w", dir, err)
 	}
-	return nil
+	rel, err := filepath.Rel(realBase, realDir)
+	if err != nil {
+		return "", fmt.Errorf("content: target directory %q resolves outside instance directory: %w", dir, fsutil.ErrOutside)
+	}
+	return rel, nil
 }
 
 // resolveRealPath resolves symlinks and Windows directory junctions along p,
@@ -384,40 +436,109 @@ func followOneLink(p string) (string, bool, error) {
 	return p, false, nil
 }
 
-// downloadFile describes f for the download engine. exists is true when a
-// file of that name is already in dir: it is not downloaded again.
-func (s *Service) downloadFile(gameDir, dir string, f File) (df download.File, exists bool, err error) {
+// prepareDownload validates p and describes its download. exists is true when
+// a regular file of that name is already present in the resolved target dir.
+func (s *Service) prepareDownload(realBase string, p planned) (df download.File, relDir string, exists bool, err error) {
+	f := p.file
 	if !validName(f.FileName) {
-		return df, false, fmt.Errorf("content: invalid file name %q", f.FileName)
+		return df, "", false, fmt.Errorf("content: invalid file name %q", f.FileName)
 	}
-	if err := checkRealWithin(gameDir, dir); err != nil {
-		return df, false, err
-	}
-	path, err := fsutil.Within(dir, f.FileName)
+	relDir, err = checkRealWithin(realBase, p.dir)
 	if err != nil {
-		return df, false, fmt.Errorf("content: file %q: %w", f.FileName, err)
+		return df, "", false, err
 	}
-	if info, err := os.Lstat(path); err == nil {
+	realTarget, err := fsutil.Within(filepath.Join(realBase, relDir), f.FileName)
+	if err != nil {
+		return df, "", false, fmt.Errorf("content: file %q: %w", f.FileName, err)
+	}
+	if info, err := os.Lstat(realTarget); err == nil {
 		if !info.Mode().IsRegular() {
-			return df, false, fmt.Errorf("content: existing destination %q is not a regular file", path)
+			return df, "", false, fmt.Errorf("content: existing destination %q is not a regular file", filepath.Join(p.dir, f.FileName))
 		}
-		return df, true, nil
+		return df, relDir, true, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return df, false, fmt.Errorf("content: %w", err)
+		return df, "", false, fmt.Errorf("content: %w", err)
 	}
 	if f.URL == "" {
-		return df, false, fmt.Errorf("%w: %s", ErrNoDistribution, f.FileName)
+		return df, "", false, fmt.Errorf("%w: %s", ErrNoDistribution, f.FileName)
 	}
 	if f.SHA1 == "" && f.SHA512 == "" {
-		return df, false, fmt.Errorf("content: %s has no SHA-1 or SHA-512 to verify it with", f.FileName)
+		return df, "", false, fmt.Errorf("content: %s has no SHA-1 or SHA-512 to verify it with", f.FileName)
 	}
 	return download.File{
-		Path:     path,
 		URLs:     s.files.Candidates(f.URL),
 		Size:     f.Size,
 		Hash:     download.Hash{SHA1: strings.ToLower(f.SHA1), SHA512: strings.ToLower(f.SHA512)},
 		Required: true,
-	}, false, nil
+	}, relDir, false, nil
+}
+
+// commitStagedFile writes a verified staged file into baseRoot/relDir/fileName
+// using a unique temporary file and atomic rename confined to baseRoot.
+func commitStagedFile(baseRoot *os.Root, stagePath, displayDir, relDir, fileName string) (skipped bool, err error) {
+	if err := baseRoot.MkdirAll(relDir, 0o755); err != nil {
+		return false, wrapRootErr(displayDir, err)
+	}
+	dirRoot, err := baseRoot.OpenRoot(relDir)
+	if err != nil {
+		return false, wrapRootErr(displayDir, err)
+	}
+	defer dirRoot.Close()
+
+	if info, err := dirRoot.Lstat(fileName); err == nil {
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("content: existing destination %q is not a regular file", filepath.Join(displayDir, fileName))
+		}
+		return true, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("content: %w", err)
+	}
+
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return false, fmt.Errorf("content: temp name: %w", err)
+	}
+	tmpName := ".minego-content-" + hex.EncodeToString(suffix[:]) + ".tmp"
+
+	src, err := os.Open(stagePath)
+	if err != nil {
+		return false, fmt.Errorf("content: open staged file: %w", err)
+	}
+	defer src.Close()
+
+	dst, err := dirRoot.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return false, wrapRootErr(displayDir, err)
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = dirRoot.Remove(tmpName)
+		}
+	}()
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		return false, fmt.Errorf("content: write %s: %w", fileName, err)
+	}
+	if err := dst.Sync(); err != nil {
+		_ = dst.Close()
+		return false, fmt.Errorf("content: sync %s: %w", fileName, err)
+	}
+	if err := dst.Close(); err != nil {
+		return false, fmt.Errorf("content: close %s: %w", fileName, err)
+	}
+	if err := dirRoot.Rename(tmpName, fileName); err != nil {
+		return false, wrapRootErr(displayDir, err)
+	}
+	keep = true
+	return false, nil
+}
+
+func wrapRootErr(dir string, err error) error {
+	if strings.Contains(err.Error(), "path escapes from parent") {
+		return fmt.Errorf("content: target directory %q resolves outside instance directory: %w", dir, errors.Join(fsutil.ErrOutside, err))
+	}
+	return fmt.Errorf("content: target directory %q: %w", dir, err)
 }
 
 // validName reports whether name is one plain file or folder name, valid on
