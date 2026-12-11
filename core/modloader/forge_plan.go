@@ -153,7 +153,7 @@ func (p *forgeProvider) planLibrary(ctx context.Context, z *zip.Reader, profile 
 	u.Scheme = "https"
 	art.URL = u.String()
 	if embedded {
-		err = extractForgeEntry(z, entry, target, &art)
+		err = extractForgeEntry(ctx, z, entry, target, &art)
 		return art, nil, err
 	}
 	f, err := p.libraryFile(ctx, art.URL, target, art.Size, art.SHA1)

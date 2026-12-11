@@ -31,7 +31,7 @@ func TestIntegrationForgeInstallerDownload(t *testing.T) {
  "data":{"MOJMAPS":{"client":"[test:mappings:1@txt]"}},
  "processors":[{"jar":"test:tool:1","args":["--task","DOWNLOAD_MOJMAPS","--output","{MOJMAPS}"]}]}`, len(remote), sha1.Sum(remote))
 	child := fmt.Sprintf(`{"mainClass":"example.Game","inheritsFrom":"1.20.1","libraries":[{"name":"test:universal:1","downloads":{"artifact":{"size":%d,"sha1":"%x"}}}]}`, len(embedded), sha1.Sum(embedded))
-	jar := forgeTestJar(t, map[string][]byte{"install_profile.json": []byte(profile), "version.json": []byte(child), "maven/test/universal/1/universal-1.jar": embedded})
+	jar := ForgeTestJar(t, map[string][]byte{"install_profile.json": []byte(profile), "version.json": []byte(child), "maven/test/universal/1/universal-1.jar": embedded})
 	var corruptOfficial atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data := jar
@@ -66,7 +66,6 @@ func TestIntegrationForgeInstallerDownload(t *testing.T) {
 	eng := download.New(server.Client(), download.Options{})
 	h := task.Nop(t.Context())
 	dir := t.TempDir()
-	temp := filepath.Join(dir, "临时")
 	t.Chdir(dir)
 	root := filepath.Join(dir, "游戏 目录")
 
@@ -102,11 +101,6 @@ func TestIntegrationForgeInstallerDownload(t *testing.T) {
 			t.Errorf("%s = %q, %v", coord, b, err)
 		}
 	}
-	// The mappings processor must consume the verified planned file without
-	// launching Java; an unusable executable proves it made no subprocess.
-	if err = RunForgeProcessors(t.Context(), plan.Processors, "absent", root, temp, platform.Current(), h); err != nil {
-		t.Fatal(err)
-	}
 	corruptOfficial.Store(true)
 	bad := filepath.Join(dir, "bad.jar")
 	if err = c.fetchInstaller(t.Context(), eng, game, "47", bad, h); err == nil {
@@ -131,7 +125,7 @@ func TestForgeRejectsUnverifiedEmbeddedLibrary(t *testing.T) {
 			dir := t.TempDir()
 			jar := filepath.Join(dir, "installer.jar")
 			child := fmt.Sprintf(`{"mainClass":"Game","libraries":[{"name":%q,"downloads":{"artifact":{"path":%q,"sha1":%q}}}]}`, tc.coord, tc.path, tc.digest)
-			b := forgeTestJar(t, map[string][]byte{"install_profile.json": []byte("{}"), "version.json": []byte(child), "maven/test/lib/1/lib-1.jar": []byte("bad")})
+			b := ForgeTestJar(t, map[string][]byte{"install_profile.json": []byte("{}"), "version.json": []byte(child), "maven/test/lib/1/lib-1.jar": []byte("bad")})
 			if err := os.WriteFile(jar, b, 0644); err != nil {
 				t.Fatal(err)
 			}

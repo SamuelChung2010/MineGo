@@ -2,6 +2,7 @@ package modloader
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -150,7 +151,7 @@ func validForgeSHA1(s string) bool {
 
 // extractForgeEntry uses the already verified installer as the source of
 // embedded files. If the profile supplies an artifact digest, verify it too.
-func extractForgeEntry(z *zip.Reader, entry, target string, artifact *meta.LibraryArtifact) error {
+func extractForgeEntry(ctx context.Context, z *zip.Reader, entry, target string, artifact *meta.LibraryArtifact) error {
 	b, err := forgeEntry(z, entry, 256<<20)
 	if err != nil {
 		return err
@@ -164,6 +165,15 @@ func extractForgeEntry(z *zip.Reader, entry, target string, artifact *meta.Libra
 			return fmt.Errorf("embedded %q SHA-1 mismatch", entry)
 		}
 		artifact.Size, artifact.SHA1 = int64(len(b)), hash
+		// A running game may hold the existing library open without delete
+		// sharing on Windows. Reuse it when it matches the verified entry.
+		existing, err := fsutil.HashFile(ctx, target)
+		if err == nil && existing.SHA1 == hash {
+			return nil
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("check embedded library %q: %w", target, err)
+		}
 	}
 	if err = os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 		return err

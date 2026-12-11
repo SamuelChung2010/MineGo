@@ -3,52 +3,17 @@ package modloader
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"crypto/sha1"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"sync"
 	"testing"
-	"time"
-
-	"github.com/SamuelChung2010/MineGo/core/event"
-	"github.com/SamuelChung2010/MineGo/core/platform"
-	"github.com/SamuelChung2010/MineGo/core/task"
 )
 
-func TestMain(m *testing.M) {
-	if os.Getenv("MINEGO_TEST_FORGE_PROCESSOR") == "1" {
-		fmt.Println("processor started")
-		if slices.Contains(os.Args, "--wait") {
-			<-time.After(time.Minute)
-			os.Exit(2)
-		}
-		cwd, err := os.Getwd()
-		if err != nil {
-			os.Exit(3)
-		}
-		args := append([]string{cwd}, os.Args[1:]...)
-		b, err := json.Marshal(args)
-		if err != nil {
-			os.Exit(4)
-		}
-		fmt.Println(string(b))
-		fmt.Fprintln(os.Stderr, "password=test-secret")
-		output := os.Args[len(os.Args)-1]
-		if err = os.WriteFile(output, []byte("patched"), 0644); err != nil {
-			os.Exit(5)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
-func forgeTestJar(t *testing.T, entries map[string][]byte) []byte {
+// ForgeTestJar builds installer and processor fixtures for package and public-API tests.
+func ForgeTestJar(t *testing.T, entries map[string][]byte) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
@@ -67,27 +32,7 @@ func forgeTestJar(t *testing.T, entries map[string][]byte) []byte {
 	return b.Bytes()
 }
 
-type processorLog struct {
-	task.Handle
-	mu      sync.Mutex
-	lines   []string
-	started chan struct{}
-	once    sync.Once
-}
-
-func (l *processorLog) Log(_ event.Level, source, line string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if source != "forge-processor" {
-		return
-	}
-	l.lines = append(l.lines, line)
-	if line == "processor started" {
-		l.once.Do(func() { close(l.started) })
-	}
-}
-
-func TestIntegrationForgeProcessors(t *testing.T) {
+func TestForgeProcessorPlan(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	root := filepath.Join(dir, "游戏 目录")
@@ -99,20 +44,13 @@ func TestIntegrationForgeProcessors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.MkdirAll(filepath.Dir(procJar), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(procJar, forgeTestJar(t, map[string][]byte{"META-INF/MANIFEST.MF": []byte("Manifest-Version: 1.0\r\nMain-Class: client.\r\n Processor\r\n\r\n")}), 0644); err != nil {
-		t.Fatal(err)
-	}
-
 	hash := fmt.Sprintf("%x", sha1.Sum([]byte("patched")))
 	profileJSON := fmt.Sprintf(`{"minecraft":"1.20.1","json":"/version.json",
  "data":{"BINPATCH":{"client":"/data/client.lzma"},"OUT_SHA":{"client":"'%s'"}},
  "processors":[{"sides":["server"],"jar":"missing"},{"jar":"test:proc:1","classpath":["test:lib:2"],
  "args":["{ROOT}","{LIBRARY_DIR}","{MINECRAFT_VERSION}","{MINECRAFT_JAR}","{SIDE}","{BINPATCH}","{INSTALLER}","[test:mappings:1@txt]","{ROOT}/out.jar"],"outputs":{"{ROOT}/out.jar":"{OUT_SHA}"}}]}`, hash)
 	installer := filepath.Join(dir, "安装器.jar")
-	if err = os.WriteFile(installer, forgeTestJar(t, map[string][]byte{
+	if err = os.WriteFile(installer, ForgeTestJar(t, map[string][]byte{
 		"install_profile.json": []byte(profileJSON), "version.json": []byte(`{"mainClass":"forge.Game","inheritsFrom":"1.20.1","arguments":{"game":["--launchTarget","forgeclient"]}}`), "data/client.lzma": []byte("patch"),
 	}), 0644); err != nil {
 		t.Fatal(err)
@@ -126,73 +64,21 @@ func TestIntegrationForgeProcessors(t *testing.T) {
 	if err != nil || child.ID != "1.20.1-forge-47" || child.InheritsFrom != "1.20.1" || child.Arguments.Game[1].Value[0] != "forgeclient" {
 		t.Fatalf("child = %+v, %v", child, err)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("MINEGO_TEST_FORGE_PROCESSOR", "1")
-	h := &processorLog{Handle: task.Nop(t.Context()), started: make(chan struct{})}
 	steps, err := planForgeProcessors(t.Context(), profile, &z.Reader, root, installer, temp, "1.20.1")
 	if err != nil || len(steps) != 1 {
 		t.Fatalf("steps: %+v, %v", steps, err)
 	}
-	p := platform.Current()
-	run := func(ctx context.Context) error {
-		return RunForgeProcessors(ctx, steps, exe, "游戏 目录", "临时 目录", p, h)
-	}
-	if err = run(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var args []string
-	for _, l := range h.lines {
-		if strings.HasPrefix(l, "[") {
-			if err = json.Unmarshal([]byte(l), &args); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if strings.Contains(l, "test-secret") {
-			t.Fatal("processor logs exposed a password")
-		}
-	}
+	step := steps[0]
 	lib, _ := forgeLibrary(root, "test:lib:2")
 	mapping, _ := forgeLibrary(root, "test:mappings:1@txt")
-	if len(args) == 0 || args[0] != temp {
-		t.Fatalf("processor cwd/arguments: %q", args)
-	}
-	work := args[0]
-	want := []string{work, "-Djava.io.tmpdir=" + work, "-cp", procJar + p.ClasspathSeparator() + lib, "client.Processor", root, filepath.Join(root, "libraries"), "1.20.1", filepath.Join(root, "versions", "1.20.1", "1.20.1.jar"), "client", filepath.Join(work, "processor-data", "data", "client.lzma"), installer, mapping, root + "/out.jar"}
-	if !slices.Equal(args, want) {
-		t.Fatalf("processor arguments\n got %q\nwant %q", args, want)
-	}
-	count := len(h.lines)
-	if err = run(t.Context()); err != nil || len(h.lines) != count {
-		t.Fatalf("verified processor ran again: %v", err)
-	}
-	if _, err = os.Stat(filepath.Join(root, "launcher_profiles.json")); err != nil {
-		t.Fatal(err)
-	}
-	steps[0].Outputs = nil
-	steps[0].Args = []string{"--wait"}
-	h = &processorLog{Handle: task.Nop(t.Context()), started: make(chan struct{})}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- run(ctx) }()
-	select {
-	case <-h.started:
-		cancel()
-	case err := <-done:
-		t.Fatalf("processor exited before logging: %v", err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancel: %v", err)
+	want := []string{root, filepath.Join(root, "libraries"), "1.20.1", filepath.Join(root, "versions", "1.20.1", "1.20.1.jar"), "client", filepath.Join(temp, "processor-data", "data", "client.lzma"), installer, mapping, root + "/out.jar"}
+	if step.Jar != procJar || !slices.Equal(step.Classpath, []string{lib}) || !slices.Equal(step.Args, want) || step.Outputs[filepath.Join(root, "out.jar")] != hash {
+		t.Fatalf("processor plan: %+v", step)
 	}
 }
 
 func TestForgeLegacyProfile(t *testing.T) {
-	b := forgeTestJar(t, map[string][]byte{"install_profile.json": []byte(`{"install":{"minecraft":"1.12.2","path":"test:forge:1","filePath":"universal.jar"},"versionInfo":{"mainClass":"legacy.Main","minecraftArguments":"--tweakClass legacy.Tweak","vendor":{"unknown":[1,2]}}}`)})
+	b := ForgeTestJar(t, map[string][]byte{"install_profile.json": []byte(`{"install":{"minecraft":"1.12.2","path":"test:forge:1","filePath":"universal.jar"},"versionInfo":{"mainClass":"legacy.Main","minecraftArguments":"--tweakClass legacy.Tweak","vendor":{"unknown":[1,2]}}}`)})
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +106,7 @@ func TestForgeProcessorInputContainment(t *testing.T) {
 		t.Fatal(err)
 	}
 	const name = "data/client.lzma"
-	b := forgeTestJar(t, map[string][]byte{name: []byte("client patch")})
+	b := ForgeTestJar(t, map[string][]byte{name: []byte("client patch")})
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
 		t.Fatal(err)
