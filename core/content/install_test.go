@@ -166,9 +166,9 @@ func TestInstallWithDependencies(t *testing.T) {
 		modrinthVersion(dep1Beta, "beta", "2026-12-01T00:00:00Z")+","+
 		modrinthVersion(dep1Old, "release", "2026-11-01T00:00:00Z", "ROOT", "DEP2")+"]") // ROOT: a loop
 
-	dep2 := serveFile(f, "DEP2", "dep2-0.1-alpha.jar", []byte("dep2"))
+	dep2 := serveFile(f, "DEP2", "dep2-1.0.jar", []byte("dep2"))
 	f.json("/modrinth/v2/project/DEP2", `{"id":"DEP2","project_type":"mod","title":"Dep Two"}`)
-	f.json("/modrinth/v2/project/DEP2/version", "["+modrinthVersion(dep2, "alpha", "2026-10-01T00:00:00Z")+"]")
+	f.json("/modrinth/v2/project/DEP2/version", "["+modrinthVersion(dep2, "release", "2026-10-01T00:00:00Z")+"]")
 
 	cf := serveFile(f, "100", "cflib.jar", []byte("cf lib"))
 	f.json("/curseforge/v1/mods/100", `{"data":{"id":100,"name":"CF Lib","classId":6}}`)
@@ -185,9 +185,9 @@ func TestInstallWithDependencies(t *testing.T) {
 	for _, e := range entries {
 		got = append(got, e.Name())
 	}
-	// The newest release of DEP1 (not its newer beta), DEP2's only (alpha)
-	// file, CurseForge's file; not the optional OPT1.
-	if want := []string{"cflib.jar", "dep1-1.0.jar", "dep2-0.1-alpha.jar", "root.jar"}; !slices.Equal(got, want) {
+	// Choose DEP1's release, its transitive dependency DEP2 and CurseForge's
+	// file. The optional OPT1 is left out.
+	if want := []string{"cflib.jar", "dep1-1.0.jar", "dep2-1.0.jar", "root.jar"}; !slices.Equal(got, want) {
 		t.Errorf("mods/ = %q, want %q", got, want)
 	}
 	if f.count("/modrinth/v2/project/OPT1") != 0 || f.count("/modrinth/v2/project/ROOT") != 0 {
@@ -222,6 +222,65 @@ func TestInstallMissingDependencyDownloadsNothing(t *testing.T) {
 	err = install(f.service(""), InstallRequest{GameDir: game, GameVersion: "1.21.1", Type: ResourcePack, File: root, WithDependencies: true})
 	if err == nil || !strings.Contains(err.Error(), "模组加载器") {
 		t.Errorf("vanilla instance: err = %v", err)
+	}
+}
+
+func TestInstallRejectsDirectoryAtFileName(t *testing.T) {
+	f := newFake(t)
+	game := t.TempDir()
+	file := serveFile(f, "P", "mod.jar", []byte("mod"))
+	target := filepath.Join(game, "mods", file.FileName)
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := install(f.service(""), InstallRequest{GameDir: game, Type: Mod, File: file})
+	if err == nil || !strings.Contains(err.Error(), file.FileName) || f.count("/files/mod.jar") != 0 {
+		t.Fatalf("expected destination conflict without a download, got %v", err)
+	}
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		t.Fatalf("destination directory was changed: %v", err)
+	}
+}
+
+func TestInstallRequiresRelease(t *testing.T) {
+	f := newFake(t)
+	root := serveFile(f, "ROOT", "root.jar", []byte("mod"))
+	dep := serveFile(f, "DEP", "dep.jar", []byte("dep"))
+	root.Dependencies = []Dependency{{Modrinth, "DEP", true}}
+	f.json("/modrinth/v2/project/DEP", `{"title":"Dep","project_type":"mod"}`)
+	f.json("/modrinth/v2/project/DEP/version", "["+modrinthVersion(dep, "beta", "2026-01-01T00:00:00Z")+"]")
+	err := install(f.service(""), InstallRequest{GameDir: t.TempDir(), Type: Mod, File: root, WithDependencies: true, GameVersion: "1.21.1", Loader: modloader.Fabric})
+	if err == nil || !strings.Contains(err.Error(), "Dep") || !strings.Contains(err.Error(), "正式版") {
+		t.Fatalf("expected missing release for Dep, got %v", err)
+	}
+	if f.count("/files/root.jar")+f.count("/files/dep.jar") != 0 {
+		t.Fatal("download started before resolving required releases")
+	}
+}
+
+func TestInstallDatapackDependencyInVanillaWorld(t *testing.T) {
+	f := newFake(t)
+	game := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(game, "saves", "world"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	addon := serveFile(f, "ADDON", "addon.zip", []byte("addon"))
+	pack := serveFile(f, "TERRALITH", "terralith.zip", []byte("pack"))
+	addon.Dependencies = []Dependency{{Modrinth, "TERRALITH", true}}
+	f.json("/modrinth/v2/project/TERRALITH", `{"title":"Terralith","project_type":"mod","loaders":["datapack","fabric"]}`)
+	version := strings.Replace(modrinthVersion(pack, "release", "2026-01-01T00:00:00Z"), `["fabric"]`, `["datapack"]`, 1)
+	f.json("/modrinth/v2/project/TERRALITH/version", "["+version+"]")
+	err := install(f.service(""), InstallRequest{GameDir: game, Type: Datapack, World: "world", File: addon, WithDependencies: true, GameVersion: "1.21.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := f.queries("/modrinth/v2/project/TERRALITH/version")
+	if len(q) != 1 || q[0].Get("loaders") != `["datapack"]` || q[0].Get("game_versions") != `["1.21.1"]` {
+		t.Fatalf("unexpected build query: %v", q)
+	}
+	dir := filepath.Join(game, "saves", "world", "datapacks")
+	if mustRead(t, filepath.Join(dir, "addon.zip")) != "addon" || mustRead(t, filepath.Join(dir, "terralith.zip")) != "pack" {
+		t.Fatal("wrong world contents")
 	}
 }
 

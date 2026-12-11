@@ -83,7 +83,11 @@ type cfModResponse struct {
 }
 
 type cfFilesResponse struct {
-	Data []cfFile `json:"data"`
+	Data       []cfFile `json:"data"`
+	Pagination *struct {
+		Index      int `json:"index"`
+		TotalCount int `json:"totalCount"`
+	} `json:"pagination"`
 }
 
 type cfMod struct {
@@ -136,9 +140,7 @@ type cfFile struct {
 	} `json:"dependencies"`
 }
 
-// search runs one CurseForge search. category is a CurseForge category ID,
-// 0 for none: the API's categoryIds filter needs every listed category, so
-// a unified category is searched by one ID.
+// search runs one CurseForge search. category is a native category ID, or 0 for none.
 func (c *curseForgeClient) search(ctx context.Context, q Query, category int) (*SearchResult, error) {
 	class, ok := curseForgeClass(q.Type)
 	if !ok {
@@ -179,6 +181,85 @@ func (c *curseForgeClient) search(ctx context.Context, q Query, category int) (*
 	for _, m := range resp.Data {
 		res.Projects = append(res.Projects, m.project(q.Type))
 	}
+	return res, nil
+}
+
+// searchCategories paginates the union of the category searches. Offsets
+// count distinct project IDs, not raw hits. Only one upstream page per
+// category is buffered; one extra distinct hit determines HasMore.
+func (c *curseForgeClient) searchCategories(ctx context.Context, q Query, categories []int) (*SearchResult, error) {
+	if len(categories) == 0 {
+		return c.search(ctx, q, 0)
+	}
+	if len(categories) == 1 {
+		return c.search(ctx, q, categories[0])
+	}
+	if q.Offset >= curseForgeMaxResults {
+		return &SearchResult{}, nil
+	}
+	type stream struct {
+		buffer   []Project
+		consumed int
+		done     bool
+	}
+	streams := make([]stream, len(categories))
+	seen := make(map[string]bool)
+	res := &SearchResult{}
+	for len(seen) < curseForgeMaxResults {
+		best := -1
+		for i := range streams {
+			s := &streams[i]
+			if len(s.buffer) == 0 && !s.done {
+				query := q
+				query.Offset, query.Limit = s.consumed, curseForgeMaxPage
+				page, err := c.search(ctx, query, categories[i])
+				if err != nil {
+					return nil, err
+				}
+				if s.consumed == 0 {
+					res.Total += page.Total // upper bound until the union is exhausted
+				}
+				s.buffer, s.done = page.Projects, !page.HasMore
+				if len(s.buffer) == 0 && !s.done {
+					return nil, fmt.Errorf("content: empty CurseForge category page at %d before end of list", s.consumed)
+				}
+			}
+			if len(s.buffer) == 0 {
+				continue
+			}
+			if best == -1 {
+				best = i
+				continue
+			}
+			other := &streams[best]
+			order := compareProjects(q.Sort, s.buffer[0], other.buffer[0])
+			// Relevance scores are not exposed. Interleave by upstream rank
+			// in that case, and use rank to break ties for explicit sorts.
+			if order < 0 || order == 0 && s.consumed < other.consumed {
+				best = i
+			}
+		}
+		if best == -1 {
+			break
+		}
+		s := &streams[best]
+		p := s.buffer[0]
+		s.buffer = s.buffer[1:]
+		s.consumed++
+		if seen[p.ID] {
+			continue
+		}
+		seen[p.ID] = true
+		if len(seen) <= q.Offset {
+			continue
+		}
+		if len(res.Projects) == q.Limit {
+			res.HasMore = true
+			return res, nil
+		}
+		res.Projects = append(res.Projects, p)
+	}
+	res.Total = len(seen)
 	return res, nil
 }
 
@@ -252,7 +333,7 @@ func (c *curseForgeClient) mod(ctx context.Context, id string) (cfMod, error) {
 	return resp.Data, nil
 }
 
-// files lists a mod's newest files (one page), newest first, for gameVersion
+// files lists a mod's files, newest first, for gameVersion
 // and loader ("" = any).
 func (c *curseForgeClient) files(ctx context.Context, t ProjectType, modID, gameVersion string, loader modloader.Kind) ([]File, error) {
 	if _, err := strconv.Atoi(modID); err != nil {
@@ -265,16 +346,29 @@ func (c *curseForgeClient) files(ctx context.Context, t ProjectType, modID, game
 	if lt, ok := curseForgeLoader(loader); ok && loaderApplies(t) {
 		v.Set("modLoaderType", strconv.Itoa(lt))
 	}
-	v.Set("index", "0")
-	v.Set("pageSize", strconv.Itoa(curseForgeMaxPage))
-	var resp cfFilesResponse
-	if err := getJSON(ctx, c.http, c.base+"/mods/"+modID+"/files?"+v.Encode(), &resp); err != nil {
-		return nil, err
-	}
-	files := make([]File, 0, len(resp.Data))
-	for _, f := range resp.Data {
-		if f.IsAvailable {
-			files = append(files, f.file())
+	files := []File{}
+	for offset := 0; offset < curseForgeMaxResults; {
+		v.Set("index", strconv.Itoa(offset))
+		limit := min(curseForgeMaxPage, curseForgeMaxResults-offset)
+		v.Set("pageSize", strconv.Itoa(limit))
+		var resp cfFilesResponse
+		if err := getJSON(ctx, c.http, c.base+"/mods/"+modID+"/files?"+v.Encode(), &resp); err != nil {
+			return nil, err
+		}
+		if resp.Pagination != nil && resp.Pagination.Index != offset {
+			return nil, fmt.Errorf("content: CurseForge files page starts at %d, want %d", resp.Pagination.Index, offset)
+		}
+		for _, f := range resp.Data {
+			if f.IsAvailable {
+				files = append(files, f.file())
+			}
+		}
+		offset += len(resp.Data)
+		if resp.Pagination != nil && offset >= resp.Pagination.TotalCount || resp.Pagination == nil && len(resp.Data) < limit {
+			break
+		}
+		if len(resp.Data) == 0 {
+			return nil, fmt.Errorf("content: empty CurseForge files page at %d before end of list", offset)
 		}
 	}
 	slices.SortStableFunc(files, func(a, b File) int { return b.Published.Compare(a.Published) })
@@ -291,9 +385,10 @@ func (f cfFile) file() File {
 		URL:         f.DownloadURL,
 		Size:        f.FileLength,
 		Published:   f.FileDate,
-		Channel:     Release,
 	}
 	switch f.ReleaseType {
+	case 1:
+		out.Channel = Release
 	case 2:
 		out.Channel = Beta
 	case 3:

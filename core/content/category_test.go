@@ -39,7 +39,7 @@ func TestCategoryTablesWellFormed(t *testing.T) {
 		}
 		for _, d := range defs {
 			mr, cf, err := categoryFilter(typ, d.id)
-			if err != nil || (len(mr) == 0 && cf == 0) {
+			if err != nil || (len(mr) == 0 && len(cf) == 0) {
 				t.Errorf("%s/%s cannot be searched on any source (%v)", typ, d.id, err)
 			}
 		}
@@ -103,23 +103,23 @@ func TestCategoryFilter(t *testing.T) {
 		typ ProjectType
 		id  string
 		mr  []string
-		cf  int
+		cf  []int
 	}{
-		{Mod, "", nil, 0},
-		{Mod, "worldgen", []string{"worldgen"}, 406},
-		{Mod, "biomes", nil, 407},
-		{Mod, "technology", []string{"technology"}, 412},
-		{Mod, "server", []string{"management", "economy", "minigame", "social"}, 435},
-		{Mod, "game-mechanics", []string{"game-mechanics"}, 0},
-		{Mod, "information", nil, 423},
-		{Datapack, "technology", []string{"technology"}, 6951},
-		{ResourcePack, "resolution", []string{"8x-", "16x", "32x", "48x", "64x", "128x", "256x", "512x+"}, 0},
-		{Shader, "realistic", []string{"realistic"}, 6553},
-		{Modpack, "challenging", []string{"challenging"}, 4479},
+		{Mod, "", nil, nil},
+		{Mod, "worldgen", []string{"worldgen"}, []int{406, 407, 410, 409, 408}},
+		{Mod, "biomes", nil, []int{407}},
+		{Mod, "technology", []string{"technology"}, []int{412, 418, 415, 4843, 417, 4558, 413, 416}},
+		{Mod, "server", []string{"management", "economy", "minigame", "social"}, []int{435}},
+		{Mod, "game-mechanics", []string{"game-mechanics"}, nil},
+		{Mod, "information", nil, []int{423}},
+		{Datapack, "technology", []string{"technology"}, []int{6951}},
+		{ResourcePack, "resolution", []string{"8x-", "16x", "32x", "48x", "64x", "128x", "256x", "512x+"}, []int{393, 394, 395, 396, 397, 398}},
+		{Shader, "realistic", []string{"realistic"}, []int{6553}},
+		{Modpack, "challenging", []string{"challenging"}, []int{4479, 9243}},
 	}
 	for _, tt := range tests {
 		mr, cf, err := categoryFilter(tt.typ, tt.id)
-		if err != nil || !slices.Equal(mr, tt.mr) || cf != tt.cf {
+		if err != nil || !slices.Equal(mr, tt.mr) || !slices.Equal(cf, tt.cf) {
 			t.Errorf("categoryFilter(%s, %q) = %q, %d, %v; want %q, %d", tt.typ, tt.id, mr, cf, err, tt.mr, tt.cf)
 		}
 	}

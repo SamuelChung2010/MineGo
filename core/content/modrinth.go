@@ -52,10 +52,11 @@ type mrHit struct {
 }
 
 type mrProject struct {
-	ID          string `json:"id"`
-	Slug        string `json:"slug"`
-	ProjectType string `json:"project_type"`
-	Title       string `json:"title"`
+	ID          string   `json:"id"`
+	Slug        string   `json:"slug"`
+	ProjectType string   `json:"project_type"`
+	Title       string   `json:"title"`
+	Loaders     []string `json:"loaders"`
 }
 
 type mrVersion struct {
@@ -196,8 +197,11 @@ func (c *modrinthClient) files(ctx context.Context, t ProjectType, projectID, ga
 	// Dependencies may name only a version; find their projects in one request.
 	var pinned []string
 	for _, ver := range versions {
+		if len(ver.Files) == 0 {
+			continue
+		}
 		for _, d := range ver.Dependencies {
-			if d.ProjectID == "" && d.VersionID != "" {
+			if (d.DependencyType == "required" || d.DependencyType == "optional") && d.ProjectID == "" && d.VersionID != "" {
 				pinned = append(pinned, d.VersionID)
 			}
 		}
@@ -208,9 +212,14 @@ func (c *modrinthClient) files(ctx context.Context, t ProjectType, projectID, ga
 	}
 	files := make([]File, 0, len(versions))
 	for _, ver := range versions {
-		if f, ok := ver.file(projectOf); ok {
-			files = append(files, f)
+		if len(ver.Files) == 0 {
+			continue
 		}
+		f, err := ver.file(projectOf)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
 	}
 	slices.SortStableFunc(files, func(a, b File) int { return b.Published.Compare(a.Published) })
 	return files, nil
@@ -240,11 +249,8 @@ func (c *modrinthClient) versionProjects(ctx context.Context, versionIDs []strin
 }
 
 // file turns a version into its primary file; projectOf names the projects
-// of dependencies given only by version. Versions without files are skipped.
-func (v mrVersion) file(projectOf map[string]string) (File, bool) {
-	if len(v.Files) == 0 {
-		return File{}, false
-	}
+// of dependencies given only by version. The caller skips versions without files.
+func (v mrVersion) file(projectOf map[string]string) (File, error) {
 	pf := v.Files[0]
 	for _, f := range v.Files {
 		if f.Primary {
@@ -265,7 +271,7 @@ func (v mrVersion) file(projectOf map[string]string) (File, bool) {
 		SHA512:        strings.ToLower(pf.Hashes.SHA512),
 		GameVersions:  v.GameVersions,
 		Loaders:       loaderKinds(v.Loaders),
-		Channel:       channel(v.VersionType),
+		Channel:       Channel(v.VersionType),
 		Published:     v.DatePublished,
 	}
 	for _, d := range v.Dependencies {
@@ -281,21 +287,19 @@ func (v mrVersion) file(projectOf map[string]string) (File, bool) {
 		if project == "" {
 			project = projectOf[d.VersionID]
 		}
-		if project == "" || slices.ContainsFunc(f.Dependencies, func(x Dependency) bool { return x.ProjectID == project }) {
+		if project == "" {
+			if required {
+				return File{}, fmt.Errorf("content: Modrinth file %s: cannot resolve required dependency version %q", v.ID, d.VersionID)
+			}
+			continue
+		}
+		if i := slices.IndexFunc(f.Dependencies, func(x Dependency) bool { return x.ProjectID == project }); i >= 0 {
+			f.Dependencies[i].Required = f.Dependencies[i].Required || required
 			continue
 		}
 		f.Dependencies = append(f.Dependencies, Dependency{Source: Modrinth, ProjectID: project, Required: required})
 	}
-	return f, true
-}
-
-// channel normalizes a Modrinth version type to a Channel.
-func channel(s string) Channel {
-	switch Channel(s) {
-	case Beta, Alpha:
-		return Channel(s)
-	}
-	return Release
+	return f, nil
 }
 
 // loaderApplies reports whether a project type is filtered by mod loader.

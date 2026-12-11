@@ -9,10 +9,8 @@ import (
 //
 // A search for the category matches any of the Modrinth slugs (of the
 // category and its children). CurseForge's API needs every category it is
-// given (categoryIds is an AND), so a search uses the first CurseForge ID
-// only; the other IDs only map CurseForge's categories onto this one for
-// display. CurseForge adds a sub-category's parent to a project's
-// categories, so a parent's ID finds its children's projects too.
+// given (categoryIds is an AND), so matching IDs are searched separately
+// and their results are combined.
 type categoryDef struct {
 	id, name, parent string
 	modrinth         []string
@@ -210,24 +208,22 @@ func curseForgeCategoryIDs(t ProjectType, ids []int) []string {
 
 // categoryFilter returns how to search a unified category on each source:
 // the Modrinth slugs any of which may match (the category's and its
-// children's), and the CurseForge category ID. A source without the
-// category gets nil / 0, and is not searched. An empty id filters nothing.
-func categoryFilter(t ProjectType, id string) (modrinth []string, curseforge int, err error) {
+// children's), and the CurseForge IDs whose union matches it. An empty
+// list for a nonempty category means the source has no matching category.
+func categoryFilter(t ProjectType, id string) (modrinth []string, curseforge []int, err error) {
 	if id == "" {
-		return nil, 0, nil
+		return nil, nil, nil
 	}
 	defs := categoryTables[t]
 	i := slices.IndexFunc(defs, func(d categoryDef) bool { return d.id == id })
 	if i < 0 {
-		return nil, 0, fmt.Errorf("content: unknown %s category %q", t, id)
+		return nil, nil, fmt.Errorf("content: unknown %s category %q", t, id)
 	}
 	for _, d := range defs {
 		if d.id == id || d.parent == id {
 			modrinth = append(modrinth, d.modrinth...)
+			curseforge = append(curseforge, d.curseforge...)
 		}
-	}
-	if len(defs[i].curseforge) > 0 {
-		curseforge = defs[i].curseforge[0]
 	}
 	return modrinth, curseforge, nil
 }

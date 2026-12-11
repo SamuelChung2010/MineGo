@@ -2,6 +2,7 @@ package content
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -36,8 +37,7 @@ type InstallRequest struct {
 	// World is the save folder a data pack goes into.
 	World string
 	// WithDependencies also installs required dependencies: for each, the
-	// newest release file for GameVersion and Loader (the newest file of any
-	// channel when there is no release).
+	// newest compatible release file for GameVersion and Loader.
 	WithDependencies bool
 }
 
@@ -99,7 +99,18 @@ func (s *Service) Install(h task.Handle, req InstallRequest) error {
 func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, error) {
 	ctx := h.Context()
 	seen := map[string]bool{string(req.File.Source) + "/" + req.File.ProjectID: true}
-	queue := slices.Clone(req.File.Dependencies)
+	type pending struct {
+		Dependency
+		fromDatapack bool
+	}
+	var queue []pending
+	enqueue := func(t ProjectType, f File) {
+		fromDatapack := t == Datapack && !strings.EqualFold(filepath.Ext(f.FileName), ".jar")
+		for _, dep := range f.Dependencies {
+			queue = append(queue, pending{dep, fromDatapack})
+		}
+	}
+	enqueue(req.Type, req.File)
 	var out []planned
 	var missing []string
 	for len(queue) > 0 {
@@ -121,11 +132,7 @@ func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, er
 			missing = append(missing, fmt.Sprintf("%s %s（%v）", d.Source.Name(), d.ProjectID, err))
 			continue
 		}
-		if info.Type == Mod && req.Loader == modloader.Vanilla {
-			missing = append(missing, info.Title+"（需要模组加载器）")
-			continue
-		}
-		files, err := s.Files(ctx, d.Source, info.Type, d.ProjectID, req.GameVersion, req.Loader)
+		f, typ, err := s.dependencyRelease(ctx, req, d.Dependency, info, d.fromDatapack)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -133,21 +140,13 @@ func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, er
 			missing = append(missing, fmt.Sprintf("%s（%v）", info.Title, err))
 			continue
 		}
-		f, ok := newestRelease(files)
-		if !ok {
-			missing = append(missing, info.Title+"（没有适用于 "+describe(req.GameVersion, req.Loader)+" 的文件）")
-			continue
-		}
-		if f.Channel != Release {
-			h.Log(event.Warn, "content", "依赖 "+info.Title+" 没有正式版，使用 "+string(f.Channel)+" 版 "+f.FileName)
-		}
-		dir, err := targetDir(req.GameDir, info.Type, f, req.World)
+		dir, err := targetDir(req.GameDir, typ, f, req.World)
 		if err != nil {
 			missing = append(missing, fmt.Sprintf("%s（%v）", info.Title, err))
 			continue
 		}
 		out = append(out, planned{f, dir})
-		queue = append(queue, f.Dependencies...)
+		enqueue(typ, f)
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("content: required dependencies cannot be installed: %s", strings.Join(missing, "；"))
@@ -155,18 +154,32 @@ func (s *Service) dependencies(h task.Handle, req InstallRequest) ([]planned, er
 	return out, nil
 }
 
-// newestRelease picks the newest release file, or the newest file of any
-// channel when there is no release. files are newest first.
-func newestRelease(files []File) (File, bool) {
-	for _, f := range files {
-		if f.Channel == Release {
-			return f, true
+// A data pack can require another data pack even if Modrinth also lists it
+// as a mod. Try its data pack builds for the selected world first.
+func (s *Service) dependencyRelease(ctx context.Context, req InstallRequest, dep Dependency, info projectInfo, fromDatapack bool) (File, ProjectType, error) {
+	types := []ProjectType{info.Type}
+	if fromDatapack && info.Type == Mod && info.hasDatapack {
+		types = []ProjectType{Datapack, Mod}
+	}
+	for _, typ := range types {
+		if typ == Mod && req.Loader == modloader.Vanilla {
+			if len(types) == 1 {
+				return File{}, "", errors.New("需要模组加载器")
+			}
+			break
+		}
+		files, err := s.Files(ctx, dep.Source, typ, dep.ProjectID, req.GameVersion, req.Loader)
+		if err != nil {
+			return File{}, "", err
+		}
+		for _, f := range files {
+			modBuildInVanilla := typ == Datapack && req.Loader == modloader.Vanilla && strings.EqualFold(filepath.Ext(f.FileName), ".jar")
+			if f.Channel == Release && !modBuildInVanilla {
+				return f, typ, nil
+			}
 		}
 	}
-	if len(files) > 0 {
-		return files[0], true
-	}
-	return File{}, false
+	return File{}, "", fmt.Errorf("没有适用于 %s 的正式版", describe(req.GameVersion, req.Loader))
 }
 
 func describe(gameVersion string, loader modloader.Kind) string {
@@ -231,7 +244,10 @@ func (s *Service) downloadFile(dir string, f File) (df download.File, exists boo
 	if err != nil {
 		return df, false, fmt.Errorf("content: file %q: %w", f.FileName, err)
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return df, false, fmt.Errorf("content: existing destination %q is not a regular file", path)
+		}
 		return df, true, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return df, false, fmt.Errorf("content: %w", err)

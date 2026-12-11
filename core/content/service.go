@@ -58,8 +58,9 @@ type Service struct {
 
 // projectInfo is what an install needs to know of a project.
 type projectInfo struct {
-	Type  ProjectType
-	Title string
+	Type        ProjectType
+	Title       string
+	hasDatapack bool // Modrinth v2 may classify a data pack as a mod.
 }
 
 // maxCachedProjects bounds Service.projects; it is emptied when full.
@@ -134,7 +135,7 @@ func (s *Service) Search(ctx context.Context, q Query) (*SearchResult, error) {
 	}
 	q.Limit = min(q.Limit, MaxLimit)
 	q.Offset = max(q.Offset, 0)
-	mrCategories, cfCategory, err := categoryFilter(q.Type, q.Category)
+	mrCategories, cfCategories, err := categoryFilter(q.Type, q.Category)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +154,9 @@ func (s *Service) Search(ctx context.Context, q Query) (*SearchResult, error) {
 			return s.modrinth.search(ctx, q, mrCategories)
 		}})
 	}
-	if (q.Source == AllSources || q.Source == CurseForge) && (q.Category == "" || cfCategory != 0) {
+	if (q.Source == AllSources || q.Source == CurseForge) && (q.Category == "" || len(cfCategories) > 0) {
 		jobs = append(jobs, job{CurseForge, func(ctx context.Context) (*SearchResult, error) {
-			return s.curseforge.search(ctx, q, cfCategory)
+			return s.curseforge.searchCategories(ctx, q, cfCategories)
 		}})
 	}
 	pages := make([]*SearchResult, len(jobs))
@@ -220,19 +221,22 @@ func merge(res *SearchResult, pages []*SearchResult, sort Sort) {
 			break
 		}
 	}
-	var by func(a, b Project) int
+	// One source's page is already in its order.
+	if sort != SortRelevance && len(pages) > 1 {
+		slices.SortStableFunc(res.Projects, func(a, b Project) int { return compareProjects(sort, a, b) })
+	}
+}
+
+func compareProjects(sort Sort, a, b Project) int {
 	switch sort {
 	case SortDownloads:
-		by = func(a, b Project) int { return cmp.Compare(b.Downloads, a.Downloads) }
+		return cmp.Compare(b.Downloads, a.Downloads)
 	case SortUpdated:
-		by = func(a, b Project) int { return b.Updated.Compare(a.Updated) }
+		return b.Updated.Compare(a.Updated)
 	case SortNewest:
-		by = func(a, b Project) int { return b.Created.Compare(a.Created) }
+		return b.Created.Compare(a.Created)
 	}
-	// One source's page is already in its order.
-	if by != nil && len(pages) > 1 {
-		slices.SortStableFunc(res.Projects, by)
-	}
+	return 0
 }
 
 // Files lists a project's files for gameVersion and loader ("" = any),
@@ -273,7 +277,7 @@ func (s *Service) project(ctx context.Context, source Source, id string) (projec
 		if err != nil {
 			return projectInfo{}, err
 		}
-		info = projectInfo{Type: ProjectType(p.ProjectType), Title: p.Title}
+		info = projectInfo{Type: ProjectType(p.ProjectType), Title: p.Title, hasDatapack: slices.Contains(p.Loaders, "datapack")}
 	case CurseForge:
 		m, err := s.curseforge.mod(ctx, id)
 		if err != nil {

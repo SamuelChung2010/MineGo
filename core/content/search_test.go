@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -290,6 +292,86 @@ func TestFilesModrinth(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantQuery(t, f.queries("/modrinth/v2/project/DP/version")[0], map[string]string{"loaders": `["datapack"]`, "include_changelog": "false"})
+}
+
+func TestMissingModrinthDependencyVersion(t *testing.T) {
+	f := newFake(t)
+	f.file("/modrinth/v2/project/P/version", "modrinth-versions.json")
+	f.json("/modrinth/v2/versions", "[]")
+	_, err := f.service("").Files(t.Context(), Modrinth, Mod, "P", "1.21.1", modloader.Fabric)
+	if err == nil || !strings.Contains(err.Error(), "PINNED01") || !strings.Contains(err.Error(), "NEWBETA1") {
+		t.Fatalf("expected unresolved required version and referencing file, got %v", err)
+	}
+}
+
+func TestCurseForgeFilesReadLaterRelease(t *testing.T) {
+	f := newFake(t)
+	const path = "/curseforge/v1/mods/100/files"
+	f.handle(path, func(w http.ResponseWriter, r *http.Request) {
+		start, err := strconv.Atoi(r.URL.Query().Get("index"))
+		if err != nil || (start != 0 && start != 50) {
+			http.Error(w, "bad offset", 400)
+			return
+		}
+		var rows []cfFile
+		for i := start; i < min(start+50, 51); i++ {
+			channel := 2
+			if i == 50 {
+				channel = 1
+			}
+			rows = append(rows, cfFile{ID: i + 1, ModID: 100, IsAvailable: true, ReleaseType: channel, FileDate: time.Unix(int64(i), 0).UTC()})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": rows, "pagination": map[string]int{"index": start, "totalCount": 51}})
+	})
+	files, err := f.service("").Files(t.Context(), CurseForge, Mod, "100", "1.21.1", modloader.Forge)
+	if err != nil || len(files) != 51 || files[0].ID != "51" || files[0].Channel != Release {
+		t.Fatalf("got %d files, expected later release first: %v", len(files), err)
+	}
+	queries := f.queries(path)
+	if len(queries) != 2 || queries[1].Get("index") != "50" || queries[1].Get("modLoaderType") != "1" || queries[1].Get("gameVersion") != "1.21.1" {
+		t.Fatalf("unexpected pages: %v", queries)
+	}
+}
+
+func TestCurseForgeCategoryUnionPages(t *testing.T) {
+	f := newFake(t)
+	// The first 50 projects have both tags. The two unique projects after
+	// them must be visible on the next page, with the download order intact.
+	f.handle(cfSearch, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		start, _ := strconv.Atoi(q.Get("index"))
+		limit, _ := strconv.Atoi(q.Get("pageSize"))
+		cat := q.Get("categoryId")
+		total := 0
+		if cat == "393" || cat == "394" {
+			total = 51
+		}
+		var rows []cfMod
+		for i := start; i < min(start+limit, total); i++ {
+			id := i + 1
+			if i == 50 && cat == "394" {
+				id = 52
+			}
+			rows = append(rows, cfMod{ID: id, DownloadCount: float64(100 - id)})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": rows, "pagination": map[string]int{"index": start, "totalCount": total}})
+	})
+	s := f.service("")
+	q := Query{Type: ResourcePack, Source: CurseForge, Category: "resolution", Sort: SortDownloads, Limit: 50}
+	page, err := s.Search(t.Context(), q)
+	if err != nil || len(page.Projects) != 50 || !page.HasMore {
+		t.Fatalf("first page: %+v, %v", page, err)
+	}
+	for i, p := range page.Projects {
+		if p.ID != strconv.Itoa(i+1) {
+			t.Fatalf("project %d = %s", i, p.ID)
+		}
+	}
+	q.Offset = 50
+	page, err = s.Search(t.Context(), q)
+	if err != nil || len(page.Projects) != 2 || page.Projects[0].ID != "51" || page.Projects[1].ID != "52" || page.Total != 52 || page.HasMore {
+		t.Fatalf("last page: %+v, %v", page, err)
+	}
 }
 
 func TestFilesCurseForge(t *testing.T) {
