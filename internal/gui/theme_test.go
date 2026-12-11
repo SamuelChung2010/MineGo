@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/SamuelChung2010/MineGo/core/settings"
@@ -61,6 +62,90 @@ func TestThemeToggle(t *testing.T) {
 		t.Fatal("after reset: window is not dark")
 	}
 
+	// Light, saved, stays light in a new window under a dark system.
+	if err := tt.Click("浅色"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "light saved", func() bool {
+		got, _ := fc.Settings()
+		return got.Theme == "light"
+	})
+	m2 := NewModel(fc)
+	m2.LoadSync(t.Context())
+	tt2 := ui.NewTester(m2.View, 1040, 680)
+	defer tt2.Close()
+	tt2.SetDark(true)
+	if shownDark(tt2) {
+		t.Fatal("saved light theme under a dark system: new window is dark")
+	}
+	assertCleanTester(t, tt)
+	assertCleanTester(t, tt2)
+}
+
+func newGatedThemeHarness(t *testing.T, saveErr error) (*fakecore.FakeCore, *gatedLaunchAPI, *Model, *ui.Tester) {
+	t.Helper()
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	g := &gatedLaunchAPI{API: fc, saveStarted: make(chan struct{}, 1), releaseSave: make(chan struct{}), saveErr: saveErr}
+	m := NewModel(g)
+	m.LoadSync(t.Context())
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+	return fc, g, m, tt
+}
+
+// Launching while the settings page saves a theme keeps that theme (PR #62
+// review, round 2).
+func TestLaunchDuringThemeSave(t *testing.T) {
+	fc, g, m, tt := newGatedThemeHarness(t, nil)
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("深色"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	<-g.saveStarted
+	m.SetPage(PageHome)
+	tt.Frame()
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	close(g.releaseSave)
+	waitUntil(t, tt, "launch", func() bool { return g.launched.Load() > 0 })
+	if got, _ := fc.Settings(); got.Theme != "dark" {
+		t.Fatalf("saved Theme = %q, want dark", got.Theme)
+	}
+	assertCleanTester(t, tt)
+}
+
+// A failed save puts the saved theme back, so a later launch keeps it.
+func TestThemeSaveFailureKeepsSavedTheme(t *testing.T) {
+	_, g, m, tt := newGatedThemeHarness(t, errors.New("disk full"))
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("深色"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	close(g.releaseSave)
+	waitUntil(t, tt, "save failed", func() bool { return tt.HasText("保存失败：disk full") })
+	if m.baseSettings.Theme != "" {
+		t.Fatalf("after a failed save, saved theme = %q, want empty", m.baseSettings.Theme)
+	}
+	if st := m.buildSettingsFromSignals(); st.Theme != "" {
+		t.Fatalf("launch would save Theme = %q, want empty", st.Theme)
+	}
 	assertCleanTester(t, tt)
 }
 

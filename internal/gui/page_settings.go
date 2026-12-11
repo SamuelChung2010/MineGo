@@ -181,6 +181,11 @@ func (m *Model) saveSettings() {
 	// Only this page saves the appearance: elsewhere (launching) a theme
 	// being previewed keeps the saved one.
 	st.Theme = themeNames[m.themeMode.Peek()]
+	// Launching while this save runs writes baseSettings' theme (PR #62
+	// review): take the new one now, and put the old one back if this save
+	// fails and nothing was saved after it.
+	prevTheme := m.baseSettings.Theme
+	m.baseSettings.Theme = st.Theme
 	saved := "设置已保存"
 	if st.Network != m.baseSettings.Network {
 		// Core builds its HTTP client once, when the app starts.
@@ -191,6 +196,9 @@ func (m *Model) saveSettings() {
 	if post == nil {
 		defer cancel()
 		if err := m.writeSettings(seq, st); err != nil {
+			if !m.isStaleSettings(seq) {
+				m.baseSettings.Theme = prevTheme
+			}
 			m.settingsNotice.Set("保存失败：" + err.Error())
 			m.settingsNoticeError.Set(true)
 			return
@@ -214,6 +222,7 @@ func (m *Model) saveSettings() {
 				return
 			}
 			if err != nil {
+				m.baseSettings.Theme = prevTheme
 				m.settingsNotice.Set("保存失败：" + err.Error())
 				m.settingsNoticeError.Set(true)
 				return
