@@ -2,6 +2,7 @@ package fakecore
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"image/png"
@@ -236,15 +237,12 @@ func TestSearchContent(t *testing.T) {
 		}
 	}
 
-	// Each source's page is sorted; the pages are interleaved.
-	newest := search(t, fc, content.Query{Type: content.Modpack, Sort: content.SortNewest})
-	last := map[content.Source]time.Time{}
-	for _, p := range newest.Projects {
-		created := fc.findProject(p.Source, p.ID).created
-		if prev, ok := last[p.Source]; ok && created.After(prev) {
-			t.Errorf("SortNewest: %s/%s is newer than the project before it", p.Source, p.Slug)
+	// An explicit sort orders the merged page, both sources together.
+	for _, s := range []content.Sort{content.SortDownloads, content.SortUpdated, content.SortNewest} {
+		page := search(t, fc, content.Query{Type: content.Modpack, Sort: s})
+		if !slices.IsSortedFunc(page.Projects, byKey(s)) || len(page.Projects) < 10 {
+			t.Errorf("%s: page out of order: %v", s, slugs(page.Projects))
 		}
-		last[p.Source] = created
 	}
 
 	res := search(t, fc, content.Query{Type: content.Mod})
@@ -304,10 +302,55 @@ func TestSearchContentPagingAndFailedSource(t *testing.T) {
 	}
 }
 
+// byKey orders projects as content.Sort s does: for the slices package.
+func byKey(s content.Sort) func(a, b content.Project) int {
+	return func(a, b content.Project) int {
+		switch s {
+		case content.SortUpdated:
+			return b.Updated.Compare(a.Updated)
+		case content.SortNewest:
+			return b.Created.Compare(a.Created)
+		}
+		return cmp.Compare(b.Downloads, a.Downloads)
+	}
+}
+
+// pageAll pages through q as a front end does: on HasMore, Offset+Limit at a
+// time, leaving out projects that share content.DedupKeys with one already
+// shown. It returns the shown projects and every project the pages held.
+func pageAll(t *testing.T, fc *FakeCore, q content.Query) (shown, raw []content.Project) {
+	t.Helper()
+	seen := map[string]bool{}
+	for pages := 1; ; pages++ {
+		if pages > 50 {
+			t.Fatal("HasMore never became false")
+		}
+		page := search(t, fc, q)
+		if len(page.Projects) > 2*q.Limit {
+			t.Fatalf("page at %d holds %d projects, more than %d from each source", q.Offset, len(page.Projects), q.Limit)
+		}
+		for _, p := range page.Projects {
+			raw = append(raw, p)
+			keys := content.DedupKeys(p)
+			if slices.ContainsFunc(keys, func(k string) bool { return seen[k] }) {
+				continue
+			}
+			for _, k := range keys {
+				seen[k] = true
+			}
+			shown = append(shown, p)
+		}
+		if !page.HasMore {
+			return shown, raw
+		}
+		q.Offset += q.Limit
+	}
+}
+
 func TestSearchContentMergesSources(t *testing.T) {
 	fc := newManual(t, Options{})
 	// Fabric API is listed on both platforms: a search of both shows it
-	// once, as Modrinth's, and Total counts both.
+	// once on a page, as Modrinth's, and Total counts both.
 	res := search(t, fc, content.Query{Type: content.Mod, Text: "fabric api"})
 	if len(res.Projects) != 1 || res.Projects[0].Slug != "fabric-api" || res.Projects[0].Source != content.Modrinth || res.Total != 2 || res.HasMore {
 		t.Fatalf("both sources: %+v (total %d, more %v), want Modrinth's Fabric API only (total 2)", res.Projects, res.Total, res.HasMore)
@@ -316,36 +359,48 @@ func TestSearchContentMergesSources(t *testing.T) {
 		t.Errorf("CurseForge only: %+v, want its Fabric API", cf.Projects)
 	}
 
-	// Paging on HasMore, Offset+Limit at a time, reaches every project once,
-	// though a page holds up to Limit from each source and Total overcounts.
-	q := content.Query{Type: content.Mod, Limit: 5}
-	var got []content.Project
-	for pages := 1; ; pages++ {
-		if pages > 10 {
-			t.Fatal("HasMore never became false")
-		}
-		page := search(t, fc, q)
-		if page.Total != len(demoMods) || len(page.Projects) > 2*q.Limit {
-			t.Fatalf("page at %d: %d projects, total %d", q.Offset, len(page.Projects), page.Total)
-		}
-		got = append(got, page.Projects...)
-		if !page.HasMore {
-			break
-		}
-		q.Offset += q.Limit
+	// The review's case: by downloads, one per source per page. Fabric API
+	// ranks first on Modrinth and second on CurseForge, so CurseForge's
+	// listing comes on the second page; the front end leaves it out.
+	q := content.Query{Type: content.Mod, Sort: content.SortDownloads, Limit: 1}
+	first := search(t, fc, q)
+	if got := slugs(first.Projects); !slices.Equal(got, []string{"jei", "fabric-api"}) || first.Projects[1].Source != content.Modrinth {
+		t.Errorf("first page by downloads = %v, want jei (CurseForge, 384M) then fabric-api (Modrinth, 121M)", got)
 	}
-	seen := map[string]bool{}
-	for _, p := range got {
-		if seen[p.Slug] {
-			t.Errorf("%s/%s shown again", p.Source, p.Slug)
+	shown, raw := pageAll(t, fc, q)
+	count := func(ps []content.Project) (n int) {
+		for _, p := range ps {
+			if p.Slug == "fabric-api" {
+				n++
+			}
 		}
-		if p.Slug == "fabric-api" && p.Source != content.Modrinth {
-			t.Errorf("Fabric API shown as CurseForge's")
-		}
-		seen[p.Slug] = true
+		return n
 	}
-	if len(got) != len(demoMods)-1 {
-		t.Errorf("paged through %d mods, want %d", len(got), len(demoMods)-1)
+	if count(raw) != 2 || count(shown) != 1 || len(shown) != len(demoMods)-1 {
+		t.Errorf("pages held Fabric API %d times, shown %d times; %d mods shown, want 2, 1 and %d", count(raw), count(shown), len(shown), len(demoMods)-1)
+	}
+	if i := slices.IndexFunc(shown, func(p content.Project) bool { return p.Slug == "fabric-api" }); i < 0 || shown[i].Source != content.Modrinth {
+		t.Errorf("Fabric API shown as %+v, want Modrinth's", shown)
+	}
+
+	// Every page of every explicit sort is in order; across a page boundary
+	// the order is only close.
+	for _, s := range []content.Sort{content.SortDownloads, content.SortUpdated, content.SortNewest} {
+		for _, limit := range []int{1, 5} {
+			q := content.Query{Type: content.Mod, Sort: s, Limit: limit}
+			for ; ; q.Offset += limit {
+				page := search(t, fc, q)
+				if !slices.IsSortedFunc(page.Projects, byKey(s)) {
+					t.Errorf("%s, limit %d, offset %d: page out of order: %v", s, limit, q.Offset, slugs(page.Projects))
+				}
+				if !page.HasMore {
+					break
+				}
+			}
+			if shown, _ := pageAll(t, fc, content.Query{Type: content.Mod, Sort: s, Limit: limit}); len(shown) != len(demoMods)-1 {
+				t.Errorf("%s, limit %d: %d mods shown, want %d", s, limit, len(shown), len(demoMods)-1)
+			}
+		}
 	}
 }
 

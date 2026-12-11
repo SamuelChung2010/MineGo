@@ -173,9 +173,9 @@ func (e demoEntry) project(t content.ProjectType) *fakeProject {
 			GameVersions: e.games,
 			Downloads:    e.downloads,
 			Updated:      daysAgo(e.updated),
+			Created:      daysAgo(e.updated + 200 + int(demoHash(e.slug)%1500)),
 		},
-		created: daysAgo(e.updated + 200 + int(demoHash(e.slug)%1500)),
-		noURL:   slices.Contains(demoNoURL, e.slug),
+		noURL: slices.Contains(demoNoURL, e.slug),
 	}
 	if !slices.Contains(demoNoIcon, e.slug) {
 		p.IconURL = iconURL(e.src, id)
@@ -221,8 +221,8 @@ func generatedProject(t content.ProjectType, ti, i int) *fakeProject {
 			GameVersions: gvAll[g : g+3 : g+3],
 			Downloads:    int64(max(100, 2_000_000-1_500*i)),
 			Updated:      daysAgo(1 + i*7%400),
+			Created:      daysAgo(400 + i%900),
 		},
-		created: daysAgo(400 + i%900),
 	}
 	if i%7 != 6 {
 		p.IconURL = iconURL(src, id)

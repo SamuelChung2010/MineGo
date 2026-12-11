@@ -36,13 +36,15 @@ func NormalizeLibrary(lib meta.Library, sha1 string, size int64) (meta.Library, 
 	if repo == "" {
 		repo = mojangLibraries
 	}
+	// Errors leave the URL out: its user info, query or fragment may hold a
+	// token, and install errors reach the task's ErrorInfo.
 	u, err := url.Parse(repo)
 	if err != nil {
 		return lib, fmt.Errorf("modloader: library %q: invalid repository URL", lib.Name)
 	}
 	if u.Scheme != "https" || u.Host == "" || u.Opaque != "" || u.User != nil ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return lib, fmt.Errorf("modloader: library %q: repository %q is not a plain https URL", lib.Name, u.Redacted())
+		return lib, fmt.Errorf("modloader: library %q: repository URL must be https, without user info, query or fragment", lib.Name)
 	}
 	if sha1 != "" {
 		if b, err := hex.DecodeString(sha1); err != nil || len(b) != 20 {

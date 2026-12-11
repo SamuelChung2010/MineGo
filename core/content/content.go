@@ -10,7 +10,9 @@
 package content
 
 import (
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/SamuelChung2010/MineGo/core/modloader"
 )
@@ -80,7 +82,9 @@ func (t ProjectType) Name() string {
 type Sort string
 
 // The orders. SortRelevance, the zero value, puts the best matches first;
-// with no search text, the most popular.
+// with no search text, the most popular. SortDownloads puts the most
+// downloaded first, SortUpdated the latest Project.Updated and SortNewest
+// the latest Project.Created.
 const (
 	SortRelevance Sort = ""
 	SortDownloads Sort = "downloads"
@@ -105,9 +109,10 @@ type Query struct {
 	// Loader keeps mods and modpacks for that loader; Vanilla means any.
 	Loader modloader.Kind `json:"loader,omitempty"`
 	// Source limits the search to one platform. AllSources searches both and
-	// merges their pages: interleaved, Modrinth's first, and a project both
-	// list on the page (the same title or slug, ignoring case, spaces and
-	// punctuation) shown once, as Modrinth's.
+	// merges their pages into one: a project on both (see DedupKeys) appears
+	// once, as Modrinth's, and the page is in Sort's order; for
+	// SortRelevance, which each source scores its own way, the two pages are
+	// interleaved, Modrinth's first.
 	Source Source `json:"source,omitempty"`
 	// Category is a category ID from core.API's ContentCategories(Type);
 	// empty means any. A top-level category also matches its children.
@@ -117,8 +122,11 @@ type Query struct {
 	// so with AllSources a page holds up to Limit projects from each. Limit
 	// 0 means DefaultLimit, and it is at most MaxLimit. The next page is at
 	// Offset+Limit, however many projects this one held; front ends ask for
-	// it while SearchResult.HasMore. CurseForge serves only the first 10,000
-	// results of a search.
+	// it while SearchResult.HasMore. Each page is merged on its own, with no
+	// state kept between searches: across a page boundary the order is only
+	// close to Sort's, and a front end leaves out a project it has already
+	// shown (see DedupKeys). CurseForge serves only the first 10,000 results
+	// of a search.
 	Offset int `json:"offset,omitempty"`
 	Limit  int `json:"limit,omitempty"`
 }
@@ -150,9 +158,38 @@ type Project struct {
 	Loaders []modloader.Kind `json:"loaders,omitempty"`
 	// GameVersions are the game versions the project supports, newest
 	// first.
-	GameVersions []string  `json:"gameVersions,omitempty"`
-	Downloads    int64     `json:"downloads"`
-	Updated      time.Time `json:"updated"`
+	GameVersions []string `json:"gameVersions,omitempty"`
+	Downloads    int64    `json:"downloads"`
+	// Updated is when the project last changed, Created when it was first
+	// published; Created is zero when the source does not say.
+	Updated time.Time `json:"updated"`
+	Created time.Time `json:"created,omitzero"`
+}
+
+// DedupKeys returns the keys that tell whether two projects are one project
+// listed on both platforms: they are when they share a key. The keys come
+// from the title and the slug, each folded to lower-case letters and digits;
+// one that folds to nothing gives no key.
+//
+// A search of AllSources keeps such a project once on a page, as Modrinth's.
+// Each page is merged on its own, so the other platform's listing can still
+// come on a later page: a front end paging through a search remembers the
+// keys of the projects it has shown and leaves out a project that shares
+// one.
+func DedupKeys(p Project) []string {
+	var keys []string
+	for _, f := range [...]struct{ kind, s string }{{"title:", p.Title}, {"slug:", p.Slug}} {
+		var b strings.Builder
+		for _, r := range f.s {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				b.WriteRune(unicode.ToLower(r))
+			}
+		}
+		if b.Len() > 0 {
+			keys = append(keys, f.kind+b.String())
+		}
+	}
+	return keys
 }
 
 // SearchResult is one page of a search.

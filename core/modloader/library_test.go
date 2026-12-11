@@ -172,13 +172,32 @@ func TestNormalizeLibrary(t *testing.T) {
 		{"not hex", meta.Library{Name: "org.ow2.asm:asm:9.10.1"}, "zz" + asmSHA1[2:], 0},
 		{"negative size", meta.Library{Name: "org.ow2.asm:asm:9.10.1"}, asmSHA1, -1},
 	} {
-		got, err := NormalizeLibrary(tc.lib, tc.sha1, tc.size)
-		if err == nil {
+		if got, err := NormalizeLibrary(tc.lib, tc.sha1, tc.size); err == nil {
 			t.Errorf("%s: NormalizeLibrary succeeded: %+v", tc.name, got.Downloads)
+		}
+	}
+}
+
+// Install errors reach the task's ErrorInfo, so a rejected repository URL
+// must not show what its user info, query or fragment may hold.
+func TestNormalizeLibraryErrorHidesRepositoryURL(t *testing.T) {
+	for _, repo := range []string{
+		"https://alice:PASSWORD7@maven.example/releases?token=QUERY7#FRAGMENT7",
+		"http://maven.example/releases?token=QUERY7",
+		"https://maven.example/releases?token=QUERY7",
+		"https://maven.example/releases#FRAGMENT7",
+		"https://alice:PASSWORD7@maven.example/releases",
+		"https://maven.example/%zz?token=QUERY7", // does not parse
+	} {
+		_, err := NormalizeLibrary(meta.Library{Name: "org.ow2.asm:asm:9.10.1", URL: repo}, "", 0)
+		if err == nil {
+			t.Errorf("repository %q accepted", repo)
 			continue
 		}
-		if tc.name == "credentials" && strings.Contains(err.Error(), "secret") {
-			t.Errorf("%s: error shows the password: %v", tc.name, err)
+		for _, secret := range []string{"alice", "PASSWORD7", "QUERY7", "FRAGMENT7", "maven.example"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error for %q shows %q: %v", repo, secret, err)
+			}
 		}
 	}
 }

@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/content"
@@ -30,7 +29,8 @@ import (
 // SearchContent searches the demo projects (Options.ExtraProjects adds
 // generated ones). Filters, sorting and paging follow content.Query, with the
 // demo category trees: each source is paged on its own and the pages merged
-// as core merges them, so Total counts a project on both sources twice. A
+// as core merges them, one page at a time, so Total counts a project on both
+// sources twice and its other listing can come back on a later page. A
 // source in Options.FailSources fails.
 func (f *FakeCore) SearchContent(ctx context.Context, q content.Query) (*content.SearchResult, error) {
 	if err := f.wait(ctx); err != nil {
@@ -82,17 +82,18 @@ func (f *FakeCore) SearchContent(ctx context.Context, q content.Query) (*content
 	if len(pages) == 0 {
 		return nil, fmt.Errorf("无法连接 %s（模拟故障）", sources[0].Name())
 	}
-	for _, p := range mergePages(pages) {
+	for _, p := range mergePages(pages, q.Sort) {
 		res.Projects = append(res.Projects, p.clone())
 	}
 	return res, nil
 }
 
-// mergePages interleaves the sources' pages, the first's first; a project of
-// a later page named like one already kept (title or slug) is left out.
-func mergePages(pages [][]*fakeProject) []*fakeProject {
+// mergePages merges one page of each source, the first (Modrinth's) winning
+// a project on both (content.DedupKeys): interleaved for SortRelevance,
+// otherwise in the order of s.
+func mergePages(pages [][]*fakeProject, s content.Sort) []*fakeProject {
 	seen := map[string]bool{}
-	keys := func(p *fakeProject) []string { return []string{"t:" + nameKey(p.Title), "s:" + nameKey(p.Slug)} }
+	keys := func(p *fakeProject) []string { return content.DedupKeys(p.Project) }
 	for _, p := range pages[0] {
 		for _, k := range keys(p) {
 			seen[k] = true
@@ -118,20 +119,25 @@ func mergePages(pages [][]*fakeProject) []*fakeProject {
 			out = append(out, p)
 		}
 		if !more {
-			return out
+			break
 		}
 	}
+	if s != content.SortRelevance {
+		// Stable: on a tie the interleaved order, Modrinth's first, stays.
+		slices.SortStableFunc(out, func(a, b *fakeProject) int { return compareBy(s, a, b) })
+	}
+	return out
 }
 
-// nameKey folds a title or slug for spotting a project on both sources:
-// letters and digits only, lower case.
-func nameKey(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return unicode.ToLower(r)
-		}
-		return -1
-	}, s)
+// compareBy orders a before b when it comes first under s, an explicit sort.
+func compareBy(s content.Sort, a, b *fakeProject) int {
+	switch s {
+	case content.SortUpdated:
+		return b.Updated.Compare(a.Updated)
+	case content.SortNewest:
+		return b.Created.Compare(a.Created)
+	}
+	return cmp.Compare(b.Downloads, a.Downloads)
 }
 
 // ContentCategories returns the demo category tree of t.
@@ -374,9 +380,8 @@ func cloneFile(f content.File) content.File {
 // content.Project. Projects never change after New.
 type fakeProject struct {
 	content.Project
-	created time.Time
-	deps    []string // IDs of required dependencies on the same source
-	noURL   bool     // the author does not allow third-party downloads
+	deps  []string // IDs of required dependencies on the same source
+	noURL bool     // the author does not allow third-party downloads
 }
 
 func (p *fakeProject) clone() content.Project {
@@ -422,7 +427,7 @@ func sortProjects(ps []*fakeProject, q content.Query) {
 		case content.SortUpdated:
 			c = b.Updated.Compare(a.Updated)
 		case content.SortNewest:
-			c = b.created.Compare(a.created)
+			c = b.Created.Compare(a.Created)
 		case content.SortRelevance:
 			if am, bm := a.titleMatch(q.Text), b.titleMatch(q.Text); am != bm {
 				if am {
