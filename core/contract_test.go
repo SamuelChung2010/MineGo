@@ -22,7 +22,7 @@ import (
 // its tables, worlds from the instance's game directory, and an install
 // downloads into that directory, reading the game version and loader from
 // the version JSONs on disk.
-func TestContentAPIWired(t *testing.T) {
+func TestIntegrationContentAPI(t *testing.T) {
 	jar := []byte("not really a jar")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(jar) }))
 	t.Cleanup(srv.Close)
