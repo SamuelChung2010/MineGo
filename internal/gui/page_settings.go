@@ -178,6 +178,9 @@ func (m *Model) saveSettings() {
 		return
 	}
 	st := m.buildSettingsFromSignals()
+	// Only this page saves the appearance: elsewhere (launching) a theme
+	// being previewed keeps the saved one.
+	st.Theme = themeNames[m.themeMode.Peek()]
 	saved := "设置已保存"
 	if st.Network != m.baseSettings.Network {
 		// Core builds its HTTP client once, when the app starts.

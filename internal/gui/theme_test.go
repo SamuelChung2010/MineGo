@@ -18,7 +18,7 @@ func shownDark(tt *ui.Tester) bool {
 }
 
 func TestThemeToggle(t *testing.T) {
-	fc, m, tt := newWiredTestHarness(t, fakecore.Options{})
+	fc, _, tt := newWiredTestHarness(t, fakecore.Options{})
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
@@ -61,26 +61,108 @@ func TestThemeToggle(t *testing.T) {
 		t.Fatal("after reset: window is not dark")
 	}
 
-	// Following the system tracks its appearance again.
-	m.themeMode.Set(0)
-	tt.SetDark(false)
-	if shownDark(tt) {
-		t.Fatal("system mode, light system: window is dark")
-	}
-	tt.SetDark(true)
+	assertCleanTester(t, tt)
+}
+
+// Choosing 跟随系统 and saving clears a saved theme: a new window follows
+// the system again (PR #62 review).
+func TestThemeFollowSystemRoundTrip(t *testing.T) {
+	fc, _, tt := newThemedHarness(t, "dark")
 	if !shownDark(tt) {
-		t.Fatal("system mode, dark system: window is not dark")
+		t.Fatal("saved dark theme not applied")
 	}
-	m.themeMode.Set(1)
-	tt.Frame()
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("跟随系统"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("保存设置"); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, tt, "settings saved", func() bool {
-		got, _ := fc.Settings()
-		return got.Theme == "light"
-	})
+	waitUntil(t, tt, "settings saved", func() bool { return tt.HasText("设置已保存") })
+	if got, _ := fc.Settings(); got.Theme != "" {
+		t.Fatalf("saved Theme = %q, want empty (follow the system)", got.Theme)
+	}
+
+	m2 := NewModel(fc)
+	m2.LoadSync(t.Context())
+	tt2 := ui.NewTester(m2.View, 1040, 680)
+	defer tt2.Close()
+	tt2.SetDark(false)
+	if shownDark(tt2) {
+		t.Fatal("follow the system, light system: window is dark")
+	}
+	tt2.SetDark(true)
+	if !shownDark(tt2) {
+		t.Fatal("follow the system, dark system: window is not dark")
+	}
 	assertCleanTester(t, tt)
+	assertCleanTester(t, tt2)
+}
+
+// Launching saves the settings, but not a theme being previewed (PR #62
+// review): only the settings page saves it.
+func TestLaunchKeepsSavedTheme(t *testing.T) {
+	fc, m, tt := newWiredTestHarness(t, fakecore.Options{})
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("深色"); err != nil {
+		t.Fatal(err)
+	}
+	m.SetPage(PageHome)
+	tt.Frame()
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "launch task started", func() bool { return len(fc.Tasks()) > 0 })
+	if got, _ := fc.Settings(); got.Theme != "" {
+		t.Fatalf("launch saved Theme = %q, want the saved one (empty)", got.Theme)
+	}
+	assertCleanTester(t, tt)
+}
+
+// A chosen theme keeps the desktop's text size and contrast (PR #62 review).
+func TestThemeKeepsPreferences(t *testing.T) {
+	_, m, tt := newWiredTestHarness(t, fakecore.Options{})
+	tt.SetPreferences(ui.Preferences{TextScale: 1.5, HighContrast: true})
+	// The system's dark theme, as the desktop's preferences have it.
+	tt.SetDark(true)
+	followed := tt.Image()
+	// The same, chosen.
+	m.themeMode.Set(2)
+	tt.Frame()
+	chosen := tt.Image()
+	if !chosen.Bounds().Eq(followed.Bounds()) || string(chosen.Pix) != string(followed.Pix) {
+		t.Fatal("chosen dark theme differs from the followed one under the same preferences")
+	}
+	// And preferences changed later reach the chosen theme too.
+	tt.SetPreferences(ui.Preferences{})
+	if string(tt.Image().Pix) == string(chosen.Pix) {
+		t.Fatal("chosen theme did not follow changed preferences")
+	}
+	assertCleanTester(t, tt)
+}
+
+func newThemedHarness(t *testing.T, theme string) (*fakecore.FakeCore, *Model, *ui.Tester) {
+	t.Helper()
+	fc := fakecore.New(fakecore.Options{})
+	t.Cleanup(func() { fc.Close() })
+	st, err := fc.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Theme = theme
+	if err := fc.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(fc)
+	m.LoadSync(t.Context())
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	return fc, m, tt
 }
 
 func TestThemeAppliedAtStart(t *testing.T) {

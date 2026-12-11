@@ -1288,8 +1288,20 @@ func (m *Model) View() {
 	})
 
 	// The appearance the user chose (settings page), or the system's.
-	ui.Watch(m.themeMode.Get, func(mode, _ int) {
-		c.SetTheme(themeFor(mode))
+	// A chosen theme takes the desktop's preferences (text size, contrast,
+	// accent) as the followed one does, again as they change.
+	type appearance struct {
+		mode  int
+		prefs ui.Preferences
+	}
+	ui.Watch(func() appearance {
+		return appearance{m.themeMode.Get(), c.Preferences()}
+	}, func(a, _ appearance) {
+		t := themeFor(a.mode)
+		if t != nil {
+			t = t.WithPreferences(a.prefs)
+		}
+		c.SetTheme(t)
 	})
 
 	ui.Row().Style(rootStyle).Children(func() {
@@ -1462,7 +1474,6 @@ func (m *Model) buildSettingsFromSignals() settings.Settings {
 		st.Network.ProxyMode = netx.ProxySystem
 	}
 	st.Network.ProxyURL = strings.TrimSpace(m.proxyURL.Peek())
-	st.Theme = themeNames[m.themeMode.Peek()]
 	if inst, ok := m.selectedInstancePeek(); ok {
 		st.SelectedInstance = inst.ID
 	}
