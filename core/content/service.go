@@ -1,14 +1,15 @@
 package content
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
-	"unicode"
 
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/modloader"
@@ -117,10 +118,10 @@ func trimBases(bases []string) []string {
 // Every source gets the same Offset/Limit page (Limit 0 means DefaultLimit;
 // at most MaxLimit).
 // With every source, the sources run concurrently and their pages are
-// interleaved, Modrinth first, without duplicates: a CurseForge project
-// named like a Modrinth one on the page (same title or slug, ignoring case,
-// spaces and punctuation) is dropped. Such a page holds up to 2×Limit
-// projects, and Total is the sum of the sources' totals. A source that has
+// merged (see merge and content.Query): a CurseForge project sharing a
+// DedupKeys key with a Modrinth one on the page is dropped. Such a page
+// holds up to 2×Limit projects; Total is the sum of the sources' totals and
+// HasMore is set when any source has more. A source that has
 // no counterpart of q.Category is not searched. When one source fails and
 // another answers, the result names the failed one in Failed; when every
 // searched source fails, Search returns the error.
@@ -180,29 +181,27 @@ func (s *Service) Search(ctx context.Context, q Query) (*SearchResult, error) {
 		}
 		return nil, errors.Join(errs...)
 	}
-	merge(res, ok)
+	merge(res, ok, q.Sort)
 	return res, nil
 }
 
-// merge interleaves pages (the first, Modrinth's, wins duplicates) into res.
-func merge(res *SearchResult, pages []*SearchResult) {
-	seen := make(map[string]bool)
-	keys := func(p Project) []string {
-		k := []string{"t:" + nameKey(p.Title)}
-		if p.Slug != "" {
-			k = append(k, "s:"+nameKey(p.Slug))
+// merge puts the pages of the sources that answered, in source order
+// (Modrinth's first), into res: a project of a later page that shares a
+// DedupKeys key with one of the first page is left out, and projects of one
+// source all stay. The pages are interleaved, then, when there are several,
+// put in sort's order (SortRelevance keeps the interleaving).
+func merge(res *SearchResult, pages []*SearchResult, sort Sort) {
+	first := make(map[string]bool)
+	if len(pages) > 0 {
+		for _, p := range pages[0].Projects {
+			for _, k := range DedupKeys(p) {
+				first[k] = true
+			}
 		}
-		return k
 	}
 	for _, p := range pages {
 		res.Total += p.Total
-	}
-	if len(pages) > 0 {
-		for _, p := range pages[0].Projects {
-			for _, k := range keys(p) {
-				seen[k] = true
-			}
-		}
+		res.HasMore = res.HasMore || p.HasMore
 	}
 	for i := 0; ; i++ {
 		more := false
@@ -212,36 +211,28 @@ func merge(res *SearchResult, pages []*SearchResult) {
 			}
 			more = true
 			p := page.Projects[i]
-			if n > 0 {
-				dup := false
-				for _, k := range keys(p) {
-					dup = dup || seen[k]
-				}
-				if dup {
-					continue
-				}
-				for _, k := range keys(p) {
-					seen[k] = true
-				}
+			if n > 0 && slices.ContainsFunc(DedupKeys(p), func(k string) bool { return first[k] }) {
+				continue
 			}
 			res.Projects = append(res.Projects, p)
 		}
 		if !more {
-			return
+			break
 		}
 	}
-}
-
-// nameKey folds a title or slug for duplicate detection: letters and digits
-// only, lower case.
-func nameKey(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(unicode.ToLower(r))
-		}
+	var by func(a, b Project) int
+	switch sort {
+	case SortDownloads:
+		by = func(a, b Project) int { return cmp.Compare(b.Downloads, a.Downloads) }
+	case SortUpdated:
+		by = func(a, b Project) int { return b.Updated.Compare(a.Updated) }
+	case SortNewest:
+		by = func(a, b Project) int { return b.Created.Compare(a.Created) }
 	}
-	return b.String()
+	// One source's page is already in its order.
+	if by != nil && len(pages) > 1 {
+		slices.SortStableFunc(res.Projects, by)
+	}
 }
 
 // Files lists a project's files for gameVersion and loader ("" = any),

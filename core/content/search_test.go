@@ -127,11 +127,49 @@ func TestSearchAllSourcesMergesAndDedupes(t *testing.T) {
 	if want := []string{"modrinth:sodium", "modrinth:sodium-extra", "curseforge:jei"}; !slices.Equal(got, want) {
 		t.Errorf("projects = %q, want %q", got, want)
 	}
-	if res.Total != 113+573 || len(res.Failed) != 0 {
-		t.Errorf("total %d, failed %v", res.Total, res.Failed)
+	if res.Total != 113+573 || !res.HasMore || len(res.Failed) != 0 {
+		t.Errorf("total %d, more %v, failed %v", res.Total, res.HasMore, res.Failed)
+	}
+	for _, p := range res.Projects {
+		if p.Created.IsZero() {
+			t.Errorf("%s:%s has no Created", p.Source, p.Slug)
+		}
 	}
 	if f.queries(mrSearch)[0].Get("limit") != "50" || f.queries(cfSearch)[0].Get("pageSize") != "50" {
 		t.Errorf("limit not capped at MaxLimit: %v %v", f.queries(mrSearch), f.queries(cfSearch))
+	}
+}
+
+// merge drops only a later source's projects that share a key with the first
+// source's, keeps every project of one source, and orders by Sort.
+func TestMerge(t *testing.T) {
+	pages := func() []*SearchResult {
+		return []*SearchResult{
+			{Total: 2, Projects: []Project{
+				{Source: Modrinth, ID: "a", Title: "Sodium", Slug: "sodium", Downloads: 10, Created: time.Unix(3, 0)},
+				{Source: Modrinth, ID: "b", Title: "Sodium!", Slug: "sodium-2", Downloads: 30, Created: time.Unix(1, 0)},
+			}},
+			{Total: 5, HasMore: true, Projects: []Project{
+				{Source: CurseForge, ID: "1", Title: "Other", Slug: "SODIUM", Downloads: 99},
+				{Source: CurseForge, ID: "2", Title: "JEI", Slug: "jei", Downloads: 20, Created: time.Unix(4, 0)},
+				{Source: CurseForge, ID: "3", Title: "JEI", Slug: "jei-2", Downloads: 5, Created: time.Unix(2, 0)},
+			}},
+		}
+	}
+	for sort, want := range map[Sort][]string{
+		SortRelevance: {"a", "b", "2", "3"},
+		SortDownloads: {"b", "2", "a", "3"},
+		SortNewest:    {"2", "a", "3", "b"},
+	} {
+		res := &SearchResult{}
+		merge(res, pages(), sort)
+		var got []string
+		for _, p := range res.Projects {
+			got = append(got, p.ID)
+		}
+		if !slices.Equal(got, want) || res.Total != 7 || !res.HasMore {
+			t.Errorf("sort %q: %q total %d more %v, want %q", sort, got, res.Total, res.HasMore, want)
+		}
 	}
 }
 

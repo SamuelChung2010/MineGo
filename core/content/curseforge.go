@@ -112,6 +112,7 @@ type cfMod struct {
 		ModLoader   *int   `json:"modLoader"`
 	} `json:"latestFilesIndexes"`
 	DateModified time.Time `json:"dateModified"`
+	DateCreated  time.Time `json:"dateCreated"`
 }
 
 type cfFile struct {
@@ -170,7 +171,11 @@ func (c *curseForgeClient) search(ctx context.Context, q Query, category int) (*
 	if err := getJSON(ctx, c.http, c.base+"/mods/search?"+v.Encode(), &resp); err != nil {
 		return nil, err
 	}
-	res := &SearchResult{Total: resp.Pagination.TotalCount, Projects: make([]Project, 0, len(resp.Data))}
+	res := &SearchResult{
+		Total:    resp.Pagination.TotalCount,
+		HasMore:  q.Offset+len(resp.Data) < min(resp.Pagination.TotalCount, curseForgeMaxResults),
+		Projects: make([]Project, 0, len(resp.Data)),
+	}
 	for _, m := range resp.Data {
 		res.Projects = append(res.Projects, m.project(q.Type))
 	}
@@ -202,6 +207,7 @@ func (m cfMod) project(t ProjectType) Project {
 		PageURL:   m.Links.WebsiteURL,
 		Downloads: int64(m.DownloadCount),
 		Updated:   m.DateModified,
+		Created:   m.DateCreated,
 	}
 	if len(m.Authors) > 0 {
 		p.Author = m.Authors[0].Name

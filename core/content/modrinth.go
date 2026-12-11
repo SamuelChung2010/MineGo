@@ -48,6 +48,7 @@ type mrHit struct {
 	Downloads    int64     `json:"downloads"`
 	IconURL      string    `json:"icon_url"`
 	DateModified time.Time `json:"date_modified"`
+	DateCreated  time.Time `json:"date_created"`
 }
 
 type mrProject struct {
@@ -121,7 +122,7 @@ func (c *modrinthClient) search(ctx context.Context, q Query, categories []strin
 	if err != nil {
 		return nil, err
 	}
-	res := &SearchResult{Total: resp.TotalHits, Projects: make([]Project, 0, len(resp.Hits))}
+	res := &SearchResult{Total: resp.TotalHits, HasMore: q.Offset+len(resp.Hits) < resp.TotalHits, Projects: make([]Project, 0, len(resp.Hits))}
 	for _, h := range resp.Hits {
 		res.Projects = append(res.Projects, h.project(q.Type))
 	}
@@ -159,6 +160,7 @@ func (h mrHit) project(t ProjectType) Project {
 		GameVersions: newestFirst(h.Versions),
 		Downloads:    h.Downloads,
 		Updated:      h.DateModified,
+		Created:      h.DateCreated,
 	}
 	if loaderApplies(t) {
 		p.Loaders = loaderKinds(h.Categories)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/SamuelChung2010/MineGo/core/account"
@@ -87,6 +88,8 @@ type service struct {
 	runner launch.Runner
 	// launcherVersion is Deps.LauncherVersion, "0.0.0-dev" when empty.
 	launcherVersion string
+	// contents searches, lists and installs community content (task #51).
+	contents *content.Service
 
 	cacheDir string
 	client   *http.Client
@@ -178,8 +181,15 @@ func newService(deps Deps) (*service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("core: Java manager: %w", err)
 	}
+	// Community content goes through MCIM with client, whose User-Agent is the
+	// one registered there (ADR 0009); icons are cached under Paths.Cache.
+	contents, err := content.New(content.Config{HTTP: client, Downloads: downloads, CacheDir: deps.Paths.Cache})
+	if err != nil {
+		return nil, fmt.Errorf("core: content service: %w", err)
+	}
 	bus := event.NewBus(event.BusOptions{Clock: clock})
 	svc := &service{
+		contents:           contents,
 		bus:                bus,
 		tasks:              task.NewManager(bus, task.Options{Clock: clock}),
 		downloads:          downloads,
@@ -374,28 +384,70 @@ func (s *service) InstallGame(req InstallRequest) task.ID {
 	return s.failNotImplemented(name, &notImplementedError{"InstallGame", "task #13"})
 }
 
-func (s *service) Worlds(context.Context, string) ([]string, error) {
-	return nil, &notImplementedError{"Worlds", "task #51"}
+// Community content (task #51, package content).
+
+func (s *service) Worlds(ctx context.Context, instanceID string) ([]string, error) {
+	_, _, dir, err := s.instanceDir(ctx, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	return content.Worlds(dir)
 }
 
-func (s *service) SearchContent(context.Context, content.Query) (*content.SearchResult, error) {
-	return nil, &notImplementedError{"SearchContent", "task #51"}
+func (s *service) SearchContent(ctx context.Context, q content.Query) (*content.SearchResult, error) {
+	return s.contents.Search(ctx, q)
 }
 
-func (s *service) ContentCategories(context.Context, content.ProjectType) ([]content.Category, error) {
-	return nil, &notImplementedError{"ContentCategories", "task #51"}
+func (s *service) ContentCategories(_ context.Context, t content.ProjectType) ([]content.Category, error) {
+	if !slices.Contains(content.ProjectTypes(), t) {
+		return nil, fmt.Errorf("core: unknown project type %q", t)
+	}
+	return content.Categories(t), nil
 }
 
-func (s *service) ContentFiles(context.Context, content.Source, content.ProjectType, string, string, modloader.Kind) ([]content.File, error) {
-	return nil, &notImplementedError{"ContentFiles", "task #51"}
+func (s *service) ContentFiles(ctx context.Context, source content.Source, t content.ProjectType, projectID, gameVersion string, loader modloader.Kind) ([]content.File, error) {
+	return s.contents.Files(ctx, source, t, projectID, gameVersion, loader)
 }
 
-func (s *service) Image(context.Context, string) ([]byte, error) {
-	return nil, &notImplementedError{"Image", "task #51"}
+func (s *service) Image(ctx context.Context, url string) ([]byte, error) {
+	return s.contents.Image(ctx, url)
 }
 
 func (s *service) InstallContent(req ContentRequest) task.ID {
-	return s.failNotImplemented("安装 "+req.File.DisplayName, &notImplementedError{"InstallContent", "task #51"})
+	return s.tasks.Start("安装 "+cmp.Or(req.File.DisplayName, req.File.FileName), func(h task.Handle) error {
+		root, in, dir, err := s.instanceDir(h.Context(), req.InstanceID)
+		if err != nil {
+			return err
+		}
+		gameVersion, loader, err := content.Game(root, in.VersionID)
+		if err != nil {
+			return fmt.Errorf("core: instance %q: %w", req.InstanceID, err)
+		}
+		return s.contents.Install(h, content.InstallRequest{
+			GameDir: dir, GameVersion: gameVersion, Loader: loader,
+			Type: req.Type, File: req.File, World: req.World, WithDependencies: req.WithDependencies,
+		})
+	})
+}
+
+// instanceDir loads an instance (an installed version without a profile
+// counts as one, as in Launch) and its game directory under the game root.
+func (s *service) instanceDir(ctx context.Context, id string) (root string, in instance.Instance, dir string, err error) {
+	cfg, err := s.Settings()
+	if err != nil {
+		return "", in, "", fmt.Errorf("core: settings: %w", err)
+	}
+	in, err = s.instances.Get(ctx, id)
+	if errors.Is(err, instance.ErrNotFound) {
+		in = instance.Instance{ID: id, Name: id, VersionID: id}
+	} else if err != nil {
+		return "", in, "", fmt.Errorf("core: load instance %q: %w", id, err)
+	}
+	dir, err = instance.GameDir(cfg.GameRoot, in)
+	if err != nil {
+		return "", in, "", fmt.Errorf("core: game directory for %q: %w", id, err)
+	}
+	return cfg.GameRoot, in, dir, nil
 }
 
 func (s *service) InstallModpack(req ModpackRequest) task.ID {
