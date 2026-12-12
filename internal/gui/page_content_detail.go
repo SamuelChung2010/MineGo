@@ -520,15 +520,16 @@ func (m *Model) importLocalModpack(t content.ProjectType) {
 	if st == nil || m.api == nil || post == nil || !m.modpackInstallEnabled {
 		return
 	}
-	api := m.api
+	api, open := m.api, m.openFiles
+	st.importNotice.Set("")
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		paths, err := open(mygo.OpenDialogOptions{
 			Title:   "选择整合包文件",
 			Filters: []mygo.FileFilter{{Name: "整合包 (.mrpack, .zip)", Extensions: []string{"mrpack", "zip"}}},
 		})
 		post(func() {
 			if err != nil {
-				st.detailNotice.Set("无法打开文件选择窗口：" + err.Error())
+				st.importNotice.Set("无法打开文件选择窗口：" + err.Error())
 				return
 			}
 			if len(paths) == 0 {

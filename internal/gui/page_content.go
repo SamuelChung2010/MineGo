@@ -144,6 +144,7 @@ type contentPageState struct {
 	withDependencies     *ui.Signal[bool]
 	modpackInstanceName  *ui.Signal[string]
 	detailNotice         *ui.Signal[string]
+	importNotice         *ui.Signal[string]
 	pendingConfirmFile   *ui.Signal[*content.File]
 	pendingConfirmReason *ui.Signal[string]
 }
@@ -184,6 +185,7 @@ func newContentPageState(t content.ProjectType) *contentPageState {
 		withDependencies:     ui.NewSignal(true),
 		modpackInstanceName:  ui.NewSignal(""),
 		detailNotice:         ui.NewSignal(""),
+		importNotice:         ui.NewSignal(""),
 		pendingConfirmFile:   ui.NewSignalFunc[*content.File](nil, nil),
 		pendingConfirmReason: ui.NewSignal(""),
 	}
@@ -677,6 +679,12 @@ func (m *Model) contentListPage(t content.ProjectType) {
 			}
 			return fmt.Sprintf("共 %d 项", shown)
 		}).Style(captionStyle)
+	})
+
+	ui.Show(func() bool { return st.importNotice.Get() != "" }, func() {
+		ui.Row().Style(errorBannerStyle).Children(func() {
+			ui.Text(st.importNotice).Style(errorTextStyle)
+		})
 	})
 
 	// Search form card.
