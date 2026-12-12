@@ -180,6 +180,7 @@ type FakeCore struct {
 	projects     []*fakeProject
 	worlds       map[string][]string
 	installed    []core.ContentRequest
+	localFiles   map[localFolder][]content.LocalFile
 	wg           sync.WaitGroup
 }
 

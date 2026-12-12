@@ -68,6 +68,13 @@ type API interface {
 	// directory's saves/, most recently played first. A data pack is
 	// installed into one of them.
 	Worlds(ctx context.Context, instanceID string) ([]string, error)
+	// InstalledContent lists mods, shaders, resource packs or data packs.
+	// Data packs require a save name from Worlds for all three operations.
+	InstalledContent(ctx context.Context, instanceID string, t content.ProjectType, world string) ([]content.LocalFile, error)
+	// SetContentEnabled adds or removes .disabled without replacing a sibling.
+	SetContentEnabled(ctx context.Context, instanceID string, t content.ProjectType, world, fileName string, enabled bool) error
+	// DeleteContent removes one entry by its current single-component name.
+	DeleteContent(ctx context.Context, instanceID string, t content.ProjectType, world, fileName string) error
 
 	JavaRuntimes(ctx context.Context) ([]java.Runtime, error)
 
