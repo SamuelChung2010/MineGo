@@ -22,6 +22,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/core/task"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -704,7 +705,8 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 		t.Fatalf("datapack InstallContent req = %+v", reqs)
 	}
 
-	// 3. Modpack detail -> disabled "即将推出" until task #54 merges (must not call InstallModpack).
+	// 3. Modpack detail -> an enabled "安装" button (task #54), and the list
+	// page offers a local import.
 	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -714,19 +716,50 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 	waitUntil(t, tt, "modpack list ready", func() bool {
 		return tt.HasText("极致优化")
 	})
+	if b, ok := tt.AccessByRole(ui.RoleButton, "从本地文件导入整合包"); !ok || b.Disabled {
+		t.Errorf("expected local import button, got ok=%v info=%+v", ok, b)
+	}
+	// A picker error is shown on the list page and starts nothing; a cancel
+	// is silent; a picked file is installed by its path.
+	m.openFiles = func(mygo.OpenDialogOptions) ([]string, error) { return nil, errors.New("no dialog") }
+	if err := tt.Click("从本地文件导入整合包"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "import error shown", func() bool { return tt.HasText("无法打开文件选择窗口：no dialog") })
+	m.openFiles = func(mygo.OpenDialogOptions) ([]string, error) { return nil, nil }
+	if err := tt.Click("从本地文件导入整合包"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "import error cleared on retry", func() bool { return !tt.HasText("无法打开文件选择窗口：no dialog") })
+	if len(rec.ModpackReqs()) != 0 || m.page.Peek() == PageDownloads {
+		t.Fatalf("cancel or error started an install: %+v", rec.ModpackReqs())
+	}
+	m.openFiles = func(mygo.OpenDialogOptions) ([]string, error) { return []string{"/packs/fo.mrpack"}, nil }
+	if err := tt.Click("从本地文件导入整合包"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "local modpack import started", func() bool { return len(rec.ModpackReqs()) == 1 })
+	if r := rec.ModpackReqs()[0]; r.Path != "/packs/fo.mrpack" || r.Source != "" {
+		t.Fatalf("local import request %+v", r)
+	}
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("整合包"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("极致优化 Fabulously Optimized"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "modpack files loaded", func() bool {
-		return len(m.contentState(content.Modpack).files.Peek()) > 0 && tt.HasText("即将推出")
+		return len(m.contentState(content.Modpack).files.Peek()) > 0
 	})
 	mpFiles := m.contentState(content.Modpack).files.Peek()
-	mpBtn, ok := tt.AccessByRole(ui.RoleButton, "即将推出 "+mpFiles[0].ID)
-	if !ok || !mpBtn.Disabled {
-		t.Errorf("expected disabled modpack coming-soon button, got ok=%v info=%+v", ok, mpBtn)
+	if mpBtn, ok := tt.AccessByRole(ui.RoleButton, "安装 "+mpFiles[0].ID); !ok || mpBtn.Disabled {
+		t.Errorf("expected enabled modpack install button, got ok=%v info=%+v", ok, mpBtn)
 	}
-	if len(rec.ModpackReqs()) != 0 {
-		t.Fatalf("unexpected InstallModpack call while disabled: %+v", rec.ModpackReqs())
+	if len(rec.ModpackReqs()) != 1 {
+		t.Fatalf("unexpected InstallModpack call without a click: %+v", rec.ModpackReqs())
 	}
 
 	// 4. Shader with no download URL (chocapic13-shaders) -> disabled button.

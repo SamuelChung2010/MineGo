@@ -33,6 +33,7 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/netx"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -257,11 +258,14 @@ type Model struct {
 	// Task #53: community content pages state and bounded async icon cache.
 	contentPages          map[content.ProjectType]*contentPageState
 	modpackInstallEnabled bool
-	nowFn                 func() time.Time
-	iconMu                sync.Mutex
-	iconCache             map[string]*iconCacheEntry
-	iconOrder             []string
-	iconSem               chan struct{}
+	// openFiles shows the native open dialog (mygo.Dialog.Open); tests
+	// replace it.
+	openFiles func(mygo.OpenDialogOptions) ([]string, error)
+	nowFn     func() time.Time
+	iconMu    sync.Mutex
+	iconCache map[string]*iconCacheEntry
+	iconOrder []string
+	iconSem   chan struct{}
 }
 
 // NewModel returns the initial GUI state wired to api. api may be nil in tests
@@ -333,6 +337,7 @@ func NewModel(api core.API) *Model {
 
 		contentPages:          contentPages,
 		modpackInstallEnabled: modpackInstallReady,
+		openFiles:             mygo.Dialog.Open,
 		iconCache:             make(map[string]*iconCacheEntry),
 		iconSem:               make(chan struct{}, 6),
 	}
