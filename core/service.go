@@ -443,6 +443,21 @@ func (s *service) DeleteContent(ctx context.Context, id string, t content.Projec
 	return s.contents.DeleteContent(ctx, root, dir, t, world, name)
 }
 
+func (s *service) ContentDirectory(ctx context.Context, id string, t content.ProjectType, world string) (string, error) {
+	root, _, dir, err := s.instanceDir(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	path, err := content.LocalDirectory(root, dir, t, world)
+	if err != nil {
+		return "", fmt.Errorf("core: content directory for %q: %w", id, err)
+	}
+	return path, nil
+}
+
 func (s *service) SearchContent(ctx context.Context, q content.Query) (*content.SearchResult, error) {
 	return s.contents.Search(ctx, q)
 }

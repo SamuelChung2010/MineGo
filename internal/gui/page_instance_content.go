@@ -130,14 +130,7 @@ func (m *Model) instanceContentTab(in instance.Instance, t content.ProjectType) 
 		busy.Set(true)
 		notice.Set("")
 		go func() {
-			cfg, err := m.api.Settings()
-			var dir string
-			if err == nil {
-				dir, err = instance.GameDir(cfg.GameRoot, in)
-			}
-			if err == nil {
-				dir, err = content.LocalDirectory(cfg.GameRoot, dir, t, save)
-			}
+			dir, err := m.api.ContentDirectory(ctx, in.ID, t, save)
 			c.Post(func() {
 				if ctx.Err() != nil {
 					return
