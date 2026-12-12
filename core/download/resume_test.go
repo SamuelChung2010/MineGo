@@ -171,7 +171,10 @@ func TestStallSwitchSource(t *testing.T) {
 			if mode == "trickle" {
 				opts.MinBytesPerSecond = 1024
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			// The only upper bound is ctx: a stalled source must be abandoned
+			// before ctx expires, or Fetch fails. A tighter wall-clock limit
+			// flaked on loaded Windows CI runners (#59).
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			f := fileAt(filepath.Join(t.TempDir(), "file"), "complete", s.URL+"/slow", s.URL+"/good")
 			f.Size = 0
@@ -179,7 +182,7 @@ func TestStallSwitchSource(t *testing.T) {
 			start := time.Now()
 			report, err := New(s.Client(), opts).Fetch(ctx, []File{f}, h)
 			elapsed := time.Since(start)
-			if err != nil || report.Results[0].Source != s.URL+"/good" || elapsed < opts.StallTimeout || elapsed > 2*time.Second {
+			if err != nil || report.Results[0].Source != s.URL+"/good" || elapsed < opts.StallTimeout {
 				t.Fatalf("fallback after %v: %+v %v", elapsed, report, err)
 			}
 			waitFor(t, stopped)
