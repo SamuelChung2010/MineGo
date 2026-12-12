@@ -140,6 +140,7 @@ func (s *Service) InstalledContent(ctx context.Context, gameRoot, gameDir string
 		if err != nil {
 			continue
 		}
+		readLocalMetadata(root, t, &file)
 		files = append(files, file)
 	}
 	return files, nil
