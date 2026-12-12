@@ -1,12 +1,19 @@
 package gui
 
 import (
+	"archive/zip"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/instance"
+	"github.com/SamuelChung2010/MineGo/core/platform"
+	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestInstanceContentPage(t *testing.T) {
@@ -114,6 +121,80 @@ func TestInstanceContentConflict(t *testing.T) {
 	waitUntil(t, tt, "collision", func() bool { return tt.HasText("目标名称已存在") })
 	if !tt.HasExactText("已禁用") || !tt.HasExactText("已启用") {
 		t.Fatalf("unexpected switches after conflict: %q", tt.Texts())
+	}
+	assertCleanTester(t, tt)
+}
+
+// Exercise the real facade and stores without loading the online manifest.
+func TestIntegrationInstanceContent(t *testing.T) {
+	api, err := core.New(core.Deps{
+		Platform: platform.Current(),
+		Paths:    core.Paths{Data: t.TempDir(), Cache: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := settings.Defaults()
+	cfg.GameRoot = t.TempDir()
+	if err := api.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	in := instance.Instance{ID: "profile", Name: "测试实例", VersionID: "fabric-test", Isolated: true}
+	if err := api.SaveInstance(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(cfg.GameRoot, "mods", "sample.jar")
+	isolated := filepath.Join(cfg.GameRoot, "versions", in.VersionID, "mods", "sample.jar")
+	for _, path := range []string{shared, isolated} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z := zip.NewWriter(f)
+		entry, err := z.Create("fabric.mod.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(`{"name":"Local sample","version":"2.1"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(z.Close(), f.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := NewModel(api)
+	m.instances.Set([]instance.Instance{in})
+	m.selectedInstanceID.Set(in.ID)
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(tt.Close)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("管理内容")
+	waitUntil(t, tt, "metadata", func() bool { return tt.HasExactText("Local sample") && tt.HasExactText("2.1") })
+	click("切换 sample.jar")
+	waitUntil(t, tt, "disabled", func() bool { return tt.HasExactText("sample.jar.disabled") })
+	if _, err := os.Stat(isolated + ".disabled"); err != nil {
+		t.Fatal(err)
+	}
+	click("切换 sample.jar.disabled")
+	waitUntil(t, tt, "enabled", func() bool { return tt.HasExactText("sample.jar") })
+	click("删除 sample.jar")
+	click("确认删除")
+	waitUntil(t, tt, "empty folder", func() bool { return tt.HasExactText("此目录中暂无内容") })
+	for _, path := range []string{isolated, isolated + ".disabled"} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected path %q: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(shared); err != nil {
+		t.Fatal(err)
 	}
 	assertCleanTester(t, tt)
 }
