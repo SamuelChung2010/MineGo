@@ -14,6 +14,7 @@ import (
 )
 
 func (m *Model) homePage() {
+	askDelete := m.versionDeleteDialog()
 	selectedInst := ui.NewMemoFunc(func() *instance.Instance {
 		insts := m.instances.Get()
 		if len(insts) == 0 {
@@ -83,16 +84,23 @@ func (m *Model) homePage() {
 						for i, in := range insts {
 							instID := in.ID
 							lbl := labels[i]
-							// Choosing sets the selection, then runs OnClick.
-							sel.Item(instID).Label(lbl).Style(selectItemStyle).OnClick(func() { m.selectInstance(instID) }).Children(func() {
-								ui.Text(func() string {
-									if m.selectedInstanceID.Get() == instID {
-										return "✓"
-									}
-									return ""
-								}).Style(s.Width(14), s.NoShrink(true))
-								ui.Text(lbl)
+							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+								// Keep delete outside the option: it must not select or launch it.
+								sel.Item(instID).Label(lbl).Style(selectItemStyle, s.Grow(1)).OnClick(func() { m.selectInstance(instID) }).Children(func() {
+									ui.Text(func() string {
+										if m.selectedInstanceID.Get() == instID {
+											return "✓"
+										}
+										return ""
+									}).Style(s.Width(14), s.NoShrink(true))
+									ui.Text(lbl)
+								})
+								m.versionDeleteButton(in.VersionID, func(id string) {
+									sel.Close()
+									askDelete(id)
+								})
 							})
+							m.versionDeleteReason(in.VersionID)
 						}
 					})
 				})

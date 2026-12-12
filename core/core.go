@@ -52,6 +52,9 @@ type API interface {
 	// Install starts installing a version (and its Java runtime). It is the
 	// vanilla shorthand of InstallGame, except that it creates no instance.
 	Install(versionID string) task.ID
+	// DeleteVersion removes only versions/<versionID> and the instance and
+	// launcher profile records for it. Isolated saves in that directory are lost.
+	DeleteVersion(versionID string) task.ID
 	// LoaderVersions lists the builds of a mod loader for gameVersion,
 	// newest first. It is empty, with no error, when the loader does not
 	// support gameVersion; loader must be one of modloader.Kinds().
