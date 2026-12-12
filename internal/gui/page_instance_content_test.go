@@ -196,5 +196,38 @@ func TestIntegrationInstanceContent(t *testing.T) {
 	if _, err := os.Stat(shared); err != nil {
 		t.Fatal(err)
 	}
+
+	save := filepath.Join(cfg.GameRoot, "versions", in.VersionID, "saves", "世界")
+	active := filepath.Join(save, "datapacks")
+	pack := filepath.Join(active, "example")
+	if err := os.MkdirAll(pack, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(save, "level.dat"), []byte("world"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(pack, "pack.mcmeta")
+	if err := os.WriteFile(meta, []byte(`{"pack":{"description":"Local folder","pack_format":61}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	click("数据包")
+	waitUntil(t, tt, "world list", func() bool { return tt.HasExactText("请先选择世界") })
+	click("选择世界")
+	click("世界")
+	waitUntil(t, tt, "pack metadata", func() bool { return tt.HasExactText("Local folder") })
+	click("切换 example")
+	waitUntil(t, tt, "disabled folder", func() bool {
+		return tt.HasExactText("example.disabled") && tt.HasExactText("已禁用")
+	})
+	if entries, err := os.ReadDir(active); err != nil || len(entries) != 0 {
+		t.Fatalf("game-visible packs = %v, %v", entries, err)
+	}
+	click("切换 example.disabled")
+	waitUntil(t, tt, "restored folder", func() bool {
+		return tt.HasExactText("example") && tt.HasExactText("已启用")
+	})
+	if _, err := os.Stat(meta); err != nil {
+		t.Fatal(err)
+	}
 	assertCleanTester(t, tt)
 }
