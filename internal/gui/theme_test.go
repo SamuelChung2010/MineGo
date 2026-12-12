@@ -245,6 +245,36 @@ func TestThemeSaveThenFailureKeepsWrittenTheme(t *testing.T) {
 	assertCleanTester(t, tt)
 }
 
+// A save begun before the settings page's pending one keeps the theme
+// written, which the page's may yet fail to replace; one begun after takes
+// the pending theme (PR #62 review, round 5).
+func TestWriteSettingsThemeOrder(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{})
+	defer fc.Close()
+	m := NewModel(fc)
+	m.LoadSync(t.Context())
+	st, err := fc.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Theme = "dark"
+	if err := m.writeThemeSettings(1, st); err != nil {
+		t.Fatal(err)
+	}
+	m.pendThemeSave(3, "light")
+	for _, c := range []struct {
+		seq  uint64
+		want string
+	}{{2, "dark"}, {4, "light"}} {
+		if err := m.writeSettings(c.seq, st); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := fc.Settings(); got.Theme != c.want {
+			t.Errorf("save %d wrote Theme %q, want %q", c.seq, got.Theme, c.want)
+		}
+	}
+}
+
 // Choosing 跟随系统 and saving clears a saved theme: a new window follows
 // the system again (PR #62 review).
 func TestThemeFollowSystemRoundTrip(t *testing.T) {

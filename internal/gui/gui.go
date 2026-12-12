@@ -417,13 +417,15 @@ func (m *Model) isStaleSettings(seq uint64) bool {
 // overwrite what the user saved since.)
 //
 // Its theme is not st's but the saved one, or that of a save of the
-// settings page pending (writeThemeSettings).
+// settings page pending that began before it (writeThemeSettings).
 func (m *Model) writeSettings(seq uint64, st settings.Settings) error {
 	m.settingsWriteMu.Lock()
 	defer m.settingsWriteMu.Unlock()
 	m.themeMu.Lock()
 	st.Theme = m.themeSaved
-	if m.themePendingSeq != 0 {
+	if m.themePendingSeq != 0 && m.themePendingSeq < seq {
+		// Only a save begun after the page's: one queued before it was
+		// asked for without it (PR #62 review).
 		st.Theme = m.themePending
 	}
 	m.themeMu.Unlock()
