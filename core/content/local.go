@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/internal/fsutil"
@@ -14,9 +15,13 @@ import (
 
 const disabledSuffix = ".disabled"
 
-// localRoot uses the install layout but never follows a redirected instance,
-// world or pack directory, even to another directory inside the game root.
-func localRoot(gameRoot, gameDir string, t ProjectType, world string, create bool) (*os.Root, error) {
+// The game scans every directory containing pack.mcmeta under datapacks,
+// including ones with a .disabled suffix. Keep disabled folders outside it.
+const disabledPacks = ".minego-disabled-datapacks"
+
+// localBase opens the install target, or its parent world for data packs
+// so a move between the two folders stays confined to that world.
+func localBase(gameRoot, gameDir string, t ProjectType, world string, create bool) (*os.Root, error) {
 	if _, err := fsutil.Within(gameRoot, gameDir); err != nil {
 		return nil, err
 	}
@@ -28,6 +33,10 @@ func localRoot(gameRoot, gameDir string, t ProjectType, world string, create boo
 	dir, _, err := targetDir(gameDir, base, t, File{}, world)
 	if err != nil {
 		return nil, err
+	}
+	if t == Datapack {
+		dir = filepath.Dir(dir)
+		create = false // Never recreate a missing save.
 	}
 	rel, err := filepath.Rel(gameRoot, dir)
 	if err != nil || !filepath.IsLocal(rel) {
@@ -93,25 +102,98 @@ func checkedRoot(info fs.FileInfo, open func(string) (*os.Root, error), name str
 // LocalDirectory returns the checked directory for the desktop file manager,
 // creating missing content folders on explicit request.
 func LocalDirectory(gameRoot, gameDir string, t ProjectType, world string) (string, error) {
-	root, err := localRoot(gameRoot, gameDir, t, world, true)
+	root, err := localBase(gameRoot, gameDir, t, world, true)
 	if err != nil {
 		return "", err
 	}
 	defer root.Close()
+	if t == Datapack {
+		active, err := childDir(root, "datapacks", true)
+		if err != nil {
+			return "", err
+		}
+		defer active.Close()
+		return active.Name(), nil
+	}
 	return root.Name(), nil
 }
 
-func localEntry(root *os.Root, t ProjectType, name string) (LocalFile, error) {
+type localFolders struct {
+	world, active, hidden *os.Root
+}
+
+func (d localFolders) close() {
+	for _, root := range []*os.Root{d.hidden, d.active, d.world} {
+		if root != nil {
+			root.Close()
+		}
+	}
+}
+
+func openLocalFolders(gameRoot, gameDir string, t ProjectType, world string) (localFolders, error) {
+	root, err := localBase(gameRoot, gameDir, t, world, false)
+	if err != nil || t != Datapack {
+		return localFolders{active: root}, err
+	}
+	d := localFolders{world: root}
+	d.active, err = childDir(root, "datapacks", false)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		d.close()
+		return localFolders{}, fmt.Errorf("content: open datapacks: %w", err)
+	}
+	d.hidden, err = childDir(root, disabledPacks, false)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		d.close()
+		return localFolders{}, fmt.Errorf("content: open %q: %w", disabledPacks, err)
+	}
+	return d, nil
+}
+
+// The API identifies an entry by a single name. Fail closed if a manual
+// move has left the same name in both folders, including a dangling link.
+func (d localFolders) lookup(name string) (*os.Root, fs.FileInfo, error) {
+	if !validName(name) || !filepath.IsLocal(name) {
+		return nil, nil, fmt.Errorf("content: invalid file name %q", name)
+	}
+	var found *os.Root
+	var info fs.FileInfo
+	for _, root := range []*os.Root{d.active, d.hidden} {
+		if root == nil {
+			continue
+		}
+		fi, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if found != nil {
+			return nil, nil, fmt.Errorf("content: duplicate data pack name %q: %w", name, fs.ErrExist)
+		}
+		found, info = root, fi
+	}
+	if found == nil {
+		return nil, nil, fs.ErrNotExist
+	}
+	return found, info, nil
+}
+
+func localEntry(info fs.FileInfo, t ProjectType, name string, hidden bool) (LocalFile, error) {
 	base, disabled := strings.CutSuffix(name, disabledSuffix)
-	if !validName(name) || !validName(base) || !filepath.IsLocal(base) || strings.HasSuffix(base, disabledSuffix) {
+	folder := info.Mode().Type() == fs.ModeDir && t != Mod
+	if hidden && (!folder || !disabled) {
+		return LocalFile{}, fmt.Errorf("content: invalid disabled pack %q", name)
+	}
+	packFolder := folder && t == Datapack
+	if packFolder && !hidden {
+		// Old .disabled directories in datapacks are still game-visible.
+		base, disabled = name, false
+	}
+	if !validName(base) || !filepath.IsLocal(base) || (!packFolder && strings.HasSuffix(base, disabledSuffix)) {
 		return LocalFile{}, fmt.Errorf("content: invalid file name %q", name)
 	}
-	info, err := root.Lstat(name)
-	if err != nil {
-		return LocalFile{}, err
-	}
 	ext := strings.ToLower(filepath.Ext(base))
-	folder := info.Mode().Type() == fs.ModeDir && t != Mod
 	archive := info.Mode().IsRegular() && (ext == ".zip" || t == Mod && ext == ".jar")
 	if folder || archive {
 		return LocalFile{FileName: name, IsDir: info.IsDir(), Size: info.Size(), ModTime: info.ModTime(), Enabled: !disabled}, nil
@@ -125,36 +207,51 @@ func (s *Service) InstalledContent(ctx context.Context, gameRoot, gameDir string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	root, err := localRoot(gameRoot, gameDir, t, world, false)
+	d, err := openLocalFolders(gameRoot, gameDir, t, world)
 	if errors.Is(err, fs.ErrNotExist) {
 		return []LocalFile{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil {
-		return nil, fmt.Errorf("content: list %s: %w", t, err)
-	}
+	defer d.close()
 	var files []LocalFile
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		file, err := localEntry(root, t, entry.Name())
-		if err != nil {
+	for _, root := range []*os.Root{d.active, d.hidden} {
+		if root == nil {
 			continue
 		}
-		readLocalMetadata(root, t, &file)
-		files = append(files, file)
+		entries, err := fs.ReadDir(root.FS(), ".")
+		if err != nil {
+			return nil, fmt.Errorf("content: list %s: %w", t, err)
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			found, info, err := d.lookup(entry.Name())
+			if errors.Is(err, fs.ErrExist) {
+				return nil, err
+			}
+			if err != nil || found != root {
+				continue
+			}
+			file, err := localEntry(info, t, entry.Name(), root == d.hidden)
+			if err != nil {
+				continue
+			}
+			readLocalMetadata(root, t, &file)
+			files = append(files, file)
+		}
+	}
+	if d.hidden != nil {
+		slices.SortFunc(files, func(a, b LocalFile) int { return strings.Compare(a.FileName, b.FileName) })
 	}
 	return files, nil
 }
 
 // SetContentEnabled toggles the .disabled suffix without replacing a sibling.
 func (s *Service) SetContentEnabled(ctx context.Context, gameRoot, gameDir string, t ProjectType, world, name string, enabled bool) error {
-	return s.changeLocal(ctx, gameRoot, gameDir, t, world, name, func(root *os.Root, file LocalFile) error {
+	return s.changeLocal(ctx, gameRoot, gameDir, t, world, name, func(d localFolders, root *os.Root, file LocalFile) error {
 		if file.Enabled == enabled {
 			return nil
 		}
@@ -165,10 +262,27 @@ func (s *Service) SetContentEnabled(ctx context.Context, gameRoot, gameDir strin
 		if !validName(dest) {
 			return fmt.Errorf("content: invalid destination %q", dest)
 		}
-		if _, err := root.Lstat(dest); err == nil {
+		if _, _, err := d.lookup(dest); err == nil {
 			return fmt.Errorf("content: %q: %w", dest, fs.ErrExist)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
+		}
+		if file.IsDir && t == Datapack {
+			from, to := "datapacks", disabledPacks
+			if enabled {
+				from, to = to, from
+			}
+			target, err := childDir(d.world, to, true)
+			if err != nil {
+				return err
+			}
+			defer target.Close()
+			if _, err := target.Lstat(dest); err == nil {
+				return fs.ErrExist
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			return d.world.Rename(filepath.Join(from, name), filepath.Join(to, dest))
 		}
 		if file.IsDir {
 			return root.Rename(name, dest)
@@ -221,7 +335,7 @@ func renameLocalFile(root *os.Root, name, dest string) error {
 // DeleteContent removes one file or unpacked pack. Root.RemoveAll unlinks
 // nested links themselves and never follows them into another directory.
 func (s *Service) DeleteContent(ctx context.Context, gameRoot, gameDir string, t ProjectType, world, name string) error {
-	return s.changeLocal(ctx, gameRoot, gameDir, t, world, name, func(root *os.Root, file LocalFile) error {
+	return s.changeLocal(ctx, gameRoot, gameDir, t, world, name, func(_ localFolders, root *os.Root, file LocalFile) error {
 		if file.IsDir {
 			return root.RemoveAll(name)
 		}
@@ -229,22 +343,26 @@ func (s *Service) DeleteContent(ctx context.Context, gameRoot, gameDir string, t
 	})
 }
 
-func (s *Service) changeLocal(ctx context.Context, gameRoot, gameDir string, t ProjectType, world, name string, change func(*os.Root, LocalFile) error) error {
+func (s *Service) changeLocal(ctx context.Context, gameRoot, gameDir string, t ProjectType, world, name string, change func(localFolders, *os.Root, LocalFile) error) error {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	root, err := localRoot(gameRoot, gameDir, t, world, false)
+	d, err := openLocalFolders(gameRoot, gameDir, t, world)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
-	file, err := localEntry(root, t, name)
+	defer d.close()
+	root, info, err := d.lookup(name)
 	if err != nil {
 		return err
 	}
-	if err := change(root, file); err != nil {
+	file, err := localEntry(info, t, name, root == d.hidden)
+	if err != nil {
+		return err
+	}
+	if err := change(d, root, file); err != nil {
 		return fmt.Errorf("content: %q: %w", name, err)
 	}
 	return nil
