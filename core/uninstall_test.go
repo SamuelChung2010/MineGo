@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/install"
 	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/launch"
@@ -300,4 +301,42 @@ func TestDeleteVersionRestoresOnRecordError(t *testing.T) {
 	if list, err := s.Instances(t.Context()); err != nil || len(list) != 2 {
 		t.Fatalf("instances: %v, %v", list, err)
 	}
+}
+
+// Exercise the real installer, stores, local catalog, task events and
+// launcher together. All downloads go to fake Mojang, Java is a test binary.
+func TestIntegrationDeleteModpackAndLaunchParent(t *testing.T) {
+	e := newE2E(t)
+	e.settings(t)
+	game := e.w.release.ID
+	data := mrpack(t, "isolated-pack", game, nil, []any{}, map[string]string{
+		"overrides/options.txt": "pack settings",
+	})
+	path := writeFile(t, filepath.Join(t.TempDir(), "local.mrpack"), data)
+	if err := waitTask(t, e, e.s, ModpackRequest{Path: path}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	list, err := e.s.Instances(ctx)
+	if err != nil || len(list) != 1 || !list[0].Isolated {
+		t.Fatalf("pack instance: %v, %v", list, err)
+	}
+	id := list[0].VersionID
+	checkGameFile(t, e.root, "versions/"+id+"/options.txt", "pack settings")
+	if err := e.s.tasks.Wait(ctx, e.s.DeleteVersion(game)); err == nil || !strings.Contains(err.Error(), id) {
+		t.Fatalf("expected parent refusal naming %q: %v", id, err)
+	}
+	events := e.runTask(t, e.s.DeleteVersion(id))
+	if end := events[len(events)-1]; end.Kind != event.TaskFinished {
+		t.Fatalf("uninstall: %+v", end)
+	}
+	if list, err := e.s.Instances(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("remaining instances: %v, %v", list, err)
+	}
+	versions, err := e.s.Versions(ctx)
+	if err != nil || len(versions.Installed) != 1 || versions.Installed[0].ID != game {
+		t.Fatalf("catalog: %+v, %v", versions, err)
+	}
+	checkFiles(t, e.root, e.w.release.files(e.plat))
+	e.launch(t)
 }
