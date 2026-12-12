@@ -195,5 +195,8 @@ func TestDeleteVersionStaleRootAndTaskFailure(t *testing.T) {
 	waitUntil(t, tt, "task page", func() bool { return m.page.Peek() == PageDownloads })
 	fc.StepAll()
 	waitUntil(t, tt, "failure reason", func() bool { return tt.HasText("未找到已安装版本 1.12.2") })
+	waitUntil(t, tt, "catalog reconciled after failure", func() bool {
+		return len(m.installedVersions.Peek()) == 2 && m.installedVersions.Peek()[0].ID == "1.21.4"
+	})
 	assertCleanTester(t, tt)
 }

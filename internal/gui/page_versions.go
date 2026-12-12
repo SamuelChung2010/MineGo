@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/meta"
+	"github.com/SamuelChung2010/MineGo/core/task"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -327,17 +329,9 @@ func (m *Model) versionDeleteDialog() func(string) {
 				Disabled(func() bool { return busy.Get() || m.inheritors(id) != "" || notice.Get() != "" }).
 				OnClick(func() {
 					busy.Set(true)
-					// A settings save can finish while the dialog is open.
-					// Verify the displayed root and submit under the same save lock.
 					post := ui.Current().Post
 					go func() {
-						m.settingsWriteMu.Lock()
-						cfg, err := m.api.Settings()
-						ok := err == nil && root != "" && cfg.GameRoot == root
-						if ok && ctx.Err() == nil {
-							m.api.DeleteVersion(id)
-						}
-						m.settingsWriteMu.Unlock()
+						ok := m.submitVersionDelete(ctx, root, id)
 						post(func() {
 							if ctx.Err() != nil {
 								return
@@ -355,4 +349,45 @@ func (m *Model) versionDeleteDialog() func(string) {
 		})
 	})
 	return func(id string) { target.Set(id) }
+}
+
+// A settings save can finish while the dialog is open. Check the displayed
+// root and submit under the same save lock, off the main thread.
+func (m *Model) submitVersionDelete(ctx context.Context, root, id string) bool {
+	m.settingsWriteMu.Lock()
+	defer m.settingsWriteMu.Unlock()
+	cfg, err := m.api.Settings()
+	if err != nil || root == "" || cfg.GameRoot != root || ctx.Err() != nil {
+		return false
+	}
+	// Subscribe before submission: even a very short task can fail after
+	// the rename. Apply refreshes the catalog on success only.
+	sub := m.api.Subscribe(event.SubscribeOptions{Filter: func(e event.Event) bool {
+		return e.ParentID == "" && (e.Kind == event.TaskFinished || e.Kind == event.TaskFailed || e.Kind == event.TaskCancelled)
+	}})
+	tid := m.api.DeleteVersion(id)
+	go m.refreshOnDeleteFailure(m.baseContext(), sub, tid)
+	return true
+}
+
+func (m *Model) refreshOnDeleteFailure(ctx context.Context, sub event.Subscription, id task.ID) {
+	defer sub.Close()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case batch, ok := <-sub.C():
+			if !ok {
+				return
+			}
+			for _, e := range batch {
+				if e.TaskID == string(id) {
+					if e.Kind == event.TaskFailed {
+						m.Post(m.refreshVersionsAndInstancesAsync)
+					}
+					return
+				}
+			}
+		}
+	}
 }
