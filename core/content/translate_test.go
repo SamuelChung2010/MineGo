@@ -234,6 +234,13 @@ func TestSearchTranslateFailuresFallbackToOriginal(t *testing.T) {
 
 			s := f.service("")
 			s.translator.timeout = 40 * time.Millisecond
+			now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+			var clockMu sync.Mutex
+			s.translator.now = func() time.Time {
+				clockMu.Lock()
+				defer clockMu.Unlock()
+				return now
+			}
 
 			var (
 				logMu sync.Mutex
@@ -272,7 +279,22 @@ func TestSearchTranslateFailuresFallbackToOriginal(t *testing.T) {
 				t.Error("expected translation failure to be logged")
 			}
 
-			// Transient failures must not be cached: after recovery, the next Search succeeds.
+			// Immediately after failure (within cooldown), a repeated Search skips
+			// translation requests so searches do not stall repeatedly.
+			mrBefore := f.count(mrTranslate)
+			cfBefore := f.count(cfTranslate)
+			if _, err := s.Search(context.Background(), Query{Type: Mod}); err != nil {
+				t.Fatalf("cooldown Search failed: %v", err)
+			}
+			if f.count(mrTranslate) != mrBefore || f.count(cfTranslate) != cfBefore {
+				t.Errorf("cooldown did not skip requests: mr=%d->%d cf=%d->%d", mrBefore, f.count(mrTranslate), cfBefore, f.count(cfTranslate))
+			}
+
+			// Transient failures must not be cached: after cooldown expires and
+			// the server recovers, the next Search fetches translations again.
+			clockMu.Lock()
+			now = now.Add(s.translator.cooldown + time.Second)
+			clockMu.Unlock()
 			f.json(mrTranslate, `[{"project_id":"AANobbMI","translated":"钠渲染引擎"}]`)
 			f.json(cfTranslate, `[{"modid":238222,"translated":"物品管理器"}]`)
 			res2, err := s.Search(context.Background(), Query{Type: Mod})
@@ -411,3 +433,132 @@ func TestTranslateDoesNotOverrideClientUserAgent(t *testing.T) {
 type roundTripFuncTest func(*http.Request) (*http.Response, error)
 
 func (f roundTripFuncTest) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSearchTranslateEmptyCacheExpires(t *testing.T) {
+	f := searchFake(t)
+	var (
+		mu       sync.Mutex
+		mrBodies []mrTranslateRequest
+		respBody = `[{"project_id":"AANobbMI","translated":"钠渲染引擎"}]`
+	)
+	f.handle(mrTranslate, func(w http.ResponseWriter, r *http.Request) {
+		var req mrTranslateRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		mrBodies = append(mrBodies, req)
+		body := respBody
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(body))
+	})
+
+	s := f.service("")
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	s.translator.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+
+	// First search: AANobbMI translated, PtjYWJkn missing (cached with emptyTTL).
+	res1, err := s.Search(context.Background(), Query{Type: Mod, Source: Modrinth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res1.Projects[0].SummaryZH != "钠渲染引擎" || res1.Projects[1].SummaryZH != "" {
+		t.Fatalf("first search summaries = %q, %q", res1.Projects[0].SummaryZH, res1.Projects[1].SummaryZH)
+	}
+
+	// Before emptyTTL expires: 0 requests.
+	clockMu.Lock()
+	now = now.Add(s.translator.emptyTTL - time.Second)
+	clockMu.Unlock()
+	if _, err := s.Search(context.Background(), Query{Type: Mod, Source: Modrinth}); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(mrTranslate) != 1 {
+		t.Fatalf("before emptyTTL expiry: count = %d, want 1", f.count(mrTranslate))
+	}
+
+	// After emptyTTL expires: only PtjYWJkn is re-requested; AANobbMI stays cached.
+	mu.Lock()
+	respBody = `[{"project_id":"PtjYWJkn","translated":"钠的扩展功能模组"}]`
+	mu.Unlock()
+	clockMu.Lock()
+	now = now.Add(2 * time.Second)
+	clockMu.Unlock()
+
+	res3, err := s.Search(context.Background(), Query{Type: Mod, Source: Modrinth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.count(mrTranslate) != 2 {
+		t.Fatalf("after emptyTTL expiry: count = %d, want 2", f.count(mrTranslate))
+	}
+	mu.Lock()
+	lastReq := mrBodies[len(mrBodies)-1]
+	mu.Unlock()
+	if !slices.Equal(lastReq.ProjectIDs, []string{"PtjYWJkn"}) {
+		t.Errorf("re-requested IDs = %v, want [PtjYWJkn]", lastReq.ProjectIDs)
+	}
+	if res3.Projects[0].SummaryZH != "钠渲染引擎" || res3.Projects[1].SummaryZH != "钠的扩展功能模组" {
+		t.Errorf("after expiry summaries = %q, %q", res3.Projects[0].SummaryZH, res3.Projects[1].SummaryZH)
+	}
+}
+
+func TestDeriveTranslateBase(t *testing.T) {
+	cases := []struct {
+		name    string
+		mrBases []string
+		cfBase  string
+		want    string
+	}{
+		{
+			name:    "default MCIM",
+			mrBases: []string{ModrinthMCIMAPI, ModrinthOfficialAPI},
+			cfBase:  CurseForgeMCIMAPI,
+			want:    TranslateMCIMAPI,
+		},
+		{
+			name:    "local httptest MCIM",
+			mrBases: []string{"http://127.0.0.1:12345/modrinth/v2"},
+			cfBase:  "http://127.0.0.1:12345/curseforge/v1",
+			want:    "http://127.0.0.1:12345/translate",
+		},
+		{
+			name:    "official non-MCIM disables translation by default",
+			mrBases: []string{ModrinthOfficialAPI},
+			cfBase:  "https://api.curseforge.com/v1",
+			want:    "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := deriveTranslateBase(tc.mrBases, tc.cfBase); got != tc.want {
+				t.Errorf("deriveTranslateBase(%v, %q) = %q, want %q", tc.mrBases, tc.cfBase, got, tc.want)
+			}
+		})
+	}
+
+	// Verify a Service configured with non-MCIM roots sends 0 translate requests.
+	f := newFake(t)
+	f.file("/v2/search", "modrinth-search.json")
+	s, err := New(Config{
+		HTTP:          f.srv.Client(),
+		ModrinthAPI:   []string{f.srv.URL + "/v2"},
+		CurseForgeAPI: f.srv.URL + "/v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Search(context.Background(), Query{Type: Mod, Source: Modrinth}); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(mrTranslate) != 0 || f.count(cfTranslate) != 0 {
+		t.Errorf("non-MCIM roots sent translate requests: mr=%d cf=%d", f.count(mrTranslate), f.count(cfTranslate))
+	}
+}

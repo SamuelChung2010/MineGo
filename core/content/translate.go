@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,7 +21,13 @@ const TranslateMCIMAPI = "https://mod.mcimirror.top/translate"
 const (
 	// defaultTranslateTimeout bounds each batch translation lookup so a slow
 	// translation service never stalls Search.
-	defaultTranslateTimeout = 3 * time.Second
+	defaultTranslateTimeout = 1500 * time.Millisecond
+	// defaultTranslateCooldown pauses translation requests to a source after a
+	// failure so repeated searches/paging do not repeatedly stall.
+	defaultTranslateCooldown = 2 * time.Minute
+	// defaultEmptyTranslateTTL bounds how long a confirmed missing/empty
+	// translation is cached so newly translated projects can be picked up later.
+	defaultEmptyTranslateTTL = 10 * time.Minute
 	// maxCachedTranslations bounds the in-memory translation cache per Service.
 	maxCachedTranslations = 2048
 )
@@ -30,6 +35,11 @@ const (
 type translateKey struct {
 	source Source
 	id     string
+}
+
+type translateCacheEntry struct {
+	summaryZH string
+	expiresAt time.Time // zero means no expiry (non-empty translation)
 }
 
 type mrTranslateRequest struct {
@@ -53,28 +63,37 @@ type cfTranslateItem struct {
 // summaryTranslator fetches and caches Chinese project summary translations
 // from MCIM for one Service instance. It is safe for concurrent use.
 type summaryTranslator struct {
-	http    *http.Client
-	base    string
-	timeout time.Duration
-	logf    func(format string, args ...any)
+	http     *http.Client
+	base     string
+	timeout  time.Duration
+	cooldown time.Duration
+	emptyTTL time.Duration
+	now      func() time.Time
+	logf     func(format string, args ...any)
 
-	mu    sync.Mutex
-	cache map[translateKey]string
+	mu            sync.Mutex
+	cache         map[translateKey]translateCacheEntry
+	cooldownUntil map[Source]time.Time
 }
 
 func newSummaryTranslator(httpClient *http.Client, base string) *summaryTranslator {
 	return &summaryTranslator{
-		http:    httpClient,
-		base:    strings.TrimRight(base, "/"),
-		timeout: defaultTranslateTimeout,
-		logf:    log.Printf,
-		cache:   make(map[translateKey]string),
+		http:          httpClient,
+		base:          strings.TrimRight(base, "/"),
+		timeout:       defaultTranslateTimeout,
+		cooldown:      defaultTranslateCooldown,
+		emptyTTL:      defaultEmptyTranslateTTL,
+		now:           time.Now,
+		logf:          log.Printf,
+		cache:         make(map[translateKey]translateCacheEntry),
+		cooldownUntil: make(map[Source]time.Time),
 	}
 }
 
-// deriveTranslateBase derives the MCIM translation root from the configured
-// CurseForge/Modrinth MCIM roots so tests pointing at an httptest server never
-// touch the public network.
+// deriveTranslateBase derives the MCIM translation root from MCIM-shaped
+// CurseForge (/curseforge/v1) or Modrinth (/modrinth/v2) API roots. Custom
+// non-MCIM roots return "" (disabling translation unless Config.TranslateAPI
+// is explicitly set).
 func deriveTranslateBase(mrBases []string, cfBase string) string {
 	cf := strings.TrimRight(cfBase, "/")
 	if prefix, ok := strings.CutSuffix(cf, "/curseforge/v1"); ok && prefix != "" {
@@ -86,10 +105,14 @@ func deriveTranslateBase(mrBases []string, cfBase string) string {
 			return prefix + "/translate"
 		}
 	}
-	if u, err := url.Parse(cf); err == nil && u.Scheme != "" && u.Host != "" {
-		return u.Scheme + "://" + u.Host + "/translate"
+	return ""
+}
+
+func (t *summaryTranslator) nowTime() time.Time {
+	if t.now != nil {
+		return t.now()
 	}
-	return TranslateMCIMAPI
+	return time.Now()
 }
 
 // fill populates SummaryZH on projects in place using MCIM's batch translation
@@ -103,27 +126,34 @@ func (t *summaryTranslator) fill(ctx context.Context, projects []Project) {
 	var mrIDs, cfIDs []string
 	mrSeen := make(map[string]struct{})
 	cfSeen := make(map[string]struct{})
+	now := t.nowTime()
 
 	t.mu.Lock()
+	mrCool := now.Before(t.cooldownUntil[Modrinth])
+	cfCool := now.Before(t.cooldownUntil[CurseForge])
 	for i := range projects {
 		p := &projects[i]
 		if p.ID == "" {
 			continue
 		}
-		if zh, ok := t.cache[translateKey{source: p.Source, id: p.ID}]; ok {
-			p.SummaryZH = zh
+		if entry, ok := t.cache[translateKey{source: p.Source, id: p.ID}]; ok && (entry.expiresAt.IsZero() || now.Before(entry.expiresAt)) {
+			p.SummaryZH = entry.summaryZH
 			continue
 		}
 		switch p.Source {
 		case Modrinth:
-			if _, dup := mrSeen[p.ID]; !dup {
-				mrSeen[p.ID] = struct{}{}
-				mrIDs = append(mrIDs, p.ID)
+			if !mrCool {
+				if _, dup := mrSeen[p.ID]; !dup {
+					mrSeen[p.ID] = struct{}{}
+					mrIDs = append(mrIDs, p.ID)
+				}
 			}
 		case CurseForge:
-			if _, dup := cfSeen[p.ID]; !dup {
-				cfSeen[p.ID] = struct{}{}
-				cfIDs = append(cfIDs, p.ID)
+			if !cfCool {
+				if _, dup := cfSeen[p.ID]; !dup {
+					cfSeen[p.ID] = struct{}{}
+					cfIDs = append(cfIDs, p.ID)
+				}
 			}
 		}
 	}
@@ -150,6 +180,7 @@ func (t *summaryTranslator) fill(ctx context.Context, projects []Project) {
 			got, err := t.fetchModrinth(tctx, mrIDs)
 			if err != nil {
 				t.logError(Modrinth, err)
+				t.recordFailure(Modrinth)
 				return
 			}
 			t.storeCache(Modrinth, mrIDs, got)
@@ -165,6 +196,7 @@ func (t *summaryTranslator) fill(ctx context.Context, projects []Project) {
 			got, err := t.fetchCurseForge(tctx, modIDs)
 			if err != nil {
 				t.logError(CurseForge, err)
+				t.recordFailure(CurseForge)
 				return
 			}
 			t.storeCache(CurseForge, validIDs, got)
@@ -244,14 +276,31 @@ func parseCurseForgeModIDs(ids []string) ([]string, []int64) {
 }
 
 func (t *summaryTranslator) storeCache(source Source, reqIDs []string, got map[string]string) {
+	now := t.nowTime()
+	emptyTTL := t.emptyTTL
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.cache)+len(reqIDs) > maxCachedTranslations {
 		clear(t.cache)
 	}
 	for _, id := range reqIDs {
-		t.cache[translateKey{source: source, id: id}] = got[id]
+		key := translateKey{source: source, id: id}
+		if zh := got[id]; zh != "" {
+			t.cache[key] = translateCacheEntry{summaryZH: zh}
+		} else if emptyTTL > 0 {
+			t.cache[key] = translateCacheEntry{expiresAt: now.Add(emptyTTL)}
+		}
 	}
+}
+
+func (t *summaryTranslator) recordFailure(source Source) {
+	if t.cooldown <= 0 {
+		return
+	}
+	until := t.nowTime().Add(t.cooldown)
+	t.mu.Lock()
+	t.cooldownUntil[source] = until
+	t.mu.Unlock()
 }
 
 func (t *summaryTranslator) logError(source Source, err error) {

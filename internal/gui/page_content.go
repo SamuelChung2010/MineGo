@@ -1053,9 +1053,13 @@ func (m *Model) contentProjectRow(t content.ProjectType, categoryMap *ui.Memo[ma
 
 				// Summary (single-line truncated), preferring MCIM Chinese translation.
 				if summary, translated := projectSummaryText(proj, false); summary != "" {
-					ui.Text(summary).Style(mutedStyle, s.FontSize(13), s.SingleLine(true))
 					if translated {
-						ui.Text("简介译文：MCIM").Style(captionStyle, s.FontSize(11))
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Text(summary).Style(mutedStyle, s.FontSize(13), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+							ui.Text("简介译文：MCIM").Style(captionStyle, s.FontSize(11), s.NoShrink(true))
+						})
+					} else {
+						ui.Text(summary).Style(mutedStyle, s.FontSize(13), s.SingleLine(true))
 					}
 				}
 
