@@ -390,11 +390,37 @@ type fakeProject struct {
 	noURL bool     // the author does not allow third-party downloads
 }
 
+// demoSummaryTranslations supplies realistic English original summaries and
+// MCIM-style Chinese translations for selected demo projects so GUI tests and
+// demo runs exercise both translated and untranslated items.
+var demoSummaryTranslations = map[string]struct{ summary, summaryZH string }{
+	"sodium": {
+		summary:   "A high-performance rendering engine replacement for Minecraft, which greatly improves frame rates and reduces micro-stutter.",
+		summaryZH: "适用于 Minecraft 的高性能渲染引擎替换模组，大幅提高帧率并减少微卡顿。",
+	},
+	"jei": {
+		summary:   "View Items and Recipes",
+		summaryZH: "查看物品与合成配方",
+	},
+	"create": {
+		summary:   "Building Tools and Aesthetic Technology",
+		summaryZH: "用齿轮、传送带与动力装置建造自动化工厂",
+	},
+	"fabulously-optimized": {
+		summary:   "A simple Minecraft modpack focusing on performance and graphics enhancements.",
+		summaryZH: "开箱即用的性能优化整合包，玩法与原版一致",
+	},
+}
+
 func (p *fakeProject) clone() content.Project {
 	cp := p.Project
 	cp.Categories = slices.Clone(p.Categories)
 	cp.Loaders = slices.Clone(p.Loaders)
 	cp.GameVersions = slices.Clone(p.GameVersions)
+	if tr, ok := demoSummaryTranslations[cp.Slug]; ok {
+		cp.Summary = tr.summary
+		cp.SummaryZH = tr.summaryZH
+	}
 	return cp
 }
 

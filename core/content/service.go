@@ -34,6 +34,9 @@ type Config struct {
 	ModrinthAPI []string
 	// CurseForgeAPI is the CurseForge API v1 root. Default: MCIM.
 	CurseForgeAPI string
+	// TranslateAPI is MCIM's summary translation API root. Default: derived
+	// from CurseForgeAPI / ModrinthAPI (https://mod.mcimirror.top/translate).
+	TranslateAPI string
 	// Files routes file and icon URLs to mirrors. Default: netx.MCIM.
 	Files netx.Mirror
 	// MaxIconBytes bounds one icon (default 1 MiB); MaxIconCacheBytes
@@ -46,6 +49,7 @@ type Config struct {
 type Service struct {
 	modrinth   *modrinthClient
 	curseforge *curseForgeClient
+	translator *summaryTranslator
 	downloads  download.Engine
 	files      netx.Mirror
 	icons      *iconCache
@@ -100,9 +104,14 @@ func New(cfg Config) (*Service, error) {
 	if icons.maxAll <= 0 {
 		icons.maxAll = 64 << 20
 	}
+	translateBase := strings.TrimRight(cfg.TranslateAPI, "/")
+	if translateBase == "" {
+		translateBase = deriveTranslateBase(mrBases, cfBase)
+	}
 	return &Service{
 		modrinth:   &modrinthClient{http: cfg.HTTP, bases: trimBases(mrBases)},
 		curseforge: &curseForgeClient{http: cfg.HTTP, base: strings.TrimRight(cfBase, "/")},
+		translator: newSummaryTranslator(cfg.HTTP, translateBase),
 		downloads:  cfg.Downloads,
 		files:      files,
 		icons:      icons,
@@ -187,6 +196,7 @@ func (s *Service) Search(ctx context.Context, q Query) (*SearchResult, error) {
 		return nil, errors.Join(errs...)
 	}
 	merge(res, ok, q.Sort)
+	s.translator.fill(ctx, res.Projects)
 	return res, nil
 }
 

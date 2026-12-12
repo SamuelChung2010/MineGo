@@ -145,7 +145,10 @@ type Project struct {
 	Title   string `json:"title"`
 	TitleZh string `json:"titleZh,omitempty"`
 	Summary string `json:"summary"`
-	Author  string `json:"author"`
+	// SummaryZH is the Chinese translation of Summary from MCIM when
+	// available; empty otherwise.
+	SummaryZH string `json:"summaryZh,omitempty"`
+	Author    string `json:"author"`
 	// IconURL is fetched through core.API's Image; empty when the project
 	// has no icon.
 	IconURL string `json:"iconUrl,omitempty"`
