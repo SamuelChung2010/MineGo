@@ -1051,9 +1051,12 @@ func (m *Model) contentProjectRow(t content.ProjectType, categoryMap *ui.Memo[ma
 					ui.Badge(proj.Source.Name()).Style(badgeMutedStyle)
 				})
 
-				// Summary (single-line truncated).
-				if proj.Summary != "" {
-					ui.Text(proj.Summary).Style(mutedStyle, s.FontSize(13), s.SingleLine(true))
+				// Summary (single-line truncated), preferring MCIM Chinese translation.
+				if summary, translated := projectSummaryText(proj, false); summary != "" {
+					ui.Text(summary).Style(mutedStyle, s.FontSize(13), s.SingleLine(true))
+					if translated {
+						ui.Text("简介译文：MCIM").Style(captionStyle, s.FontSize(11))
+					}
 				}
 
 				// Tags, loaders, game version range, downloads, updated time.
@@ -1085,6 +1088,21 @@ func (m *Model) contentProjectRow(t content.ProjectType, categoryMap *ui.Memo[ma
 
 func projectListKey(p content.Project) string {
 	return string(p.Source) + "/" + p.ID
+}
+
+// projectSummaryText returns the summary to display and whether it is the MCIM
+// Chinese translation.
+func projectSummaryText(p content.Project, showOriginal bool) (string, bool) {
+	if !showOriginal && p.SummaryZH != "" {
+		return p.SummaryZH, true
+	}
+	if p.Summary != "" {
+		return p.Summary, false
+	}
+	if p.SummaryZH != "" {
+		return p.SummaryZH, true
+	}
+	return "", false
 }
 
 func projectRowLabel(p content.Project) string {

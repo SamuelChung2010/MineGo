@@ -1076,3 +1076,169 @@ func TestCommunityDetailTargetInstanceSyncsWhenInstancesLoadLate(t *testing.T) {
 
 	assertCleanTester(t, tt)
 }
+
+func TestCommunitySummaryTranslationListAndDetailToggle(t *testing.T) {
+	_, _, _, tt := newContentTestHarness(t, fakecore.Options{})
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+
+	// List shows MCIM Chinese translation for Sodium (Modrinth) and JEI (CurseForge)
+	// along with "简介译文：MCIM", while hiding their English originals.
+	const (
+		sodiumZH = "适用于 Minecraft 的高性能渲染引擎替换模组，大幅提高帧率并减少微卡顿。"
+		sodiumEN = "A high-performance rendering engine replacement for Minecraft, which greatly improves frame rates and reduces micro-stutter."
+		jeiZH    = "查看物品与合成配方"
+		jeiEN    = "View Items and Recipes"
+	)
+	waitUntil(t, tt, "translated summaries visible in list", func() bool {
+		return tt.HasText(sodiumZH) && tt.HasText(jeiZH) && tt.HasText("简介译文：MCIM")
+	})
+	if tt.HasText(sodiumEN) || tt.HasText(jeiEN) {
+		t.Fatalf("list showed original English summary instead of SummaryZH")
+	}
+
+	// Open Sodium detail page: shows Chinese summary + attribution + "显示原文" switch.
+	if err := tt.Click("钠 Sodium"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "sodium detail shows translated summary", func() bool {
+		return tt.HasText(sodiumZH) && tt.HasText("简介译文：MCIM")
+	})
+	if tt.HasText(sodiumEN) {
+		t.Fatalf("detail showed original English summary before toggling")
+	}
+
+	// Toggle "显示原文" on -> shows original English summary and hides MCIM translation caption.
+	if err := tt.Click("显示原文"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "detail switched to original summary", func() bool {
+		return tt.HasText(sodiumEN) && !tt.HasText(sodiumZH) && !tt.HasText("简介译文：MCIM")
+	})
+
+	// Toggle "显示原文" off -> returns to Chinese translation and attribution.
+	if err := tt.Click("显示原文"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "detail switched back to translated summary", func() bool {
+		return tt.HasText(sodiumZH) && !tt.HasText(sodiumEN) && tt.HasText("简介译文：MCIM")
+	})
+
+	// Return to list and open an untranslated mod (Iris Shaders): no attribution, no toggle.
+	if err := tt.Click("返回列表"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "back on mod list", func() bool {
+		return tt.HasText("鸢尾花光影")
+	})
+	if err := tt.Click("鸢尾花光影 Iris Shaders"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "iris detail loaded", func() bool {
+		return tt.HasText("与 Sodium 兼容的光影加载器")
+	})
+	if tt.HasText("简介译文：MCIM") {
+		t.Errorf("untranslated project detail unexpectedly showed MCIM translation attribution")
+	}
+	if _, ok := tt.Find("显示原文"); ok {
+		t.Errorf("untranslated project detail unexpectedly showed 显示原文 switch")
+	}
+
+	assertCleanTester(t, tt)
+}
+
+func TestCommunityPagesWiredToRealCoreWithSummaryTranslation(t *testing.T) {
+	tmp := t.TempDir()
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			u := req.URL.String()
+			switch {
+			case strings.Contains(u, "/modrinth/v2/search") || strings.Contains(u, "api.modrinth.com/v2/search"):
+				body := `{"hits":[{"project_id":"AANobbMI","project_type":"mod","slug":"sodium","author":"jellysquid3","title":"Sodium","description":"High-performance rendering engine","categories":["fabric","optimization"],"versions":["1.21.4"],"downloads":262699935,"date_created":"2021-01-03T00:53:34Z","date_modified":"2026-12-08T17:00:43Z"}],"offset":0,"limit":20,"total_hits":1}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			case strings.Contains(u, "/curseforge/v1/mods/search"):
+				body := `{"data":[{"id":238222,"gameId":432,"name":"Just Enough Items (JEI)","slug":"jei","links":{"websiteUrl":"https://www.curseforge.com/minecraft/mc-mods/jei"},"summary":"View Items and Recipes","downloadCount":656209967,"categories":[{"id":423,"name":"Map and Information"}],"classId":6,"authors":[{"id":1,"name":"mezz"}],"latestFilesIndexes":[{"gameVersion":"1.21.4","fileId":1,"filename":"jei.jar","releaseType":1,"modLoader":4}],"dateCreated":"2015-11-28T21:24:50Z","dateModified":"2026-12-09T15:04:03Z","allowModDistribution":true}],"pagination":{"index":0,"pageSize":20,"resultCount":1,"totalCount":1}}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			case strings.Contains(u, "/translate/modrinth"):
+				body := `[{"project_id":"AANobbMI","translated":"高性能 Minecraft 渲染引擎","original":"High-performance rendering engine"}]`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			case strings.Contains(u, "/translate/curseforge"):
+				body := `[{"modid":238222,"translated":"查看物品与合成配方（JEI）","original":"View Items and Recipes"}]`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("not found")),
+				}, nil
+			}
+		}),
+	}
+
+	api, err := core.New(core.Deps{
+		Platform: platform.Current(),
+		Paths: core.Paths{
+			Data:  filepath.Join(tmp, "data"),
+			Cache: filepath.Join(tmp, "cache"),
+		},
+		HTTP:            client,
+		LauncherVersion: "0.1.0-test",
+	})
+	if err != nil {
+		t.Fatalf("core.New: %v", err)
+	}
+
+	m := NewModel(api)
+	m.nowFn = func() time.Time { return time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC) }
+
+	tt := ui.NewTester(m.View, 1080, 720)
+	t.Cleanup(tt.Close)
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Mod"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "real core translated summaries visible in list", func() bool {
+		return tt.HasText("高性能 Minecraft 渲染引擎") &&
+			tt.HasText("查看物品与合成配方（JEI）") &&
+			tt.HasText("简介译文：MCIM")
+	})
+
+	if err := tt.Click("Just Enough Items (JEI)"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "JEI detail shows Chinese summary", func() bool {
+		return tt.HasText("查看物品与合成配方（JEI）") && tt.HasText("简介译文：MCIM")
+	})
+	if err := tt.Click("显示原文"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "JEI detail toggled to original English summary", func() bool {
+		return tt.HasText("View Items and Recipes") && !tt.HasText("查看物品与合成配方（JEI）") && !tt.HasText("简介译文：MCIM")
+	})
+
+	assertCleanTester(t, tt)
+}

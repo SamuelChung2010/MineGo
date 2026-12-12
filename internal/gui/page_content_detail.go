@@ -590,8 +590,28 @@ func (m *Model) contentDetailPage(t content.ProjectType, p content.Project) {
 					}
 				})
 
-				if proj.Summary != "" {
-					ui.Text(proj.Summary).Style(mutedStyle)
+				if proj.SummaryZH != "" || proj.Summary != "" {
+					if proj.SummaryZH == "" {
+						ui.Text(proj.Summary).Style(mutedStyle)
+					} else {
+						showOriginal := ui.NewSignal(false)
+						canToggleOriginal := proj.Summary != "" && proj.SummaryZH != proj.Summary
+						ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+							ui.Text(func() string {
+								summary, _ := projectSummaryText(proj, showOriginal.Get())
+								return summary
+							}).Style(mutedStyle)
+
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
+								ui.Show(func() bool { return !showOriginal.Get() }, func() {
+									ui.Text("简介译文：MCIM").Style(captionStyle)
+								})
+								if canToggleOriginal {
+									ui.Switch(showOriginal, "显示原文").Label("显示原文")
+								}
+							})
+						})
+					}
 				}
 
 				if len(proj.Categories) > 0 || len(proj.Loaders) > 0 {
