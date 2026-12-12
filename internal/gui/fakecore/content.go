@@ -232,7 +232,7 @@ func (f *FakeCore) Worlds(ctx context.Context, instanceID string) ([]string, err
 // InstallContent starts a simulated install of req.File. It fails its task
 // at the first step for what Core checks up front (unknown instance, a
 // modpack or unknown type, a data pack without a known world, a file without
-// a download URL) and partway for Options.FailFiles. InstalledContent lists
+// a download URL) and partway for Options.FailFiles. InstallHistory lists
 // the installs that succeeded.
 func (f *FakeCore) InstallContent(req core.ContentRequest) task.ID {
 	return f.startScript("content", "安装 "+cmp.Or(req.File.DisplayName, req.File.FileName), f.contentScript(req))
@@ -273,12 +273,13 @@ func (f *FakeCore) contentScript(req core.ContentRequest) []scriptStep {
 	rec.File = cloneFile(req.File)
 	return downloadScript(items, max(req.File.Size, 1)*int64(items), 0, f.failFiles[req.File.ID], func() {
 		f.installed = append(f.installed, rec)
+		f.recordLocalLocked(rec)
 	})
 }
 
-// InstalledContent returns the requests of the InstallContent tasks that
+// InstallHistory returns the requests of the InstallContent tasks that
 // succeeded, in order.
-func (f *FakeCore) InstalledContent() []core.ContentRequest {
+func (f *FakeCore) InstallHistory() []core.ContentRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]core.ContentRequest, len(f.installed))

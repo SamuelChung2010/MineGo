@@ -64,7 +64,14 @@ func (m *Model) homePage() {
 		ui.Row().Style(s.Gap(20), s.Wrap(true), s.Align(s.Start)).Children(func() {
 			// Instance picker bound directly to instance.ID via ui.SelectBase.
 			ui.Column().Style(s.Grow(1), s.MinWidth(240), s.Gap(6)).Children(func() {
-				ui.Text("游戏实例").Style(cardTitleStyle)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text("游戏实例").Style(cardTitleStyle)
+					ui.Show(hasInstances, func() {
+						ui.Button("管理内容").Disabled(m.creatingInstance).OnClick(func() {
+							m.SetPage(PageInstanceContent)
+						})
+					})
+				})
 
 				ui.Show(hasInstances, func() {
 					sel := ui.SelectBase(m.selectedInstanceID)

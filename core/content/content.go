@@ -247,6 +247,21 @@ const (
 	Alpha   Channel = "alpha"
 )
 
+// LocalFile is an installed file or unpacked pack. FileName includes the
+// .disabled suffix when disabled. Size and ModTime come from the directory
+// entry. Metadata and encoded icon bytes are optional.
+type LocalFile struct {
+	FileName string    `json:"fileName"`
+	IsDir    bool      `json:"isDir"`
+	Size     int64     `json:"size"`
+	ModTime  time.Time `json:"modTime"`
+	Enabled  bool      `json:"enabled"`
+	Name     string    `json:"name,omitempty"`
+	Version  string    `json:"version,omitempty"`
+	Author   string    `json:"author,omitempty"`
+	Icon     []byte    `json:"icon,omitempty"`
+}
+
 // File is one downloadable file of a project: a Modrinth version's primary
 // file or a CurseForge file.
 type File struct {

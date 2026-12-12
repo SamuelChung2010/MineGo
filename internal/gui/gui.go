@@ -40,10 +40,11 @@ import (
 
 // Page IDs, the sidebar's item IDs.
 const (
-	PageHome      = "home"
-	PageVersions  = "versions"
-	PageDownloads = "downloads"
-	PageSettings  = "settings"
+	PageHome            = "home"
+	PageInstanceContent = "instance-content"
+	PageVersions        = "versions"
+	PageDownloads       = "downloads"
+	PageSettings        = "settings"
 )
 
 // Download sub-page IDs (left navigation inside the download page, task #52).
@@ -1427,6 +1428,8 @@ func (m *Model) View() {
 					ui.ScrollView().Style(contentScrollStyle).Children(func() {
 						ui.Column().Style(pageContainerStyle).Children(func() {
 							switch p {
+							case PageInstanceContent:
+								m.instanceContentPage()
 							case PageDownloads:
 								m.downloadsPage()
 							case PageSettings:

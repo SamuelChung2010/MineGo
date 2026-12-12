@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"image/png"
+	"io/fs"
 	"slices"
 	"testing"
 	"time"
@@ -681,9 +682,37 @@ func TestWorldsAndInstallContent(t *testing.T) {
 	if info := stepToEnd(t, fc, fc.InstallContent(pack)); info.State != task.Succeeded {
 		t.Fatalf("data pack install = %+v", info)
 	}
-	got := fc.InstalledContent()
+	got := fc.InstallHistory()
 	if len(got) != 2 || got[0].File.ID != "f1" || got[1].World != worlds[0] {
-		t.Errorf("InstalledContent = %+v", got)
+		t.Errorf("InstallHistory = %+v", got)
+	}
+}
+
+func TestLocalContentSharedFolder(t *testing.T) {
+	fc := newManual(t, Options{InitialInstances: []instance.Instance{
+		{ID: "one", VersionID: "1"},
+		{ID: "two", VersionID: "2"},
+		{ID: "three", VersionID: "3", Isolated: true},
+	}})
+	ctx := t.Context()
+	req := core.ContentRequest{InstanceID: "one", Type: content.Mod, File: content.File{FileName: "a.jar", URL: "demo"}}
+	stepToEnd(t, fc, fc.InstallContent(req))
+	if err := fc.SetContentEnabled(ctx, "two", content.Mod, "", "a.jar", false); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := fc.InstalledContent(ctx, "three", content.Mod, ""); err != nil || len(files) != 0 {
+		t.Fatalf("isolated files = %+v, %v", files, err)
+	}
+	stepToEnd(t, fc, fc.InstallContent(req))
+	if !errors.Is(fc.SetContentEnabled(ctx, "one", content.Mod, "", "a.jar.disabled", true), fs.ErrExist) {
+		t.Fatal("expected conflict")
+	}
+	if err := fc.DeleteContent(ctx, "one", content.Mod, "", "a.jar"); err != nil {
+		t.Fatal(err)
+	}
+	files, err := fc.InstalledContent(ctx, "two", content.Mod, "")
+	if err != nil || len(files) != 1 || files[0].Enabled || files[0].FileName != "a.jar.disabled" {
+		t.Fatalf("shared files = %+v, %v", files, err)
 	}
 }
 

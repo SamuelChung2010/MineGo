@@ -419,6 +419,30 @@ func (s *service) Worlds(ctx context.Context, instanceID string) ([]string, erro
 	return content.Worlds(dir)
 }
 
+func (s *service) InstalledContent(ctx context.Context, id string, t content.ProjectType, world string) ([]content.LocalFile, error) {
+	root, _, dir, err := s.instanceDir(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.contents.InstalledContent(ctx, root, dir, t, world)
+}
+
+func (s *service) SetContentEnabled(ctx context.Context, id string, t content.ProjectType, world, name string, enabled bool) error {
+	root, _, dir, err := s.instanceDir(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.contents.SetContentEnabled(ctx, root, dir, t, world, name, enabled)
+}
+
+func (s *service) DeleteContent(ctx context.Context, id string, t content.ProjectType, world, name string) error {
+	root, _, dir, err := s.instanceDir(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.contents.DeleteContent(ctx, root, dir, t, world, name)
+}
+
 func (s *service) SearchContent(ctx context.Context, q content.Query) (*content.SearchResult, error) {
 	return s.contents.Search(ctx, q)
 }
