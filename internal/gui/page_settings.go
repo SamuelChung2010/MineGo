@@ -173,23 +173,6 @@ func (m *Model) reloadSettings() {
 	}
 }
 
-// beginThemeSave records the theme a save of this page (settings
-// operation seq) is writing: launching meanwhile writes it too, rather than
-// the last saved one, which would overwrite it (PR #62 review). Main thread.
-func (m *Model) beginThemeSave(seq uint64, theme string) {
-	m.themeSaveSeq = seq
-	m.themeSaving = theme
-}
-
-// endThemeSave ends the theme save of seq, if no later one replaced it:
-// launching writes the last saved theme again, which a failed save left as
-// it was. Main thread.
-func (m *Model) endThemeSave(seq uint64) {
-	if m.themeSaveSeq == seq {
-		m.themeSaveSeq = 0
-	}
-}
-
 func (m *Model) saveSettings() {
 	if m.api == nil || !m.settingsLoaded.Peek() {
 		return
@@ -204,12 +187,11 @@ func (m *Model) saveSettings() {
 		saved = "设置已保存，代理设置将在重新打开 MineGo 后生效"
 	}
 	seq, _, cancel := m.beginSettingsOp(nil)
-	m.beginThemeSave(seq, st.Theme)
+	m.pendThemeSave(seq, st.Theme)
 	post := m.getPost()
 	if post == nil {
 		defer cancel()
-		err := m.writeSettings(seq, st)
-		m.endThemeSave(seq)
+		err := m.writeThemeSettings(seq, st)
 		if err != nil {
 			m.settingsNotice.Set("保存失败：" + err.Error())
 			m.settingsNoticeError.Set(true)
@@ -225,9 +207,11 @@ func (m *Model) saveSettings() {
 	}
 	go func(cfg settings.Settings, opSeq uint64) {
 		defer cancel()
-		err := m.writeSettings(opSeq, cfg)
+		err := m.writeThemeSettings(opSeq, cfg)
+		if m.isStaleSettings(opSeq) {
+			return
+		}
 		post(func() {
-			m.endThemeSave(opSeq)
 			if m.isStaleSettings(opSeq) {
 				return
 			}

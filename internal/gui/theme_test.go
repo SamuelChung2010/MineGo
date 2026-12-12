@@ -129,29 +129,6 @@ func TestLaunchDuringThemeSave(t *testing.T) {
 	assertCleanTester(t, tt)
 }
 
-// A failed save puts the saved theme back, so a later launch keeps it.
-func TestThemeSaveFailureKeepsSavedTheme(t *testing.T) {
-	_, g, m, tt := newGatedThemeHarness(t, errors.New("disk full"))
-	if err := tt.Click("设置"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("深色"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("保存设置"); err != nil {
-		t.Fatal(err)
-	}
-	close(g.releaseSave)
-	waitUntil(t, tt, "save failed", func() bool { return tt.HasText("保存失败：disk full") })
-	if m.baseSettings.Theme != "" {
-		t.Fatalf("after a failed save, saved theme = %q, want empty", m.baseSettings.Theme)
-	}
-	if st := m.buildSettingsFromSignals(); st.Theme != "" {
-		t.Fatalf("launch would save Theme = %q, want empty", st.Theme)
-	}
-	assertCleanTester(t, tt)
-}
-
 // failingSaveAPI holds each save until released and fails it while fail is
 // set.
 type failingSaveAPI struct {
@@ -201,11 +178,8 @@ func TestThemeDoubleSaveFailureKeepsSavedTheme(t *testing.T) {
 	<-api.started
 	close(api.release)
 	waitUntil(t, tt, "saves failed", func() bool {
-		return tt.HasText("保存失败：disk full") && m.themeSaveSeq == 0
+		return tt.HasText("保存失败：disk full")
 	})
-	if st := m.buildSettingsFromSignals(); st.Theme != "" {
-		t.Fatalf("after two failed saves, launch would save Theme = %q, want empty", st.Theme)
-	}
 
 	api.fail.Store(false)
 	m.SetPage(PageHome)
@@ -216,6 +190,57 @@ func TestThemeDoubleSaveFailureKeepsSavedTheme(t *testing.T) {
 	waitUntil(t, tt, "launch", func() bool { return len(fc.Tasks()) > 0 })
 	if got, _ := fc.Settings(); got.Theme != "" {
 		t.Fatalf("launch saved Theme = %q, want empty", got.Theme)
+	}
+	assertCleanTester(t, tt)
+}
+
+// Of two overlapping saves, the first written and the second failed: a
+// launch after them keeps the first's theme (PR #62 review, round 4).
+func TestThemeSaveThenFailureKeepsWrittenTheme(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	api := &failingSaveAPI{API: fc, started: make(chan struct{}, 1), release: make(chan struct{})}
+	m := NewModel(api)
+	m.LoadSync(t.Context())
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("深色"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	<-api.started
+	if err := tt.Click("浅色"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	api.release <- struct{}{} // the first save is written
+	<-api.started
+	api.fail.Store(true)
+	close(api.release) // the second fails
+	waitUntil(t, tt, "second save failed", func() bool { return tt.HasText("保存失败：disk full") })
+	if got, _ := fc.Settings(); got.Theme != "dark" {
+		t.Fatalf("stored Theme = %q, want dark", got.Theme)
+	}
+
+	api.fail.Store(false)
+	m.SetPage(PageHome)
+	tt.Frame()
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "launch", func() bool { return len(fc.Tasks()) > 0 })
+	if got, _ := fc.Settings(); got.Theme != "dark" {
+		t.Fatalf("launch saved Theme = %q, want dark", got.Theme)
 	}
 	assertCleanTester(t, tt)
 }

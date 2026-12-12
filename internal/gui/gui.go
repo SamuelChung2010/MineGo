@@ -154,6 +154,15 @@ type Model struct {
 	// a save from an earlier operation is dropped.
 	settingsWriteMu sync.Mutex
 	settingsWritten uint64
+	// Only the settings page saves the theme (PR #62 review). Other saves,
+	// as launching, write themeSaved, the theme last written, or, while a
+	// save of the page is pending (themePendingSeq, its settings
+	// operation), that save's theme. Guarded by themeMu, which the main
+	// thread takes too, so it never waits for a save.
+	themeMu         sync.Mutex
+	themeSaved      string
+	themePending    string
+	themePendingSeq uint64
 
 	runtimeMu     sync.Mutex
 	runtimeSeq    uint64
@@ -179,10 +188,6 @@ type Model struct {
 	baseSettings        settings.Settings
 	settingsLoadedOnce  bool
 	preferredInstanceID string
-	// themeSaveSeq is the settings operation of the settings page's save in
-	// flight, writing themeSaving; zero when none (beginThemeSave).
-	themeSaveSeq uint64
-	themeSaving  string
 	// Main-thread-only per-task launch progress records (bounded to active/recent
 	// launch tasks only) so events arriving before lastLaunchTaskID is posted are
 	// not missed.
@@ -410,9 +415,44 @@ func (m *Model) isStaleSettings(seq uint64) bool {
 // order, and the settings of the latest operation must win. (The default
 // game directory is saved after the settings page is enabled, and must not
 // overwrite what the user saved since.)
+//
+// Its theme is not st's but the saved one, or that of a save of the
+// settings page pending (writeThemeSettings).
 func (m *Model) writeSettings(seq uint64, st settings.Settings) error {
 	m.settingsWriteMu.Lock()
 	defer m.settingsWriteMu.Unlock()
+	m.themeMu.Lock()
+	st.Theme = m.themeSaved
+	if m.themePendingSeq != 0 {
+		st.Theme = m.themePending
+	}
+	m.themeMu.Unlock()
+	return m.writeSettingsLocked(seq, st)
+}
+
+// pendThemeSave tells writeSettings that the settings page will save theme
+// with the settings operation seq: what is saved meanwhile keeps it.
+func (m *Model) pendThemeSave(seq uint64, theme string) {
+	m.themeMu.Lock()
+	m.themePendingSeq, m.themePending = seq, theme
+	m.themeMu.Unlock()
+}
+
+// writeThemeSettings is writeSettings for the settings page, which saves
+// st's theme, pended with pendThemeSave(seq, …).
+func (m *Model) writeThemeSettings(seq uint64, st settings.Settings) error {
+	m.settingsWriteMu.Lock()
+	defer m.settingsWriteMu.Unlock()
+	err := m.writeSettingsLocked(seq, st)
+	m.themeMu.Lock()
+	if m.themePendingSeq == seq {
+		m.themePendingSeq = 0
+	}
+	m.themeMu.Unlock()
+	return err
+}
+
+func (m *Model) writeSettingsLocked(seq uint64, st settings.Settings) error {
 	if seq < m.settingsWritten {
 		return nil
 	}
@@ -420,7 +460,17 @@ func (m *Model) writeSettings(seq uint64, st settings.Settings) error {
 		return err
 	}
 	m.settingsWritten = seq
+	m.themeMu.Lock()
+	m.themeSaved = st.Theme
+	m.themeMu.Unlock()
 	return nil
+}
+
+// loadedTheme records the theme of the settings read.
+func (m *Model) loadedTheme(theme string) {
+	m.themeMu.Lock()
+	m.themeSaved = theme
+	m.themeMu.Unlock()
 }
 
 func (m *Model) beginRuntimeRefresh(parent context.Context) (uint64, context.Context, context.CancelFunc) {
@@ -838,6 +888,7 @@ func (m *Model) applySettingsToSignals(st settings.Settings) {
 	}
 	m.proxyURL.Set(st.Network.ProxyURL)
 	m.themeMode.Set(themeModeOf(st.Theme))
+	m.loadedTheme(st.Theme)
 	if st.OfflineName != "" {
 		m.offlineName.Set(st.OfflineName)
 	}
@@ -1482,11 +1533,6 @@ func (m *Model) buildSettingsFromSignals() settings.Settings {
 		st.SelectedInstance = inst.ID
 	}
 	st.OfflineName = strings.TrimSpace(m.offlineName.Peek())
-	// The theme saved, or being saved; not one being previewed (only the
-	// settings page saves it).
-	if m.themeSaveSeq != 0 {
-		st.Theme = m.themeSaving
-	}
 	return st
 }
 
