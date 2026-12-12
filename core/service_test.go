@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core/account"
+	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
@@ -53,6 +54,67 @@ func newTestService(t testing.TB) *service {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestContentDirectory(t *testing.T) {
+	s := newTestService(t)
+	cfg := settings.Defaults()
+	cfg.GameRoot = t.TempDir()
+	if err := s.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, isolated := range []bool{false, true} {
+		in := instance.Instance{ID: "shared", Name: "Shared", VersionID: "1.21.4", Isolated: isolated}
+		base := cfg.GameRoot
+		if isolated {
+			in.ID, in.Name = "isolated", "Isolated"
+			base = filepath.Join(base, "versions", in.VersionID)
+		}
+		t.Run(in.ID, func(t *testing.T) {
+			ctx := t.Context()
+			if err := s.SaveInstance(ctx, in); err != nil {
+				t.Fatal(err)
+			}
+			const world = "Test World"
+			save := filepath.Join(base, "saves", world)
+			if err := os.MkdirAll(save, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				typ         content.ProjectType
+				world, path string
+			}{
+				{content.Mod, "", filepath.Join(base, "mods")},
+				{content.ResourcePack, "", filepath.Join(base, "resourcepacks")},
+				{content.Shader, "", filepath.Join(base, "shaderpacks")},
+				{content.Datapack, world, filepath.Join(save, "datapacks")},
+			} {
+				if files, err := s.InstalledContent(ctx, in.ID, tc.typ, tc.world); err != nil || len(files) != 0 {
+					t.Fatalf("InstalledContent(%s) = %v, %v", tc.typ, files, err)
+				}
+				if _, err := os.Stat(tc.path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("before opening %q: %v", tc.path, err)
+				}
+				for range 2 {
+					got, err := s.ContentDirectory(ctx, in.ID, tc.typ, tc.world)
+					if got != tc.path || err != nil {
+						t.Fatalf("ContentDirectory(%s) = %q, %v, want %q", tc.typ, got, err, tc.path)
+					}
+					if info, err := os.Stat(got); err != nil || !info.IsDir() {
+						t.Fatalf("expected directory at %q: %v", got, err)
+					}
+				}
+			}
+			for _, world := range []string{"", "missing"} {
+				if got, err := s.ContentDirectory(ctx, in.ID, content.Datapack, world); err == nil || got != "" {
+					t.Errorf("ContentDirectory(datapack, %q) = %q, %v, want error", world, got, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(base, "saves", "missing")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("before opening missing world: %v", err)
+			}
+		})
+	}
 }
 
 // recorder keeps every event a subscription delivers, so a test can wait for

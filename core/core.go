@@ -78,6 +78,10 @@ type API interface {
 	SetContentEnabled(ctx context.Context, instanceID string, t content.ProjectType, world, fileName string, enabled bool) error
 	// DeleteContent removes one entry by its current single-component name.
 	DeleteContent(ctx context.Context, instanceID string, t content.ProjectType, world, fileName string) error
+	// ContentDirectory returns the checked directory for enabled content.
+	// Call it to open the folder: it creates missing content directories.
+	// A data pack requires an existing world, which is never created here.
+	ContentDirectory(ctx context.Context, instanceID string, t content.ProjectType, world string) (string, error)
 
 	JavaRuntimes(ctx context.Context) ([]java.Runtime, error)
 

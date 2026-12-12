@@ -81,6 +81,19 @@ func (f *FakeCore) InstalledContent(ctx context.Context, id string, t content.Pr
 	return slices.Clone(f.localFiles[key]), nil
 }
 
+// ContentDirectory returns a placeholder for the simulated content folder.
+func (f *FakeCore) ContentDirectory(ctx context.Context, id string, t content.ProjectType, world string) (string, error) {
+	if err := f.wait(ctx); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.folderLocked(id, t, world); err != nil {
+		return "", err
+	}
+	return "/fake-content", nil
+}
+
 // SetContentEnabled renames a simulated file in its instance or shared folder.
 func (f *FakeCore) SetContentEnabled(ctx context.Context, id string, t content.ProjectType, world, name string, enabled bool) error {
 	if err := f.wait(ctx); err != nil {

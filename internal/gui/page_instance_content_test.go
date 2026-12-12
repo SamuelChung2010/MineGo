@@ -2,7 +2,9 @@ package gui
 
 import (
 	"archive/zip"
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -121,6 +123,59 @@ func TestInstanceContentConflict(t *testing.T) {
 	waitUntil(t, tt, "collision", func() bool { return tt.HasText("目标名称已存在") })
 	if !tt.HasExactText("已禁用") || !tt.HasExactText("已启用") {
 		t.Fatalf("unexpected switches after conflict: %q", tt.Texts())
+	}
+	assertCleanTester(t, tt)
+}
+
+type fakeContentDirectoryAPI struct{ *fakecore.FakeCore }
+
+func (f fakeContentDirectoryAPI) ContentDirectory(ctx context.Context, id string, typ content.ProjectType, world string) (string, error) {
+	path, err := f.FakeCore.ContentDirectory(ctx, id, typ, world)
+	if err != nil {
+		return "", err
+	}
+	// Stop before the native shell, which needs a running MyGo app.
+	return "", fmt.Errorf("test shell: %s for %s/%s/%s", path, id, typ, world)
+}
+
+func TestInstanceContentOpenFolder(t *testing.T) {
+	in := instance.Instance{ID: "profile", Name: "测试实例", VersionID: "1.21.4"}
+	const world = "测试存档"
+	cfg := settings.Defaults()
+	cfg.GameRoot = t.TempDir()
+	save := filepath.Join(cfg.GameRoot, "saves", world)
+	if err := os.MkdirAll(save, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fc := fakecore.New(fakecore.Options{
+		InitialSettings:  &cfg,
+		InitialInstances: []instance.Instance{in},
+		InitialWorlds:    map[string][]string{in.ID: {world}},
+	})
+	t.Cleanup(fc.Close)
+	m := NewModel(fakeContentDirectoryAPI{fc})
+	m.instances.Set([]instance.Instance{in})
+	m.selectedInstanceID.Set(in.ID)
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(tt.Close)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("管理内容")
+	click("数据包")
+	waitUntil(t, tt, "world list", func() bool { return tt.HasExactText("请先选择世界") })
+	click("选择世界")
+	click(world)
+	waitUntil(t, tt, "content list", func() bool { return tt.HasExactText("此目录中暂无内容") })
+	click("打开文件夹")
+	waitUntil(t, tt, "folder request", func() bool {
+		return tt.HasExactText(fmt.Sprintf("无法打开文件夹：test shell: /fake-content for %s/%s/%s", in.ID, content.Datapack, world))
+	})
+	if _, err := os.Stat(filepath.Join(save, "datapacks")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fake Core touched the content directory: %v", err)
 	}
 	assertCleanTester(t, tt)
 }

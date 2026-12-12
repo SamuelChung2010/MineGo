@@ -208,3 +208,30 @@ func TestLocalRejectsLinks(t *testing.T) {
 		t.Fatal("followed nested link")
 	}
 }
+
+func TestLocalDirectoryRejectsEscapes(t *testing.T) {
+	for _, tc := range []struct {
+		link, game, world string
+		typ               ProjectType
+	}{
+		{link: "resourcepacks", typ: ResourcePack},
+		{link: "versions/example", game: "versions/example", typ: Mod},
+		{link: "saves/world", world: "world", typ: Datapack},
+		{link: "saves/world/datapacks", world: "world", typ: Datapack},
+	} {
+		t.Run(tc.link, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			link := filepath.Join(root, tc.link)
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			linkDir(t, outside, link)
+			if path, err := LocalDirectory(root, filepath.Join(root, tc.game), tc.typ, tc.world); err == nil || path != "" {
+				t.Fatalf("LocalDirectory = %q, %v, want error", path, err)
+			}
+			if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+				t.Fatalf("link target changed: %v, %v", entries, err)
+			}
+		})
+	}
+}
