@@ -14,7 +14,7 @@ func (m *Model) settingsPage() {
 	ui.Row().Style(pageHeaderRowStyle).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
 			ui.Text("设置").Style(pageTitleStyle)
-			ui.Text("配置游戏目录、Java 运行时、内存分配与网络代理").Style(mutedStyle)
+			ui.Text("配置外观、游戏目录、Java 运行时、内存分配与网络代理").Style(mutedStyle)
 		})
 		ui.Button("重置").OnClick(m.reloadSettings)
 		ui.PrimaryButton("保存设置").
@@ -39,6 +39,13 @@ func (m *Model) settingsPage() {
 				return successTextStyle
 			}))
 		})
+	})
+
+	// Appearance: applies at once; "保存设置" keeps it, "重置" reverts it.
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Text("外观").Style(cardTitleStyle)
+		ui.Text("选择后立即生效，保存设置后重新打开 MineGo 仍保持").Style(captionStyle)
+		ui.Segmented(m.themeMode, "跟随系统", "浅色", "深色").Label("外观模式")
 	})
 
 	// Card 1: Game directory.
@@ -171,16 +178,21 @@ func (m *Model) saveSettings() {
 		return
 	}
 	st := m.buildSettingsFromSignals()
+	// Only this page saves the appearance: elsewhere (launching) a theme
+	// being previewed keeps the saved one.
+	st.Theme = themeNames[m.themeMode.Peek()]
 	saved := "设置已保存"
 	if st.Network != m.baseSettings.Network {
 		// Core builds its HTTP client once, when the app starts.
 		saved = "设置已保存，代理设置将在重新打开 MineGo 后生效"
 	}
 	seq, _, cancel := m.beginSettingsOp(nil)
+	m.pendThemeSave(seq, st.Theme)
 	post := m.getPost()
 	if post == nil {
 		defer cancel()
-		if err := m.writeSettings(seq, st); err != nil {
+		err := m.writeThemeSettings(seq, st)
+		if err != nil {
 			m.settingsNotice.Set("保存失败：" + err.Error())
 			m.settingsNoticeError.Set(true)
 			return
@@ -195,7 +207,7 @@ func (m *Model) saveSettings() {
 	}
 	go func(cfg settings.Settings, opSeq uint64) {
 		defer cancel()
-		err := m.writeSettings(opSeq, cfg)
+		err := m.writeThemeSettings(opSeq, cfg)
 		if m.isStaleSettings(opSeq) {
 			return
 		}
