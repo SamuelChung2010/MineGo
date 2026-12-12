@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/meta"
@@ -12,6 +13,7 @@ import (
 )
 
 func (m *Model) versionsPage() {
+	askDelete := m.versionDeleteDialog()
 	filtered := ui.NewMemoFunc(func() []meta.ManifestVersion {
 		avail := m.availableVersions.Get()
 		filter := m.versionFilter.Get()
@@ -77,6 +79,36 @@ func (m *Model) versionsPage() {
 		})
 	})
 
+	// Loader versions and modpacks have no row in Mojang's manifest.
+	local := ui.NewMemoFunc(func() []string {
+		known := make(map[string]bool)
+		for _, v := range m.availableVersions.Get() {
+			known[v.ID] = true
+		}
+		query := strings.ToLower(strings.TrimSpace(m.versionSearch.Get()))
+		var ids []string
+		for _, v := range m.installedVersions.Get() {
+			if !known[v.ID] && strings.Contains(strings.ToLower(v.ID), query) {
+				ids = append(ids, v.ID)
+			}
+		}
+		return ids
+	}, nil)
+	ui.Show(func() bool { return m.versionFilter.Get() == 0 && len(local.Get()) > 0 }, func() {
+		ui.Column().Style(cardStyle).Children(func() {
+			ui.Text("本地版本和整合包").Style(cardTitleStyle)
+			ui.For(local, func(id string) string { return id }, func(id string) {
+				ui.Row().Style(listItemRowStyle).Children(func() {
+					ui.Column().Style(s.Grow(1)).Children(func() {
+						ui.Text(id).Style(strongStyle)
+						m.versionDeleteReason(id)
+					})
+					m.versionDeleteButton(id, askDelete)
+				})
+			})
+		})
+	})
+
 	// Version list card.
 	ui.Column().Style(cardStyle).Children(func() {
 		ui.Row().Style(s.Align(s.Center)).Children(func() {
@@ -134,6 +166,9 @@ func (m *Model) versionsPage() {
 					if releaseDate != "" {
 						ui.Text("发布日期：" + releaseDate).Style(captionStyle)
 					}
+					ui.Show(func() bool { return stateMemo.Get() == "installed" || stateMemo.Get() == "incomplete" }, func() {
+						m.versionDeleteReason(versionID)
+					})
 				})
 
 				ui.DynamicOn(stateMemo.Get, func(st string) {
@@ -147,6 +182,7 @@ func (m *Model) versionsPage() {
 							ui.Button("安装").Label("安装 " + versionID).OnClick(func() {
 								m.openInstallPage(versionID, versionType)
 							})
+							m.versionDeleteButton(versionID, askDelete)
 						})
 					case "incomplete":
 						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -154,6 +190,7 @@ func (m *Model) versionsPage() {
 							ui.PrimaryButton("继续安装").Label("安装 " + versionID).OnClick(func() {
 								m.openInstallPage(versionID, versionType)
 							})
+							m.versionDeleteButton(versionID, askDelete)
 						})
 					case "installing":
 						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -230,4 +267,92 @@ func (m *Model) RefreshVersionsSync(ctx context.Context) {
 		return
 	}
 	m.applyCatalogSnapshot(snap)
+}
+
+func (m *Model) inheritors(id string) string {
+	var names []string
+	for _, v := range m.installedVersions.Get() {
+		if v.ID != id && strings.EqualFold(v.InheritsFrom, id) {
+			names = append(names, v.ID)
+		}
+	}
+	return strings.Join(names, "、")
+}
+
+func (m *Model) versionDeleteReason(id string) {
+	ui.Show(func() bool { return m.inheritors(id) != "" }, func() {
+		ui.Text(func() string { return "无法删除，以下版本继承了它：" + m.inheritors(id) }).Style(captionStyle)
+	})
+}
+
+func (m *Model) versionDeleteButton(id string, ask func(string)) {
+	ui.Button("删除").Label("删除 " + id).Style(s.NoShrink(true)).
+		Disabled(func() bool {
+			return !m.settingsLoaded.Get() || id == "" || m.inheritors(id) != "" || m.installingByVersion.Get()[id] != ""
+		}).
+		OnClick(func() { ask(id) })
+}
+
+// Own the dialog on the page, outside both the transient instance popup
+// and the virtualized rows. A selection change cannot retarget a confirmation.
+func (m *Model) versionDeleteDialog() func(string) {
+	target := ui.NewSignal("")
+	ui.DialogFor(target, func(id string, panel ui.Element) {
+		root := m.baseSettings.GameRoot
+		panel.Label("删除版本").Style(s.MaxWidth(480), s.Gap(12))
+		ui.Text("确定删除版本 " + id + "？").Style(cardTitleStyle)
+		ui.Text("将永久删除以下目录和指向该版本的所有实例记录，无法撤销。")
+		ui.Text(filepath.Join(root, "versions", id)).Style(strongStyle)
+		ui.Show(func() bool {
+			for _, in := range m.instances.Get() {
+				if in.VersionID == id && in.Isolated {
+					return true
+				}
+			}
+			return false
+		}, func() {
+			ui.Text("该版本的存档、模组、设置会一起删除").Style(errorTextStyle)
+		})
+		m.versionDeleteReason(id)
+		notice := ui.NewSignal("")
+		busy := ui.NewSignal(false)
+		ui.Show(func() bool { return notice.Get() != "" }, func() {
+			ui.Text(notice).Style(errorTextStyle)
+		})
+		ctx, cancel := context.WithCancel(m.baseContext())
+		ui.OnCleanup(cancel)
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button("取消").Disabled(busy).OnClick(func() { target.Set("") })
+			ui.Button("确认删除").Style(errorTextStyle).
+				Disabled(func() bool { return busy.Get() || m.inheritors(id) != "" || notice.Get() != "" }).
+				OnClick(func() {
+					busy.Set(true)
+					// A settings save can finish while the dialog is open.
+					// Verify the displayed root and submit under the same save lock.
+					post := ui.Current().Post
+					go func() {
+						m.settingsWriteMu.Lock()
+						cfg, err := m.api.Settings()
+						ok := err == nil && root != "" && cfg.GameRoot == root
+						if ok && ctx.Err() == nil {
+							m.api.DeleteVersion(id)
+						}
+						m.settingsWriteMu.Unlock()
+						post(func() {
+							if ctx.Err() != nil {
+								return
+							}
+							busy.Set(false)
+							if !ok {
+								notice.Set("无法确认游戏目录，请重新读取设置并刷新版本列表。")
+								return
+							}
+							target.Set("")
+							m.page.Set(PageDownloads)
+						})
+					}()
+				})
+		})
+	})
+	return func(id string) { target.Set(id) }
 }
