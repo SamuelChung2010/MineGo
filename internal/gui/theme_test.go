@@ -2,7 +2,10 @@ package gui
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
+
+	"github.com/SamuelChung2010/MineGo/core"
 
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
@@ -145,6 +148,74 @@ func TestThemeSaveFailureKeepsSavedTheme(t *testing.T) {
 	}
 	if st := m.buildSettingsFromSignals(); st.Theme != "" {
 		t.Fatalf("launch would save Theme = %q, want empty", st.Theme)
+	}
+	assertCleanTester(t, tt)
+}
+
+// failingSaveAPI holds each save until released and fails it while fail is
+// set.
+type failingSaveAPI struct {
+	core.API
+	started chan struct{}
+	release chan struct{}
+	fail    atomic.Bool
+}
+
+func (f *failingSaveAPI) SaveSettings(st settings.Settings) error {
+	select {
+	case f.started <- struct{}{}:
+	default:
+	}
+	<-f.release
+	if f.fail.Load() {
+		return errors.New("disk full")
+	}
+	return f.API.SaveSettings(st)
+}
+
+// Two overlapping saves that both fail leave the saved theme as it was, and
+// a launch after them keeps it (PR #62 review, round 3).
+func TestThemeDoubleSaveFailureKeepsSavedTheme(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true})
+	api := &failingSaveAPI{API: fc, started: make(chan struct{}, 1), release: make(chan struct{})}
+	api.fail.Store(true)
+	m := NewModel(api)
+	m.LoadSync(t.Context())
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(func() {
+		tt.Close()
+		fc.Close()
+	})
+
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	for _, choice := range []string{"深色", "浅色"} {
+		if err := tt.Click(choice); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.Click("保存设置"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-api.started
+	close(api.release)
+	waitUntil(t, tt, "saves failed", func() bool {
+		return tt.HasText("保存失败：disk full") && m.themeSaveSeq == 0
+	})
+	if st := m.buildSettingsFromSignals(); st.Theme != "" {
+		t.Fatalf("after two failed saves, launch would save Theme = %q, want empty", st.Theme)
+	}
+
+	api.fail.Store(false)
+	m.SetPage(PageHome)
+	tt.Frame()
+	if err := tt.Click("启动游戏"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "launch", func() bool { return len(fc.Tasks()) > 0 })
+	if got, _ := fc.Settings(); got.Theme != "" {
+		t.Fatalf("launch saved Theme = %q, want empty", got.Theme)
 	}
 	assertCleanTester(t, tt)
 }

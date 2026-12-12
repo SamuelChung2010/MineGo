@@ -179,6 +179,10 @@ type Model struct {
 	baseSettings        settings.Settings
 	settingsLoadedOnce  bool
 	preferredInstanceID string
+	// themeSaveSeq is the settings operation of the settings page's save in
+	// flight, writing themeSaving; zero when none (beginThemeSave).
+	themeSaveSeq uint64
+	themeSaving  string
 	// Main-thread-only per-task launch progress records (bounded to active/recent
 	// launch tasks only) so events arriving before lastLaunchTaskID is posted are
 	// not missed.
@@ -1478,6 +1482,11 @@ func (m *Model) buildSettingsFromSignals() settings.Settings {
 		st.SelectedInstance = inst.ID
 	}
 	st.OfflineName = strings.TrimSpace(m.offlineName.Peek())
+	// The theme saved, or being saved; not one being previewed (only the
+	// settings page saves it).
+	if m.themeSaveSeq != 0 {
+		st.Theme = m.themeSaving
+	}
 	return st
 }
 

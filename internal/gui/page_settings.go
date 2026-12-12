@@ -173,6 +173,23 @@ func (m *Model) reloadSettings() {
 	}
 }
 
+// beginThemeSave records the theme a save of this page (settings
+// operation seq) is writing: launching meanwhile writes it too, rather than
+// the last saved one, which would overwrite it (PR #62 review). Main thread.
+func (m *Model) beginThemeSave(seq uint64, theme string) {
+	m.themeSaveSeq = seq
+	m.themeSaving = theme
+}
+
+// endThemeSave ends the theme save of seq, if no later one replaced it:
+// launching writes the last saved theme again, which a failed save left as
+// it was. Main thread.
+func (m *Model) endThemeSave(seq uint64) {
+	if m.themeSaveSeq == seq {
+		m.themeSaveSeq = 0
+	}
+}
+
 func (m *Model) saveSettings() {
 	if m.api == nil || !m.settingsLoaded.Peek() {
 		return
@@ -181,24 +198,19 @@ func (m *Model) saveSettings() {
 	// Only this page saves the appearance: elsewhere (launching) a theme
 	// being previewed keeps the saved one.
 	st.Theme = themeNames[m.themeMode.Peek()]
-	// Launching while this save runs writes baseSettings' theme (PR #62
-	// review): take the new one now, and put the old one back if this save
-	// fails and nothing was saved after it.
-	prevTheme := m.baseSettings.Theme
-	m.baseSettings.Theme = st.Theme
 	saved := "设置已保存"
 	if st.Network != m.baseSettings.Network {
 		// Core builds its HTTP client once, when the app starts.
 		saved = "设置已保存，代理设置将在重新打开 MineGo 后生效"
 	}
 	seq, _, cancel := m.beginSettingsOp(nil)
+	m.beginThemeSave(seq, st.Theme)
 	post := m.getPost()
 	if post == nil {
 		defer cancel()
-		if err := m.writeSettings(seq, st); err != nil {
-			if !m.isStaleSettings(seq) {
-				m.baseSettings.Theme = prevTheme
-			}
+		err := m.writeSettings(seq, st)
+		m.endThemeSave(seq)
+		if err != nil {
 			m.settingsNotice.Set("保存失败：" + err.Error())
 			m.settingsNoticeError.Set(true)
 			return
@@ -214,15 +226,12 @@ func (m *Model) saveSettings() {
 	go func(cfg settings.Settings, opSeq uint64) {
 		defer cancel()
 		err := m.writeSettings(opSeq, cfg)
-		if m.isStaleSettings(opSeq) {
-			return
-		}
 		post(func() {
+			m.endThemeSave(opSeq)
 			if m.isStaleSettings(opSeq) {
 				return
 			}
 			if err != nil {
-				m.baseSettings.Theme = prevTheme
 				m.settingsNotice.Set("保存失败：" + err.Error())
 				m.settingsNoticeError.Set(true)
 				return
