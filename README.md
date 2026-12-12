@@ -3,13 +3,28 @@
 轻量、跨平台、开源的 Minecraft Java 版启动器，体验向 PCL 看齐。Go + [MyGo](https://github.com/egoist/mygo)
 v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
 
-**现状：Phase 0（工程骨架）。** 还不能安装或启动游戏；首个 Alpha 的范围与计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+**现状：Alpha 开发中（v0.1.0-alpha.1）。** 主要在 Windows x64 上实机验证；其余平台目前只保证能编译。
+Alpha 的范围与计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+
+## 已有功能
+
+- **原版**：浏览正式版与快照，安装并用离线账户启动；按版本需求自动发现或下载合适的 Java（Mojang 官方运行时），也可在设置中手动指定。
+- **加载器**：安装 Fabric、Quilt、Forge、NeoForge。
+- **社区资源**：搜索并下载 Mod、整合包、数据包、资源包、光影，来源为 Modrinth 与 CurseForge（经 [MCIM](https://mod.mcimirror.top) 镜像，CurseForge 只走 MCIM）；
+  可按分类、游戏版本、加载器筛选，下载到实例时可一并下载必需的依赖。
+- **整合包**：Modrinth（.mrpack）与 CurseForge 整合包安装为新实例，也可从本地文件导入。
+- **下载**：校验大小与哈希后才落盘，支持断点续传、取消后继续、源卡住时换源或报错，走系统代理或手动设置的代理。
+  游戏本体、依赖库、资源文件与 Mojang Java 运行时默认优先通过 [BMCLAPI](https://bmclapidoc.bangbang93.com)（bangbang93）下载，失败时自动回退至 Mojang 官方服务器。
+- **界面**：PCL 风格的启动、下载、任务、设置页；任务页显示总进度、速度、剩余文件与分步骤清单；外观可选跟随系统、浅色、深色。
+- **命令行**：`minego-cli` 可列出版本与 Java、安装原版、启动实例，用于测试与排错。
+
+**尚未提供**：微软（正版）账户登录（界面只有占位入口）、版本卸载与 Mod 管理、社区资源的中文简介。
 
 ## 账户与认证的限制
 
-- Alpha 只有**离线账户**，用于本地开发与测试；还**没有**微软账户登录（计划在 Alpha 之后，见 ROADMAP §7）。
+- 目前只有**离线账户**，用于本地开发与测试；微软账户登录计划在 Alpha 之后提供。
 - 离线账户不验证游戏所有权：不能进入开启正版验证的服务器和 Realms，也没有正版皮肤。
-- 请使用已购买的 Minecraft: Java Edition。MineGo 不分发游戏文件，游戏本体、依赖库、资源文件与 Mojang Java 运行时默认优先通过 [BMCLAPI](https://bmclapidoc.bangbang93.com)（bangbang93）下载，失败时自动回退至 Mojang 官方服务器。
+- 请使用已购买的 Minecraft: Java Edition。MineGo 不分发游戏文件。
 
 ## 构建与运行
 
@@ -18,7 +33,8 @@ v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
 ```powershell
 go build ./...                       # 编译全部包
 go test ./...                        # 单元测试（-race 需要 cgo 与 gcc）
-go tool mygo dev                     # 运行桌面应用（MyGo CLI 由 go.mod 的 tool 指令锁定版本）
+go tool mygo dev                     # 运行桌面应用（./cmd/minego；MyGo CLI 由 go.mod 的 tool 指令锁定版本）
+go run ./cmd/minego-cli versions     # 命令行工具：versions、java、install、launch
 go run ./tools/devflow doctor        # 检查开发环境
 ```
 
