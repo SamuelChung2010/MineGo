@@ -71,8 +71,9 @@ func New(deps Deps) (API, error) {
 // gameRoot and pendingSettingsErr so SaveSettings can replace the version
 // repository when GameRoot changes (PR #27 review).
 type service struct {
-	bus   event.Bus
-	tasks task.Manager
+	bus      event.Bus
+	tasks    task.Manager
+	activity rootActivity
 	// downloads is the one engine every file goes through (install, Java
 	// runtimes): its concurrency limits and hash cache are process-wide.
 	downloads download.Engine
@@ -205,7 +206,7 @@ func newService(deps Deps) (*service, error) {
 		contents:      contents,
 		packDownloads: contentDownloads,
 		bus:           bus,
-		tasks:         task.NewManager(bus, task.Options{Clock: clock}),
+		tasks:         versionTasks{task.NewManager(bus, task.Options{Clock: clock})},
 		downloads:     downloads,
 		providers: map[modloader.Kind]modloader.Provider{
 			modloader.Fabric:   modloader.NewFabric(client, netx.BMCLAPI),
@@ -220,7 +221,7 @@ func newService(deps Deps) (*service, error) {
 		accounts:           accountStore,
 		platform:           deps.Platform,
 		commands:           launch.NewBuilder(),
-		runner:             launch.NewRunner(bus, launch.RunnerOptions{Clock: clock}),
+		runner:             versionRunner{launch.NewRunner(bus, launch.RunnerOptions{Clock: clock})},
 		launcherVersion:    version,
 		cacheDir:           deps.Paths.Cache,
 		client:             client,
@@ -229,7 +230,7 @@ func newService(deps Deps) (*service, error) {
 		gameRoot:           cfg.GameRoot,
 		pendingSettingsErr: pendingErr,
 	}
-	svc.installer = install.New(dynamicVersionRepo{s: svc}, downloads, client, netx.BMCLAPI)
+	svc.installer = versionInstaller{install.New(dynamicVersionRepo{s: svc}, downloads, client, netx.BMCLAPI), &svc.activity}
 	return svc, nil
 }
 
@@ -442,6 +443,9 @@ func (s *service) InstallContent(req ContentRequest) task.ID {
 		if err != nil {
 			return err
 		}
+		if err := s.activity.install(h, root, in.VersionID); err != nil {
+			return err
+		}
 		gameVersion, loader, err := content.Game(root, in.VersionID)
 		if err != nil {
 			return fmt.Errorf("core: instance %q: %w", req.InstanceID, err)
@@ -539,6 +543,9 @@ func (s *service) installModpack(h task.Handle, req ModpackRequest) error {
 		pack.Files = append(pack.Files, files...)
 	}
 	name := cmp.Or(req.InstanceName, pack.Name, "modpack")
+	if err := s.activity.install(h, cfg.GameRoot, ""); err != nil {
+		return err
+	}
 	id, dir, release, err := s.reserveModpack(ctx, cfg.GameRoot, name, pack, digest.SHA1)
 	if err != nil {
 		return err
