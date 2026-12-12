@@ -378,6 +378,35 @@ func (f *FakeCore) Cancel(id task.ID) bool {
 	return true
 }
 
+// DeleteVersion simulates removing a version and all of its instances.
+func (f *FakeCore) DeleteVersion(id string) task.ID {
+	f.mu.Lock()
+	var children []string
+	found := false
+	for _, v := range f.versions.Installed {
+		if v.ID == id {
+			found = true
+		} else if strings.EqualFold(v.InheritsFrom, id) {
+			children = append(children, v.ID)
+		}
+	}
+	f.mu.Unlock()
+	name := "删除版本 " + id
+	if !found {
+		return f.startScript("delete", name, failScript("version.missing", "未找到已安装版本 "+id))
+	}
+	if len(children) > 0 {
+		return f.startScript("delete", name, failScript("version.inherited", "以下版本继承了该版本："+strings.Join(children, "、")))
+	}
+	return f.startScript("delete", name, []scriptStep{
+		{stage: "检查版本", progress: event.Progress{Items: 1, ItemsTotal: 2}},
+		{stage: "删除文件", progress: event.Progress{Items: 2, ItemsTotal: 2}, done: func() {
+			f.versions.Installed = slices.DeleteFunc(f.versions.Installed, func(v meta.InstalledVersion) bool { return v.ID == id })
+			f.instances = slices.DeleteFunc(f.instances, func(in instance.Instance) bool { return in.VersionID == id })
+		}},
+	})
+}
+
 // Versions returns a defensive copy of the simulated version list.
 func (f *FakeCore) Versions(ctx context.Context) (*core.VersionList, error) {
 	if err := f.wait(ctx); err != nil {

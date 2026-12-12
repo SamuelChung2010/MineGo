@@ -54,10 +54,8 @@ const (
 
 // New builds Core from deps.
 //
-// New creates no directories and starts no goroutines; the only files it reads
-// are Paths.Data/settings.json (if present) and the download engine's hash
-// cache. Modules create their directories under deps.Paths when they first
-// write.
+// New creates no directories and starts no goroutines. It loads settings
+// and the hash cache and retries interrupted version trash cleanup.
 func New(deps Deps) (API, error) {
 	s, err := newService(deps)
 	if err != nil {
@@ -231,6 +229,9 @@ func newService(deps Deps) (*service, error) {
 		pendingSettingsErr: pendingErr,
 	}
 	svc.installer = versionInstaller{install.New(dynamicVersionRepo{s: svc}, downloads, client, netx.BMCLAPI), &svc.activity}
+	if pendingErr == nil {
+		cleanupVersionTrash(cfg.GameRoot)
+	}
 	return svc, nil
 }
 
