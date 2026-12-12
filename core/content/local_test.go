@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -15,6 +16,46 @@ func localWrite(t *testing.T, path, data string) {
 	}
 	if err := os.WriteFile(path, []byte(data), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLocalConcurrentToggle(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "mods", "demo.jar")
+	localWrite(t, path, "original")
+	s := new(Service)
+	var wg sync.WaitGroup
+	results := make(chan error, 4)
+	for range cap(results) {
+		wg.Go(func() {
+			results <- s.SetContentEnabled(t.Context(), root, root, Mod, "", "demo.jar", false)
+		})
+	}
+	wg.Wait()
+	close(results)
+	successes := 0
+	for err := range results {
+		if err == nil {
+			successes++
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	if successes != 1 || mustRead(t, path+disabledSuffix) != "original" {
+		t.Fatalf("%d successful renames", successes)
+	}
+	// A competing writer wins the name after the initial existence check.
+	localWrite(t, path, "new")
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err := renameLocalFile(dir, "demo.jar.disabled", "demo.jar"); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("late conflict: %v", err)
+	}
+	if mustRead(t, path) != "new" || mustRead(t, path+disabledSuffix) != "original" {
+		t.Fatal("replaced a concurrent file")
 	}
 }
 

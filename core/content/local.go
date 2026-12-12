@@ -40,7 +40,7 @@ func localRoot(gameRoot, gameDir string, t ProjectType, world string, create boo
 	if info.Mode().Type() != fs.ModeDir {
 		return nil, fmt.Errorf("content: invalid game root %q", gameRoot)
 	}
-	root, err := os.OpenRoot(gameRoot)
+	root, err := checkedRoot(info, os.OpenRoot, gameRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func localRoot(gameRoot, gameDir string, t ProjectType, world string, create boo
 func childDir(parent *os.Root, name string, create bool) (*os.Root, error) {
 	info, err := parent.Lstat(name)
 	if create && errors.Is(err, fs.ErrNotExist) {
-		if err := parent.Mkdir(name, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := parent.Mkdir(name, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
 		info, err = parent.Lstat(name)
@@ -71,7 +71,11 @@ func childDir(parent *os.Root, name string, create bool) (*os.Root, error) {
 	if info.Mode().Type() != fs.ModeDir {
 		return nil, fmt.Errorf("%q is not a plain directory", name)
 	}
-	child, err := parent.OpenRoot(name)
+	return checkedRoot(info, parent.OpenRoot, name)
+}
+
+func checkedRoot(info fs.FileInfo, open func(string) (*os.Root, error), name string) (*os.Root, error) {
+	child, err := open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +111,9 @@ func localEntry(root *os.Root, t ProjectType, name string) (LocalFile, error) {
 		return LocalFile{}, err
 	}
 	ext := strings.ToLower(filepath.Ext(base))
-	if info.Mode().Type() == fs.ModeDir && t != Mod || info.Mode().IsRegular() && (ext == ".zip" || t == Mod && ext == ".jar") {
+	folder := info.Mode().Type() == fs.ModeDir && t != Mod
+	archive := info.Mode().IsRegular() && (ext == ".zip" || t == Mod && ext == ".jar")
+	if folder || archive {
 		return LocalFile{FileName: name, IsDir: info.IsDir(), Size: info.Size(), ModTime: info.ModTime(), Enabled: !disabled}, nil
 	}
 	return LocalFile{}, fmt.Errorf("content: unsupported %s entry %q", t, name)
@@ -164,8 +170,52 @@ func (s *Service) SetContentEnabled(ctx context.Context, gameRoot, gameDir strin
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		return root.Rename(name, dest)
+		if file.IsDir {
+			return root.Rename(name, dest)
+		}
+		return renameLocalFile(root, name, dest)
 	})
+}
+
+// Claim the new name exclusively, including against a file created by
+// another process after Lstat. On volumes without hard links (e.g. FAT),
+// reserve the name with O_EXCL before renaming over our own empty file.
+func renameLocalFile(root *os.Root, name, dest string) error {
+	if err := root.Link(name, dest); err == nil {
+		if err := root.Remove(name); err != nil {
+			src, srcErr := root.Lstat(name)
+			dst, dstErr := root.Lstat(dest)
+			if srcErr == nil && dstErr == nil && os.SameFile(src, dst) {
+				return errors.Join(err, root.Remove(dest))
+			}
+			return err
+		}
+		return nil
+	} else if errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	f, err := root.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	reserved, statErr := f.Stat()
+	if err := errors.Join(statErr, f.Close()); err != nil {
+		return err
+	}
+	owns := func() bool {
+		info, err := root.Lstat(dest)
+		return err == nil && info.Size() == 0 && os.SameFile(info, reserved)
+	}
+	if !owns() {
+		return fs.ErrExist
+	}
+	if err := root.Rename(name, dest); err != nil {
+		if owns() {
+			return errors.Join(err, root.Remove(dest))
+		}
+		return err
+	}
+	return nil
 }
 
 // DeleteContent removes one file or unpacked pack. Root.RemoveAll unlinks
