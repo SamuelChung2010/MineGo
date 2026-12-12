@@ -179,8 +179,10 @@ func (t *summaryTranslator) fill(ctx context.Context, projects []Project) {
 		wg.Go(func() {
 			got, err := t.fetchModrinth(tctx, mrIDs)
 			if err != nil {
-				t.logError(Modrinth, err)
-				t.recordFailure(Modrinth)
+				if ctx.Err() == nil {
+					t.logError(Modrinth, err)
+					t.recordFailure(Modrinth)
+				}
 				return
 			}
 			t.storeCache(Modrinth, mrIDs, got)
@@ -195,8 +197,10 @@ func (t *summaryTranslator) fill(ctx context.Context, projects []Project) {
 			}
 			got, err := t.fetchCurseForge(tctx, modIDs)
 			if err != nil {
-				t.logError(CurseForge, err)
-				t.recordFailure(CurseForge)
+				if ctx.Err() == nil {
+					t.logError(CurseForge, err)
+					t.recordFailure(CurseForge)
+				}
 				return
 			}
 			t.storeCache(CurseForge, validIDs, got)

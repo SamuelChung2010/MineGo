@@ -562,3 +562,63 @@ func TestDeriveTranslateBase(t *testing.T) {
 		t.Errorf("non-MCIM roots sent translate requests: mr=%d cf=%d", f.count(mrTranslate), f.count(cfTranslate))
 	}
 }
+
+func TestSearchTranslateCanceledParentDoesNotTriggerCooldown(t *testing.T) {
+	f := searchFake(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	entered := make(chan Source, 2)
+	block := func(src Source) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			entered <- src
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+	}
+	f.handle(mrTranslate, block(Modrinth))
+	f.handle(cfTranslate, block(CurseForge))
+
+	s := f.service("")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		<-entered
+		<-entered
+		cancel()
+	}()
+
+	res1, err := s.Search(ctx, Query{Type: Mod})
+	if err != nil {
+		t.Fatalf("canceled-during-translate Search returned error: %v", err)
+	}
+	if len(res1.Projects) != 3 {
+		t.Fatalf("got %d projects, want 3", len(res1.Projects))
+	}
+
+	// Next search with a fresh context must NOT be cooled down.
+	f.json(mrTranslate, `[{"project_id":"AANobbMI","translated":"钠渲染引擎"}]`)
+	f.json(cfTranslate, `[{"modid":238222,"translated":"物品管理器"}]`)
+	res2, err := s.Search(context.Background(), Query{Type: Mod})
+	if err != nil {
+		t.Fatalf("follow-up Search failed: %v", err)
+	}
+	if f.count(mrTranslate) != 2 || f.count(cfTranslate) != 2 {
+		t.Fatalf("expected immediate retry without cooldown: mr=%d cf=%d", f.count(mrTranslate), f.count(cfTranslate))
+	}
+	foundMR, foundCF := false, false
+	for _, p := range res2.Projects {
+		if p.Source == Modrinth && p.ID == "AANobbMI" && p.SummaryZH == "钠渲染引擎" {
+			foundMR = true
+		}
+		if p.Source == CurseForge && p.ID == "238222" && p.SummaryZH == "物品管理器" {
+			foundCF = true
+		}
+	}
+	if !foundMR || !foundCF {
+		t.Errorf("follow-up search missed translations: foundMR=%v foundCF=%v", foundMR, foundCF)
+	}
+}

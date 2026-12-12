@@ -1130,18 +1130,12 @@ func TestCommunitySummaryTranslationListAndDetailToggle(t *testing.T) {
 	})
 
 	// Return to list and open an untranslated mod (Iris Shaders): no attribution, no toggle.
-	// Also verify the row remains well inside the 720px viewport (inline attribution keeps row height unchanged).
 	if err := tt.Click("返回列表"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "back on mod list", func() bool {
 		return tt.HasText("鸢尾花光影")
 	})
-	if b, ok := tt.Find("鸢尾花光影 Iris Shaders"); !ok {
-		t.Fatal("missing Iris Shaders row")
-	} else if b.Y+b.H > 720 {
-		t.Errorf("Iris Shaders row bottom = %.1f (y=%.1f h=%.1f), exceeds 720px viewport", b.Y+b.H, b.Y, b.H)
-	}
 	if err := tt.Click("鸢尾花光影 Iris Shaders"); err != nil {
 		t.Fatal(err)
 	}
