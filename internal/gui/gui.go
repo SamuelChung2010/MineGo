@@ -1426,7 +1426,7 @@ func (m *Model) View() {
 					m.downloadHubPage()
 				default:
 					ui.ScrollView().Style(contentScrollStyle).Children(func() {
-						ui.Column().Style(pageContainerStyle).Children(func() {
+						ui.Column().Style(pageContainerStyle, s.When(p == PageDownloads, s.MaxWidth(s.Fill))).Children(func() {
 							switch p {
 							case PageInstanceContent:
 								m.instanceContentPage()

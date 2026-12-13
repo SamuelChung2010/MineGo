@@ -383,7 +383,7 @@ func TestTaskManagerInstallLifecycleAndSteps(t *testing.T) {
 		t.Errorf("post-process stage missing 100%%: %q", tt.Texts())
 	}
 
-	// Finish task: all steps ✓, left summary resets to — / 0 B/s / 0, 清理已完成 enabled.
+	// Finish task: all steps ✓, summary resets to — / 0 B/s / 0, 清理已完成 enabled.
 	m.Apply([]event.Event{
 		{Kind: event.TaskFinished, TaskID: "t1", Stage: "post-process"},
 	})
@@ -576,6 +576,62 @@ func TestTaskManagerParallelTasksSummary(t *testing.T) {
 		}
 	}
 
+	assertCleanTester(t, tt)
+}
+
+func TestTaskManagerResponsiveLayout(t *testing.T) {
+	m := NewModel(nil)
+	tt := ui.NewTester(m.View, 1280, 720)
+	t.Cleanup(tt.Close)
+	if err := tt.Click("任务"); err != nil {
+		t.Fatal(err)
+	}
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "a", Name: "安装 Minecraft 1.21.4", Stage: "download"},
+		{Kind: event.TaskStarted, TaskID: "b", Name: "安装 Minecraft 1.20.4", Stage: "download"},
+	})
+	tt.Frame()
+
+	find := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok || r.W <= 0 || r.H <= 0 {
+			t.Fatalf("missing or empty %q: %+v", label, r)
+		}
+		return r
+	}
+	for _, width := range []float32{1280, 800, 1280} {
+		tt.Resize(width, 720)
+		first := find("总进度")
+		prev := first
+		for _, label := range []string{"下载速度", "剩余文件", "进行中任务"} {
+			r := find(label)
+			if r.Y != first.Y || r.X < prev.X+prev.W || r.X+r.W > width {
+				t.Fatalf("width %.0f: %q not in summary row: %+v after %+v", width, label, r, prev)
+			}
+			prev = r
+		}
+		a, b := find("任务进度 a"), find("任务进度 b")
+		if a.W != b.W || a.Y <= first.Y || b.Y <= first.Y {
+			t.Fatalf("width %.0f: expected equal cards below summary: %+v %+v", width, a, b)
+		}
+		if width == 800 {
+			if a.X != b.X || a.Y == b.Y || a.X+a.W < width-48 {
+				t.Fatalf("expected stacked full-width cards: %+v %+v", a, b)
+			}
+		} else if a.Y != b.Y || min(a.X, b.X)+a.W >= max(a.X, b.X) || max(a.X, b.X)+a.W < width-48 {
+			t.Fatalf("expected two columns filling the workspace: %+v %+v", a, b)
+		}
+	}
+
+	m.Apply([]event.Event{{Kind: event.TaskFinished, TaskID: "a"}})
+	tt.Frame()
+	if err := tt.Click("清理已完成"); err != nil {
+		t.Fatal(err)
+	}
+	if b := find("任务进度 b"); b.W < 900 {
+		t.Errorf("single remaining card did not expand: %+v", b)
+	}
 	assertCleanTester(t, tt)
 }
 
