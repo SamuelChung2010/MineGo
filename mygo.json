@@ -12,5 +12,6 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md"
   ],
-  "linux": { "webview": false }
+  "linux": { "webview": false },
+  "macos": { "minimumSystemVersion": "13.0" }
 }

@@ -3,7 +3,7 @@
 轻量、跨平台、开源的 Minecraft Java 版启动器，体验向 PCL 看齐。Go + [MyGo](https://github.com/egoist/mygo)
 v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
 
-**现状：首个 Alpha 预览版 v0.1.0-alpha.1。** 只提供 Windows x64 安装包，实机验收也在 Windows x64 上进行，已验证的范围见发版说明；其余平台目前只保证能编译。
+**现状：首个 Alpha 预览版 v0.1.0-alpha.1。** 提供 Windows x64 安装包和 macOS Apple Silicon 安装包（实验性）。实机验收主要在 Windows x64 上进行，已验证的范围见发版说明；其余平台目前只保证能编译。
 本版本的功能、已知问题和安装校验步骤见 [发版说明](docs/releases/v0.1.0-alpha.1.md)，后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 已有功能
@@ -20,7 +20,7 @@ v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
 - **界面**：自绘标题栏与像素字标题、页面切换动效；启动、版本、下载、任务、设置页；任务页显示总进度、速度、剩余文件与分步骤清单，下载结束弹出提示；外观可选跟随系统、浅色、深色。
 - **命令行**：`minego-cli` 可列出版本与 Java、安装原版、启动实例，用于测试与排错。
 
-**尚未提供**：微软（正版）账户登录（界面只有占位入口）、自动更新、代码签名、Windows x64 以外平台的安装包。
+**尚未提供**：微软（正版）账户登录（界面只有占位入口）、自动更新、代码签名与 Apple 公证、Linux 与 Intel Mac 的安装包。
 
 ## 账户与认证的限制
 
@@ -30,8 +30,29 @@ v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
 
 ## 安装
 
-发布后可从 GitHub Releases 下载 `minego-launcher-setup-0.1.0-alpha.1-amd64.exe` 与 `SHA256SUMS.txt`，校验后运行安装包（每用户安装，无需管理员权限）。
-安装包未签名，Windows SmartScreen 可能提示“未知发布者”。详细步骤见[发版说明](docs/releases/v0.1.0-alpha.1.md#安装校验与卸载)。
+安装包发布在 GitHub Releases，详细步骤与校验方法见[发版说明](docs/releases/v0.1.0-alpha.1.md#安装校验与卸载)。
+
+### Windows x64
+
+下载 `minego-launcher-setup-0.1.0-alpha.1-amd64.exe` 与 `SHA256SUMS.txt`，校验后运行安装包（每用户安装，无需管理员权限）。
+安装包未签名，Windows SmartScreen 可能提示“未知发布者”，点“更多信息 → 仍要运行”。
+
+### macOS（Apple Silicon，实验性）
+
+1. 下载 `minego-launcher-0.1.0-alpha.1-arm64.dmg` 与 `SHA256SUMS-macos.txt`，在终端校验：
+   ```bash
+   shasum -a 256 -c SHA256SUMS-macos.txt --ignore-missing
+   ```
+2. 双击打开 dmg，把 `MineGo Launcher` 拖到“应用程序”文件夹。
+3. 安装包只有 ad hoc 签名、没有经过 Apple 公证，第一次打开时 macOS 会提示无法验证开发者。确认上一步 SHA-256 校验一致后，按 [Apple 的说明](https://support.apple.com/zh-cn/102445)放行（只需一次）：先双击打开一次并关闭提示，再到“系统设置 → 隐私与安全性”，在页面下方找到 MineGo Launcher，点“仍要打开”并输入密码确认。（macOS 15 起右键“打开”已不能绕过这个提示。）
+   **如果系统提示应用“已损坏”、检测到恶意软件，或 SHA-256 校验不一致，请不要打开，删除安装包并在 Issues 中报告。**
+4. 需要 macOS 13（Ventura）或更高版本、Apple Silicon（M 系列）芯片。没有 Apple Silicon 原生库的旧版 Minecraft（如 1.12.2）会用 x86_64 的 Java 与本地库运行，需要 Rosetta 2（首次需要时系统会提示安装，也可运行 `softwareupdate --install-rosetta`）。
+5. 卸载：把 `MineGo Launcher` 从“应用程序”移到废纸篓即可。
+
+## 打包
+
+- Windows x64：在 GitHub Actions 手动运行 `Release (Alpha Packaging)` 工作流（`.github/workflows/release.yml`），产物与 SHA256 在工作流的 artifact 中。
+- macOS Apple Silicon：在 Mac 上于仓库根目录运行 `bash release/build-macos.sh`，产物在 `dist/macos-arm64/`。
 
 ## 构建与运行
 
