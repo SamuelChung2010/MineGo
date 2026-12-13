@@ -3,14 +3,15 @@
 轻量、跨平台、开源的 Minecraft Java 版启动器，体验向 PCL 看齐。Go + [MyGo](https://github.com/egoist/mygo)
 v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
 
-**现状：首个 Alpha 预览版 v0.1.0-alpha.1。** 只提供 Windows x64 安装包（在 GitHub Releases 下载），也只在 Windows x64 上完整实机验证；其余平台目前只保证能编译。
+**现状：首个 Alpha 预览版 v0.1.0-alpha.1。** 只提供 Windows x64 安装包，实机验收也在 Windows x64 上进行，已验证的范围见发版说明；其余平台目前只保证能编译。
 本版本的功能、已知问题和安装校验步骤见 [发版说明](docs/releases/v0.1.0-alpha.1.md)，后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 已有功能
 
 - **原版**：浏览正式版与快照，安装并用离线账户启动；按版本需求自动发现或下载合适的 Java（Mojang 官方运行时），也可在设置中手动指定。
 - **加载器**：安装 Fabric、Quilt、Forge、NeoForge。
-- **社区资源**：搜索并下载 Mod、整合包、数据包、资源包、光影，来源为 Modrinth 与 CurseForge（经 [MCIM](https://mod.mcimirror.top) 镜像，CurseForge 只走 MCIM）；
+- **社区资源**：搜索并下载 Mod、整合包、数据包、资源包、光影，来源为 Modrinth 与 CurseForge。搜索等 API 请求经 [MCIM](https://mod.mcimirror.top) 镜像（CurseForge API 只走 MCIM，Modrinth 可回退官方 API）；
+  文件先从官方 CDN 下载，`cdn.modrinth.com` 与 `edge.forgecdn.net` 失败时再试 MCIM，其他 CDN 只直连；
   可按分类、游戏版本、加载器筛选，下载到实例时可一并下载必需的依赖；Mod 简介可显示 MCIM 提供的中文译文。
 - **整合包**：Modrinth（.mrpack）与 CurseForge 整合包安装为新实例，也可从本地文件导入。
 - **版本与内容管理**：卸载游戏版本和整合包实例；管理实例中的模组、光影、资源包和数据包（启用/禁用、删除、打开文件夹）。
@@ -29,7 +30,7 @@ v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
 
 ## 安装
 
-从 GitHub Releases 下载 `minego-launcher-setup-0.1.0-alpha.1-amd64.exe` 与 `SHA256SUMS.txt`，校验后运行安装包（每用户安装，无需管理员权限）。
+发布后可从 GitHub Releases 下载 `minego-launcher-setup-0.1.0-alpha.1-amd64.exe` 与 `SHA256SUMS.txt`，校验后运行安装包（每用户安装，无需管理员权限）。
 安装包未签名，Windows SmartScreen 可能提示“未知发布者”。详细步骤见[发版说明](docs/releases/v0.1.0-alpha.1.md#安装校验与卸载)。
 
 ## 构建与运行
