@@ -139,7 +139,7 @@ func TestNavigationAndDownloads(t *testing.T) {
 func TestHomePage(t *testing.T) {
 	fc, _, tt := newWiredTestHarness(t, fakecore.Options{})
 
-	if !tt.HasText("启动游戏") || tt.HasText("尚未启动") || !tt.HasText("原版 1.21.4") {
+	if !tt.HasText("启动游戏") || tt.HasText("尚未启动") || !tt.HasExactText("1.21.4") || tt.HasText("原版 1.21.4") {
 		t.Fatalf("unexpected initial home page: %q", tt.Texts())
 	}
 
@@ -156,7 +156,7 @@ func TestHomePage(t *testing.T) {
 	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("原版 1.20.1"); err != nil {
+	if err := tt.Click("1.20.1"); err != nil {
 		t.Fatal(err)
 	}
 	clearAndType(t, tt, "离线玩家名", "Alex")
@@ -229,7 +229,8 @@ func TestVersionsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	clearAndType(t, tt, "搜索版本", "1.12")
-	if !tt.HasExactText("1.12.2") || tt.HasExactText("1.21.4") {
+	// The sidebar still shows the current version independently of the search.
+	if !tt.HasExactText("共 1 个版本") || !tt.HasExactText("1.12.2") || tt.HasText("已安装") {
 		t.Errorf("search filter mismatch: %q", tt.Texts())
 	}
 
@@ -588,6 +589,22 @@ func TestLaunchWaitsForSettingsSaveAndHandlesError(t *testing.T) {
 	assertCleanTester(t, tt)
 }
 
+func TestShortVersionLabels(t *testing.T) {
+	_, labels := instanceOptionLabels([]instance.Instance{
+		{ID: "a", Name: "原版 26.4", VersionID: "26.4"},
+		{ID: "b", Name: "26.4", VersionID: "26.4"},
+		{ID: "c", Name: "原版 26.4 生存", VersionID: "26.4"},
+		{ID: "d", Name: "26.4-Forge_67.0.4", VersionID: "26.4"},
+	})
+	for id, want := range map[string]string{
+		"a": "26.4 [a]", "b": "26.4 [b]", "c": "原版 26.4 生存", "d": "26.4-Forge_67.0.4",
+	} {
+		if got := labels[id]; got != want {
+			t.Errorf("label for %s = %q, want %q", id, got, want)
+		}
+	}
+}
+
 // Review #2: Duplicate instance names/versions must be selected and launched by
 // instance ID, with distinguishable dropdown labels.
 func TestDuplicateInstanceSelectionByID(t *testing.T) {
@@ -616,7 +633,7 @@ func TestDuplicateInstanceSelectionByID(t *testing.T) {
 	})
 
 	// The launch button shows the disambiguated name of the selected instance.
-	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 6144 || !tt.HasExactText("原版 1.21.4 [inst-b]") {
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 6144 || !tt.HasExactText("1.21.4 [inst-b]") {
 		t.Fatalf("expected inst-b selected initially, got %q", tt.Texts())
 	}
 
@@ -642,10 +659,10 @@ func TestDuplicateInstanceSelectionByID(t *testing.T) {
 	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("原版 1.21.4 [inst-a]"); err != nil {
+	if err := tt.Click("1.21.4 [inst-a]"); err != nil {
 		t.Fatal(err)
 	}
-	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 2048 || !tt.HasExactText("原版 1.21.4 [inst-a]") {
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 2048 || !tt.HasExactText("1.21.4 [inst-a]") {
 		t.Fatalf("expected inst-a metadata (2048 MB), got %q", tt.Texts())
 	}
 	if err := tt.Click("启动游戏"); err != nil {
@@ -1228,7 +1245,7 @@ func TestSlowJavaRuntimesDoesNotOverwriteSettingsOnLaunchOrSave(t *testing.T) {
 
 	// Wait until Instances loaded while Settings and JavaRuntimes are still blocked.
 	waitUntil(t, tt, "instances loaded before settings", func() bool {
-		return tt.HasText("原版 1.21.4")
+		return tt.HasExactText("1.21.4")
 	})
 
 	// Launch button must be disabled before Settings loads (clicking must not save or launch).

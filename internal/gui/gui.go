@@ -1463,6 +1463,9 @@ func navigationItem(selected *ui.Signal[string], id string, icon *ui.SVG, label 
 }
 
 func instanceBaseLabel(in instance.Instance) string {
+	if in.VersionID != "" && in.Name == "原版 "+in.VersionID {
+		return in.VersionID
+	}
 	if in.VersionID == "" || strings.Contains(in.Name, in.VersionID) {
 		return in.Name
 	}
