@@ -226,7 +226,7 @@ func (m *Model) startLaunch() {
 	m.launchStatus.Set("正在保存配置并启动：" + inst.Name)
 
 	if m.api == nil {
-		m.launchPending = false
+		m.settleLaunch("")
 		return
 	}
 	st := m.buildSettingsFromSignals()
@@ -235,7 +235,7 @@ func (m *Model) startLaunch() {
 	if post == nil {
 		defer setCancel()
 		if err := m.writeSettings(setSeq, st); err != nil {
-			m.launchPending = false
+			m.settleLaunch("")
 			m.launchState.Set("failed")
 			m.launchStatus.Set("启动失败：保存配置失败")
 			m.launchNotice.Set("保存配置失败：" + err.Error())
@@ -246,7 +246,7 @@ func (m *Model) startLaunch() {
 			m.baseSettings = st
 		}
 		id := m.api.Launch(inst.ID)
-		m.launchPending = false
+		m.settleLaunch(string(id))
 		m.lastLaunchTaskID.Set(string(id))
 		m.syncLaunchFromRecord(string(id))
 		return
@@ -263,7 +263,7 @@ func (m *Model) startLaunch() {
 				if !m.isLaunchActive(attempt) {
 					return
 				}
-				m.launchPending = false
+				m.settleLaunch("")
 				m.launchState.Set("failed")
 				m.launchStatus.Set("启动失败：保存配置失败")
 				m.launchNotice.Set("保存配置失败：" + err.Error())
@@ -274,17 +274,19 @@ func (m *Model) startLaunch() {
 		id := api.Launch(instID)
 		if !m.isLaunchActive(attempt) {
 			api.Cancel(id)
+			post(func() { m.quietTasks[string(id)] = true })
 			return
 		}
 		post(func() {
 			if !m.isLaunchActive(attempt) {
 				api.Cancel(id)
+				m.quietTasks[string(id)] = true
 				return
 			}
 			if !m.isStaleSettings(sSeq) {
 				m.baseSettings = cfg
 			}
-			m.launchPending = false
+			m.settleLaunch(string(id))
 			m.lastLaunchTaskID.Set(string(id))
 			m.syncLaunchFromRecord(string(id))
 		})
@@ -293,7 +295,7 @@ func (m *Model) startLaunch() {
 
 func (m *Model) cancelLaunch() {
 	m.markLaunchCancelled()
-	m.launchPending = false
+	m.settleLaunch("")
 	if id := m.lastLaunchTaskID.Peek(); id != "" {
 		m.cancelTask(id)
 		return

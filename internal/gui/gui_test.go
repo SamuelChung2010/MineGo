@@ -342,7 +342,6 @@ func TestInstallOutcomes(t *testing.T) {
 	if cancelTaskID == "" {
 		t.Fatal("could not find task ID for 25w14a")
 	}
-	dismissToasts(tt) // the failure toast of 25w13a covers the card
 	if err := tt.Click("取消 " + cancelTaskID); err != nil {
 		t.Fatalf("click cancel: %v", err)
 	}

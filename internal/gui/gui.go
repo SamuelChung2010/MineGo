@@ -199,6 +199,12 @@ type Model struct {
 	// not missed.
 	launchPending bool
 	launchRecords map[string]launchRecord
+	// heldEnded are tasks that ended while a launch was pending: until
+	// Launch returns its ID, any of them may be that launch, which gets no
+	// toast (settleLaunch). quietTasks are launches given up before their
+	// ID arrived, which get none either. Main thread only.
+	heldEnded  []TaskRow
+	quietTasks map[string]bool
 	// launchGameID is the game session (event TaskID of game.*) that the
 	// latest launch started; once set, the game, not the launch task, drives
 	// the launch card. Main thread only.
@@ -303,6 +309,7 @@ func NewModel(api core.API) *Model {
 		versionsTimeout: 60 * time.Second,
 		baseSettings:    settings.Settings{Schema: settings.SchemaVersion, DownloadSource: "official"},
 		launchRecords:   make(map[string]launchRecord),
+		quietTasks:      make(map[string]bool),
 		page:            ui.NewSignal(PageHome),
 		tasks:           ui.NewStore([]TaskRow(nil)),
 		settingsLoaded:  ui.NewSignal(api == nil),
@@ -1159,15 +1166,17 @@ func (m *Model) Apply(batch []event.Event) {
 				r.BytesPerSec = 0
 				mark(&finishedTaskIDs, e.TaskID)
 			}
-			if e.Kind == event.TaskFinished || e.Kind == event.TaskFailed {
-				if _, launching := m.launchRecords[e.TaskID]; !launching && r.Kind != taskKindLaunch && e.TaskID != lastLaunchID {
-					ended = append(ended, *r)
-				}
+			if (e.Kind == event.TaskFinished || e.Kind == event.TaskFailed) && r.Kind != taskKindLaunch && e.TaskID != lastLaunchID && !m.quietTasks[e.TaskID] {
+				ended = append(ended, *r)
 			}
 		}
 	})
-	for _, r := range ended {
-		m.notifyTaskEnded(r)
+	if m.launchPending {
+		m.heldEnded = append(m.heldEnded, ended...)
+	} else {
+		for _, r := range ended {
+			m.notifyTaskEnded(r)
+		}
 	}
 
 	// Record per-task launch progress only for active/pending launch tasks (not
@@ -1274,11 +1283,27 @@ func taskToast(t ui.ToastParts) {
 	})
 }
 
+// settleLaunch ends a pending launch: id is its task, or "" when it never
+// started. The tasks that ended meanwhile, except that launch, get their
+// toasts now.
+func (m *Model) settleLaunch(id string) {
+	m.launchPending = false
+	held := m.heldEnded
+	m.heldEnded = nil
+	for _, r := range held {
+		if r.ID != id {
+			m.notifyTaskEnded(r)
+		}
+	}
+}
+
 // notifyTaskEnded tells the user, wherever they are in the window, that a
 // download or install task finished or failed (issue #82). Launches have
 // their own card on the home page and are not announced here.
 func (m *Model) notifyTaskEnded(r TaskRow) {
-	if m.toast == nil {
+	// The task manager shows the outcome itself, and a toast there would
+	// cover the other tasks' buttons.
+	if m.toast == nil || m.page.Peek() == PageDownloads {
 		return
 	}
 	t := ui.Toast{
@@ -1415,6 +1440,12 @@ func (m *Model) WindowView(minimize, closeWindow func()) {
 	c := ui.Current()
 	m.setPost(c.Post)
 	m.toast = c.AddToast
+	// Opening the task manager clears the task toasts it now shows.
+	ui.Watch(m.page.Get, func(page, _ string) {
+		if page == PageDownloads {
+			c.CloseToast("")
+		}
+	})
 	// Toasts sit at the bottom right, above the activity bar, so they
 	// never cover it.
 	ui.ToastViewportBase(func(v ui.Element) {
