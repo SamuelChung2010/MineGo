@@ -262,7 +262,7 @@ func TestFirstRunCreatesLatestReleaseInstance(t *testing.T) {
 	if len(insts) != 1 || insts[0].ID != want.ID || insts[0].Name != want.Name || insts[0].VersionID != want.VersionID || !insts[0].Isolated {
 		t.Errorf("instances = %+v, want [%+v]", insts, want)
 	}
-	if !tt.HasText("版本 1.21.4 · 版本隔离") {
+	if !tt.HasExactText("1.21.4") || tt.HasText("还没有游戏版本") {
 		t.Errorf("selected instance not described: %q", tt.Texts())
 	}
 	assertCleanTester(t, tt)
@@ -676,7 +676,11 @@ func TestFailuresExplained(t *testing.T) {
 		{Kind: event.TaskStarted, TaskID: "t1", Name: "安装 26.4"},
 		{Kind: event.TaskFailed, TaskID: "t1", Stage: "download", Err: &event.ErrorInfo{Code: "download.network", Message: "dial tcp: i/o timeout"}},
 	})
-	if err := tt.Click("任务"); err != nil {
+	tt.Frame()
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("下载记录"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("网络连接失败，请检查网络或代理设置") || !tt.HasText("失败原因：dial tcp: i/o timeout（download.network）") ||

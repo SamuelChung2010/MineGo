@@ -5,6 +5,12 @@ import "github.com/egoist/mygo/ui"
 // Minimal 16x16 monochrome SVG icons for the left navigation sidebar, parsed
 // once at package initialization.
 var (
+	iconShield = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 L14 3.6 V7 C14 10.5 11 13.1 8 14.5 C5 13.1 2 10.5 2 7 V3.6 Z"/><path d="M5.2 7.5 L7.2 9.5 L11 5.7"/></svg>`,
+	))
+	iconUser = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="5" r="3"/><path d="M2.6 14 C2.6 8.5 13.4 8.5 13.4 14"/></svg>`,
+	))
 	iconPlay = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="4.5,2.5 13,8 4.5,13.5"/></svg>`,
 	))

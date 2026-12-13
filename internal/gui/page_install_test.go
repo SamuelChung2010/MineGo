@@ -237,8 +237,8 @@ func TestInstallPageSubmitVanillaAndLoaderInstallGame(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads || !tt.HasText("任务管理") {
-		t.Fatalf("expected jump to tasks page after install, page=%q texts=%q", m.page.Peek(), tt.Texts())
+	if m.page.Peek() != PageVersions || !tt.HasText("版本列表") {
+		t.Fatalf("expected version list after install, page=%q texts=%q", m.page.Peek(), tt.Texts())
 	}
 	reqs := rec.Requests()
 	if len(reqs) != 1 {
@@ -296,8 +296,8 @@ func TestInstallPageSubmitVanillaAndLoaderInstallGame(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads {
-		t.Fatalf("expected jump to tasks page, got %q", m.page.Peek())
+	if m.page.Peek() != PageVersions {
+		t.Fatalf("expected version list, got %q", m.page.Peek())
 	}
 	reqs = rec.Requests()
 	if len(reqs) != 2 {

@@ -621,7 +621,7 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Mod detail -> InstallContent with WithDependencies=true -> jumps to PageDownloads.
+	// 1. Mod detail -> InstallContent with WithDependencies=true -> stays on detail.
 	if err := tt.Click("Mod"); err != nil {
 		t.Fatal(err)
 	}
@@ -657,21 +657,22 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 	if tt.HasText("这个文件可能不兼容") || len(rec.InstallReqs()) != 0 {
 		t.Fatalf("confirmation not dismissed cleanly")
 	}
-	// Click download again and confirm -> installs and jumps to PageDownloads.
+	// Click download again and confirm -> installs without navigating.
 	if err := tt.Click("下载 " + irisFiles[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("确认继续安装"); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads || !tt.HasText("任务管理") {
-		t.Fatalf("expected jump to tasks page after confirming install, page=%q", m.page.Peek())
+	if m.page.Peek() != PageVersions || !tt.HasText("同时安装必需依赖") {
+		t.Fatalf("expected to remain on detail after confirming install, page=%q", m.page.Peek())
 	}
 	reqs := rec.InstallReqs()
 	if len(reqs) != 1 || reqs[0].Type != content.Mod || !reqs[0].WithDependencies || reqs[0].File.ID != irisFiles[0].ID {
 		t.Fatalf("InstallContent req = %+v", reqs)
 	}
 	// Verify task appears on Tasks page.
+	openActivity(t, tt)
 	waitUntil(t, tt, "mod install task visible", func() bool {
 		return tt.HasText("安装 ")
 	})
@@ -697,8 +698,8 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 	if err := tt.Click("下载 " + dpFiles[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads {
-		t.Fatalf("expected jump to tasks page for datapack, page=%q", m.page.Peek())
+	if m.page.Peek() != PageVersions {
+		t.Fatalf("expected to remain on detail for datapack, page=%q", m.page.Peek())
 	}
 	reqs = rec.InstallReqs()
 	if len(reqs) != 2 || reqs[1].Type != content.Datapack || reqs[1].World != "新的世界" {
@@ -988,7 +989,7 @@ func TestCommunityDetailCompatibleModAndEnabledModpack(t *testing.T) {
 	if err := tt.Click("下载 " + compatFile.ID); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads || len(rec.InstallReqs()) != 1 {
+	if m.page.Peek() != PageVersions || len(rec.InstallReqs()) != 1 {
 		t.Fatalf("compatible mod did not install directly: page=%q reqs=%+v", m.page.Peek(), rec.InstallReqs())
 	}
 
@@ -1013,8 +1014,8 @@ func TestCommunityDetailCompatibleModAndEnabledModpack(t *testing.T) {
 	if err := tt.Click("安装 " + mpFiles[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads {
-		t.Fatalf("expected jump to tasks page for modpack, page=%q", m.page.Peek())
+	if m.page.Peek() != PageVersions {
+		t.Fatalf("expected to remain on detail for modpack, page=%q", m.page.Peek())
 	}
 	mpReqs := rec.ModpackReqs()
 	if len(mpReqs) != 1 || mpReqs[0].FileID != mpFiles[0].ID || mpReqs[0].InstanceName != "我的优化包" {

@@ -9,6 +9,7 @@ import (
 )
 
 type taskSummary struct {
+	Name           string // label when a single task is running
 	Running        int
 	Done           int
 	Failed         int
@@ -34,11 +35,38 @@ type stepDisplay struct {
 	Status string
 }
 
-func (m *Model) downloadsPage() {
-	summary := m.tasks.Select(func(rows *[]TaskRow) taskSummary {
-		return summarizeTasks(*rows)
+// The bottom bar lives outside page lifetimes. Progress events update its
+// bindings without recreating the button or interrupting keyboard focus.
+func (m *Model) activityBar(summary *ui.Memo[taskSummary]) {
+	ui.Show(func() bool { return m.page.Get() != PageDownloads && summary.Get().Running > 0 }, func() {
+		ui.ButtonBase().Label("查看任务详情").Style(activityStyle).OnClick(func() {
+			m.SetPage(PageDownloads)
+		}).Children(func() {
+			ui.Icon(iconDownload).Style(square(iconSmall), successTextStyle)
+			ui.Text(func() string {
+				st := summary.Get()
+				if st.Running > 1 {
+					return fmt.Sprintf("%d 项进行中", st.Running)
+				}
+				return st.Name
+			}).Style(flexStyle, strongStyle, s.SingleLine(true))
+			ui.Text(func() string { return formatSummarySpeed(summary.Get().BytesPerSec) }).Style(captionStyle)
+			ui.Box().Style(activityTrackStyle).Children(func() {
+				animatedProgress(func() float64 { return summary.Get().Progress }, "总下载进度")
+			})
+			ui.Text(func() string {
+				st := summary.Get()
+				if !st.HasProgress {
+					return "进行中"
+				}
+				return formatTotalProgress(st)
+			}).Style(activityValueStyle)
+			ui.Icon(iconChevronRight).Style(square(iconSmall), mutedStyle)
+		})
 	})
+}
 
+func (m *Model) downloadsPage(summary *ui.Memo[taskSummary], back func()) {
 	headerSubtitle := ui.NewMemo(func() string {
 		st := summary.Get()
 		return fmt.Sprintf("进行中 %d · 已完成 %d · 失败 %d", st.Running, st.Done, st.Failed)
@@ -59,6 +87,9 @@ func (m *Model) downloadsPage() {
 
 	// Page header.
 	ui.Row().Style(pageHeaderRowStyle).Children(func() {
+		ui.ButtonBase().Label("返回上一页").Style(ghostStyle).OnClick(back).Children(func() {
+			ui.Icon(iconArrowLeft).Style(square(iconSmall))
+		})
 		ui.Column().Style(s.Grow(1), s.Gap(sp4)).Children(func() {
 			ui.Text("任务管理").Style(pageTitleStyle)
 			ui.Text(headerSubtitle).Style(mutedStyle)
@@ -262,6 +293,7 @@ func summarizeTasks(rows []TaskRow) taskSummary {
 		switch r.State {
 		case "running":
 			out.Running++
+			out.Name = r.Name
 			if r.BytesPerSec > 0 {
 				out.BytesPerSec += r.BytesPerSec
 			}

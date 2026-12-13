@@ -604,7 +604,7 @@ func (m *Model) projectIconView(t content.ProjectType, iconURL string, detail bo
 	})
 }
 
-func (m *Model) communityPage(t content.ProjectType) {
+func (m *Model) communityPage(t content.ProjectType, list *ui.ScrollState) {
 	st := m.contentState(t)
 	if st == nil {
 		return
@@ -616,15 +616,13 @@ func (m *Model) communityPage(t content.ProjectType) {
 		}
 		return string(p.Source) + "/" + p.ID
 	}, func(key string) {
-		ui.Column().Style(sectionStyle, pageMotion).Children(func() {
-			if key != "" {
-				if p := st.selectedProject.Peek(); p != nil {
-					m.contentDetailPage(t, *p)
-					return
-				}
+		if key != "" {
+			if p := st.selectedProject.Peek(); p != nil {
+				pageScroll(nil, func() { m.contentDetailPage(t, *p) })
+				return
 			}
-			m.contentListPage(t)
-		})
+		}
+		pageScroll(list, func() { m.contentListPage(t) })
 	})
 }
 

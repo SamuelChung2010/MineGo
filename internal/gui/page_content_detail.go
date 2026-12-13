@@ -488,7 +488,6 @@ func (m *Model) installContentFile(t content.ProjectType, f content.File, force 
 		World:            world,
 		WithDependencies: withDeps,
 	})
-	m.page.Set(PageDownloads)
 }
 
 func (m *Model) installModpackFile(t content.ProjectType, p content.Project, f content.File) {
@@ -507,7 +506,6 @@ func (m *Model) installModpackFile(t content.ProjectType, p content.Project, f c
 		FileID:       f.ID,
 		InstanceName: strings.TrimSpace(st.modpackInstanceName.Peek()),
 	})
-	m.page.Set(PageDownloads)
 }
 
 // importLocalModpack asks for a local .mrpack or CurseForge zip, then
@@ -536,7 +534,6 @@ func (m *Model) importLocalModpack(t content.ProjectType) {
 				return
 			}
 			api.InstallModpack(core.ModpackRequest{Path: paths[0]})
-			m.page.Set(PageDownloads)
 		})
 	}()
 }

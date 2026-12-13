@@ -99,9 +99,8 @@ func TestNavigationAndDownloads(t *testing.T) {
 	if !tt.HasText("启动游戏") {
 		t.Fatalf("home page not shown: %q", tt.Texts())
 	}
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
 	if !tt.HasText("没有任务") {
 		t.Fatalf("downloads page not shown: %q", tt.Texts())
 	}
@@ -140,7 +139,7 @@ func TestNavigationAndDownloads(t *testing.T) {
 func TestHomePage(t *testing.T) {
 	fc, _, tt := newWiredTestHarness(t, fakecore.Options{})
 
-	if !tt.HasText("启动游戏") || !tt.HasText("尚未启动") || !tt.HasText("原版 1.21.4") {
+	if !tt.HasText("启动游戏") || tt.HasText("尚未启动") || !tt.HasText("原版 1.21.4") {
 		t.Fatalf("unexpected initial home page: %q", tt.Texts())
 	}
 
@@ -248,7 +247,7 @@ func TestInstallOutcomes(t *testing.T) {
 		},
 	})
 
-	// 1. Install success: 1.12.2 -> Install page -> 开始安装 (jumps to Downloads) -> Complete -> Versions shows 已安装.
+	// 1. Install success: 1.12.2 -> Install page -> 开始安装 -> open progress -> Complete -> Versions shows 已安装.
 	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -258,6 +257,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
+	openActivity(t, tt)
 	waitUntil(t, tt, "install 1.12.2 started", func() bool {
 		return tt.HasText("安装 Minecraft 1.12.2")
 	})
@@ -293,6 +293,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
+	openActivity(t, tt)
 	waitUntil(t, tt, "install 25w13a started", func() bool {
 		return tt.HasText("安装 Minecraft 25w13a")
 	})
@@ -312,6 +313,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
+	openActivity(t, tt)
 	waitUntil(t, tt, "install 25w14a started", func() bool {
 		return tt.HasText("安装 Minecraft 25w14a")
 	})
@@ -613,8 +615,8 @@ func TestDuplicateInstanceSelectionByID(t *testing.T) {
 		fc.Close()
 	})
 
-	// Initial selection must show inst-b's disambiguated label and metadata (6144 MB).
-	if !tt.HasText("原版 1.21.4 [inst-b]") || !tt.HasText("6144 MB") {
+	// The launch button shows the disambiguated name of the selected instance.
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 6144 || !tt.HasExactText("原版 1.21.4 [inst-b]") {
 		t.Fatalf("expected inst-b selected initially, got %q", tt.Texts())
 	}
 
@@ -643,7 +645,7 @@ func TestDuplicateInstanceSelectionByID(t *testing.T) {
 	if err := tt.Click("原版 1.21.4 [inst-a]"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("2048 MB") {
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 2048 || !tt.HasExactText("原版 1.21.4 [inst-a]") {
 		t.Fatalf("expected inst-a metadata (2048 MB), got %q", tt.Texts())
 	}
 	if err := tt.Click("启动游戏"); err != nil {
@@ -1102,7 +1104,7 @@ func TestDuplicateInstanceNameCollidingWithFormattedID(t *testing.T) {
 	})
 
 	// Initial selection must be inst-a (2048 MB), with a label distinct from inst-c.
-	if !tt.HasText("2048 MB") {
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 2048 || !tt.HasExactText("Vanilla 1.20.1 [inst-a #2]") {
 		t.Fatalf("expected inst-a (2048 MB) selected initially, got %q", tt.Texts())
 	}
 
@@ -1123,14 +1125,14 @@ func TestDuplicateInstanceNameCollidingWithFormattedID(t *testing.T) {
 	m.Apply([]event.Event{{Kind: event.TaskFinished, TaskID: m.lastLaunchTaskID.Peek()}})
 	tt.Frame()
 
-	// Pick inst-c (whose literal name is "Vanilla 1.20.1 [inst-a]") -> must show 8192 MB and launch inst-c.
+	// Pick inst-c (whose literal name is "Vanilla 1.20.1 [inst-a]") -> must select and launch inst-c.
 	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("Vanilla 1.20.1 [inst-a]"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("8192 MB") {
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 8192 || !tt.HasExactText("Vanilla 1.20.1 [inst-a]") {
 		t.Fatalf("expected inst-c (8192 MB) selected, got %q", tt.Texts())
 	}
 	if err := tt.Click("启动游戏"); err != nil {

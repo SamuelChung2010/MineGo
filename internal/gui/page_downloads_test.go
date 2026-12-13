@@ -301,9 +301,8 @@ func TestTaskManagerEmptyState(t *testing.T) {
 	tt := ui.NewTester(m.View, 1040, 680)
 	t.Cleanup(tt.Close)
 
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
 	for _, want := range []string{"任务管理", "总进度", "—", "下载速度", "0 B/s", "剩余文件", "0", "没有任务", "前往版本列表"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q on empty task manager page: %q", want, tt.Texts())
@@ -320,9 +319,8 @@ func TestTaskManagerInstallLifecycleAndSteps(t *testing.T) {
 	tt := ui.NewTester(m.View, 1040, 680)
 	t.Cleanup(tt.Close)
 
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
 
 	// Register t1 as an install task via installingByVersion (no name parsing).
 	m.installingByVersion.Set(map[string]string{"1.21.4": "t1"})
@@ -410,9 +408,8 @@ func TestTaskManagerLaunchStepsAndOptionalStages(t *testing.T) {
 	tt := ui.NewTester(m.View, 1040, 680)
 	t.Cleanup(tt.Close)
 
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
 
 	m.lastLaunchTaskID.Set("launch-1")
 	m.Apply([]event.Event{
@@ -462,6 +459,7 @@ func TestTaskManagerFailureAndCancel(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
+	openActivity(t, tt)
 	for fc.StepAll() > 0 {
 	}
 	waitUntil(t, tt, "25w13a failed on task manager page", func() bool {
@@ -482,6 +480,7 @@ func TestTaskManagerFailureAndCancel(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
+	openActivity(t, tt)
 	cancelID := m.installingByVersion.Peek()["25w14a"]
 	if cancelID == "" {
 		t.Fatal("missing installing task ID for 25w14a")
@@ -509,9 +508,8 @@ func TestTaskManagerParallelTasksSummary(t *testing.T) {
 	tt := ui.NewTester(m.View, 1040, 680)
 	t.Cleanup(tt.Close)
 
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
 
 	m.installingByVersion.Set(map[string]string{
 		"1.20.4": "t1",
@@ -583,9 +581,8 @@ func TestTaskManagerResponsiveLayout(t *testing.T) {
 	m := NewModel(nil)
 	tt := ui.NewTester(m.View, 1280, 720)
 	t.Cleanup(tt.Close)
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
 	m.Apply([]event.Event{
 		{Kind: event.TaskStarted, TaskID: "a", Name: "安装 Minecraft 1.21.4", Stage: "download"},
 		{Kind: event.TaskStarted, TaskID: "b", Name: "安装 Minecraft 1.20.4", Stage: "download"},
@@ -640,9 +637,8 @@ func TestTaskManagerNarrowWindowLayout(t *testing.T) {
 	tt := ui.NewTester(m.View, 780, 520)
 	t.Cleanup(tt.Close)
 
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
 	m.installingByVersion.Set(map[string]string{"1.21.4": "t1"})
 	m.Apply([]event.Event{
 		{

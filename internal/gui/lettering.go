@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The sidebar lettering is a 45 × 10 pixel grid. # is the main face,
+// The title lettering is a 45 × 10 pixel grid. # is the main face,
 // + the accent. Keep the text available to assistive technology.
 var mineGoLetters = [...]string{
 	"##.....##.....................++++++.........",
@@ -22,7 +22,7 @@ var mineGoLetters = [...]string{
 	"##.....##.##.##...##..#####...++++++...+++++.",
 }
 
-func sidebarTitle() {
+func windowTitle() {
 	hop := ui.NewAnimated(0, ui.Animation{Duration: pageDuration})
 	ui.ButtonBase().Label("MineGo").Style(letteringStyle).OnClick(func() {
 		// A single hop on demand. Play settles on the baseline immediately
@@ -53,7 +53,7 @@ func sidebarTitle() {
 				if face == '.' {
 					continue
 				}
-				color := ink
+				color := onBrand
 				if face == '+' {
 					color = letterGreen
 				}

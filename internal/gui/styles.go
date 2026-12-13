@@ -11,7 +11,7 @@ import (
 // particular window size or display scale.
 const (
 	sp4                   = 4
-	letterPixel           = 3
+	letterPixel           = 2
 	sp8                   = 8
 	sp12                  = 12
 	sp16                  = 16
@@ -37,9 +37,8 @@ const (
 	buttonHeight          = 36
 	searchHeight          = 40
 	launchHeight          = 48
-	recentMinWidth        = 240
 	projectMinWidth       = 300
-	taskMinWidth          = 360
+	taskMinWidth          = 384
 	progressHeight        = 6
 	optionMarkWidth       = 14
 	versionLabelMinWidth  = 132
@@ -83,7 +82,11 @@ var (
 	brandHover   = pair("#106940", "#106940")
 	brandPressed = pair("#0C5534", "#0C5534")
 	brandInk     = pair("#10623F", "#69E3A1")
-	letterGreen  = pair("#137B4C", "#50D890")
+	letterGreen  = s.Hex("#9DF4C6")
+	headerStart  = pair("#086347", "#103E37")
+	headerEnd    = pair("#0D7565", "#135145")
+	mist         = pair("#CDEEE8", "#123430")
+	headerHover  = onBrand.Alpha(.12)
 	infoInk      = pair("#005C76", "#74DEFA")
 	warningInk   = pair("#7D4905", "#FFD18A")
 	dangerInk    = pair("#A3222A", "#FF969A")
@@ -123,12 +126,10 @@ func pill(fill, fg s.Color) s.Attr {
 	return s.Of(s.Padding(sp4, sp8), s.Radius(radiusPill), s.Background(fill), s.TextColor(fg), s.FontSize(fontCaption), s.FontWeight(s.Medium), s.SingleLine(true))
 }
 
-// Only one version pick carries the check at a time.
-type versionCheck struct{}
+// The active marker moves between download categories.
+type categoryMark struct{}
 
 var (
-	versionCheckStyle = s.Of(strongStyle, s.TextColor(brandInk), s.FontSize(fontAction),
-		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: pageDuration, Ease: ui.EaseOut}, Match: versionCheck{}}))
 	doneMotion  = s.Of(s.Enter(s.Opacity(0), s.Scale(.85)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: pageDuration, Ease: ui.EaseOut}, Pose: true, Opacity: true}))
 	hoverMotion = ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: hoverDuration, Ease: ui.EaseOut}, Colors: true, Shadow: true, Pose: true})
 	// Do not retain the outgoing page, even if navigation changes mid-flight.
@@ -145,33 +146,42 @@ var (
 	outlineStyle       = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	separator          = s.Rule{Width: 1, Color: s.Palette.Border}
 	rootStyle          = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background))
-	sidebarWrapStyle   = s.Of(s.Width(184), s.Height(s.Fill), s.NoShrink(true), s.Background(s.Palette.Surface), s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border))
-	brandBoxStyle      = s.Of(s.Padding(sp24, sp24, sp16, sp24), s.Align(s.Center))
+	titleBarStyle      = s.Of(lineStyle, s.Height(launchHeight), s.NoShrink(true), ui.GradientFill(ui.LinearGradient{From: headerStart, To: headerEnd, Angle: 90}))
+	titleWingStyle     = s.Of(flexStyle, s.Basis(0), s.Align(s.Center), s.Height(s.Fill))
+	tabRowStyle        = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(sp8))
+	tabStyle           = s.Of(s.Radius(radiusPill), s.Gap(sp8), s.Padding(0, sp16), s.MinHeight(sp32), strongStyle, s.Pressed(s.Scale(.98)), hoverMotion)
+	titleTabStyle      = s.Of(tabStyle, s.TextColor(onBrand), s.Hover(s.Background(headerHover)), s.Checked(s.Background(onBrand), s.TextColor(headerStart)))
+	accountTabStyle    = s.Of(tabStyle, s.Padding(0, sp12), s.TextColor(brandInk), s.Hover(s.Background(accentSoft)), s.Checked(s.Background(brandFace), s.TextColor(onBrand)))
+	workspaceStyle     = s.Of(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Align(s.Stretch), s.Overflow(s.Clip), ui.GradientFill(ui.LinearGradient{From: bg, To: mist, Angle: 55}))
+	railMotion         = s.Of(s.Enter(s.X(-sp16), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: pageDuration, Ease: ui.EaseOut}, Pose: true, Opacity: true}))
+	sidebarWrapStyle   = s.Of(s.Width(164), s.Height(s.Fill), s.NoShrink(true), s.Background(s.Palette.Surface), s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border))
+	launchSidebarStyle = s.Of(sidebarWrapStyle, s.Width(s.Percent(27)), s.MinWidth(224), s.MaxWidth(320), s.Padding(sp16), s.Gap(sp12), s.Align(s.Stretch))
+	profileStyle       = s.Of(s.Grow(1), s.MinHeight(0), s.Justify(s.Center), s.Align(s.Center))
+	profileBodyStyle   = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(sp12))
+	profileAvatarStyle = s.Of(square(56), s.Radius(radiusButton), s.Shadow(shadow(2, 8, .12)), s.Hover(s.Y(-sp4)), hoverMotion)
+	launchActionsStyle = s.Of(s.Width(s.Fill), s.Gap(sp8), s.NoShrink(true))
+	launchToolStyle    = s.Of(flexStyle, s.Basis(0), s.Padding(sp8, sp4), s.Justify(s.Center), s.Align(s.Center))
+	launchVersionStyle = s.Of(s.Width(s.Fill), s.TextAlign(s.Center), s.SingleLine(true), s.FontSize(fontCaption), s.FontWeight(s.Medium))
+	playerNameStyle    = s.Of(inputStyle, s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(fontSection), s.Background(s.Transparent), s.BorderColor(s.Transparent), s.Hover(s.Background(surface2)), s.Focused(s.BorderColor(accent)))
 	letteringStyle     = s.Of(s.Width(len(mineGoLetters[0])*letterPixel), s.Height(len(mineGoLetters)*letterPixel), s.NoShrink(true))
 	letterDotStyle     = s.Of(square(2*letterPixel), s.Position(s.Absolute), s.Left(10*letterPixel), s.Top(0), s.Background(letterGreen))
 	sidebarListStyle   = s.Of(s.Grow(1), s.Width(s.Fill), s.Padding(sp8), s.Gap(sp4), s.Background(s.Transparent))
-	windowControlStyle = s.Of(s.Width(44), s.Height(sp32), s.Align(s.Center), s.Justify(s.Center), s.TextColor(s.Palette.TextMuted), s.FontSize(fontAction), s.Hover(s.Background(border)), s.Pressed(s.Scale(.98)), hoverMotion)
-	closeControlStyle  = s.Of(windowControlStyle, s.Hover(s.Background(dangerInk), s.TextColor(surface)))
+	windowControlStyle = s.Of(s.Width(44), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.TextColor(onBrand), s.FontSize(fontTitle), s.Hover(s.Background(headerHover)), s.Pressed(s.Scale(.98)), hoverMotion)
+	closeControlStyle  = s.Of(windowControlStyle, s.Hover(s.Background(s.Hex("#AD2939"))))
 	navIconStyle       = s.Of(square(iconSmall), s.Position(s.Absolute), s.Left(sp16), s.Top((searchHeight-iconSmall)/2), mutedStyle, hoverMotion)
-	navIndicatorStyle  = s.Of(s.Position(s.Absolute), s.Left(0), s.Width(3), s.Top(sp8), s.Bottom(sp8), s.Radius(radiusPill), s.Background(accent), s.Opacity(0), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: hoverDuration, Ease: ui.EaseOut}, Opacity: true}))
+	navIndicatorStyle  = s.Of(s.Position(s.Absolute), s.Left(0), s.Width(3), s.Top(sp8), s.Bottom(sp8), s.Radius(radiusPill), s.Background(accent), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: pageDuration, Ease: ui.EaseOut}, Match: categoryMark{}}))
 	navItemStyle       = s.Of(s.Height(searchHeight), s.FontWeight(s.Medium), s.Radius(radiusButton), s.Padding(0, sp12, 0, 44), s.Gap(sp4), s.Background(s.Transparent), s.TextColor(s.Palette.Text),
 		s.Hover(s.Background(surface2)), s.Checked(s.Background(accentSoft), s.TextColor(brandInk), strongStyle), hoverMotion)
-	sidebarFooterStyle      = s.Of(s.Padding(sp12), s.Gap(sp8))
-	accountTileStyle        = s.Of(lineStyle, s.Padding(sp12), s.Background(surface2), s.Radius(radiusCard))
-	contentHostStyle        = s.Of(flexStyle, s.Height(s.Fill), s.Background(s.Palette.Background))
-	contentScrollStyle      = s.Of(flexStyle, s.MinHeight(0), s.Background(s.Palette.Background))
-	pageContainerStyle      = s.Of(s.Width(s.Fill), s.Padding(sp24), s.Gap(sp12))
-	pageHeaderRowStyle      = s.Of(lineStyle, s.Gap(sp12))
-	downloadHubRowStyle     = s.Of(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Align(s.Stretch), pageMotion)
-	downloadSubSidebarStyle = s.Of(sidebarWrapStyle, s.Width(140))
+	sidebarFooterStyle = s.Of(s.Padding(sp12), s.Gap(sp8))
+	accountTileStyle   = s.Of(lineStyle, s.Padding(sp12), s.Background(surface2), s.Radius(radiusCard))
+	contentScrollStyle = s.Of(flexStyle, s.Height(s.Fill), s.MinHeight(0), s.Background(s.Transparent))
+	pageContainerStyle = s.Of(s.Width(s.Fill), s.Padding(sp24), s.Gap(sp12))
+	pageHeaderRowStyle = s.Of(lineStyle, s.Gap(sp12))
 
-	cardSurfaceStyle    = s.Of(outlineStyle, s.Background(s.Palette.Surface), s.Radius(radiusCard), s.Shadow(shadow(1, 2, .05), shadow(4, 16, .04)))
-	cardStyle           = s.Of(cardSurfaceStyle, s.Width(s.Fill), s.Padding(sp16), s.Gap(sp12))
-	heroCardStyle       = s.Of(cardStyle, s.Padding(sp16, sp24), s.Radius(radiusLarge))
-	liftStyle           = s.Of(s.Hover(s.Y(-1), s.BorderColor(accent), s.Shadow(shadow(1, 3, .08), shadow(4, 16, .09))), hoverMotion)
-	instancePickerStyle = s.Of(lineStyle, s.Justify(s.Start), s.Padding(sp4, 0), s.Radius(radiusButton), s.Hover(s.TextColor(brandInk)), hoverMotion)
-	recentCardStyle     = s.Of(cardStyle, liftStyle, s.MinWidth(0), s.Justify(s.Start), s.Pressed(s.Scale(.98)))
-	listItemRowStyle    = s.Of(lineStyle, s.MinHeight(rowHeight), s.Padding(sp4, sp12), s.Gap(sp12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+	cardSurfaceStyle = s.Of(outlineStyle, s.Background(s.Palette.Surface), s.Radius(radiusCard), s.Shadow(shadow(1, 2, .05), shadow(4, 16, .04)))
+	cardStyle        = s.Of(cardSurfaceStyle, s.Width(s.Fill), s.Padding(sp16), s.Gap(sp12))
+	liftStyle        = s.Of(s.Hover(s.Y(-1), s.BorderColor(accent), s.Shadow(shadow(1, 3, .08), shadow(4, 16, .09))), hoverMotion)
+	listItemRowStyle = s.Of(lineStyle, s.MinHeight(rowHeight), s.Padding(sp4, sp12), s.Gap(sp12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 		s.Hover(s.Background(surface2)), hoverMotion)
 	listIconStyle = s.Of(square(iconMedium), s.Radius(radiusButton), s.Background(accentSoft), s.TextColor(brandInk), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip))
 
@@ -181,7 +191,7 @@ var (
 		s.Hover(s.Background(brandHover)), s.Pressed(s.Background(brandPressed)))
 	ghostStyle = s.Of(buttonStyle, s.MinHeight(sp32), s.BorderWidth(0), s.Background(s.Transparent), s.TextColor(brandInk), s.Padding(sp4, sp8),
 		s.Hover(s.Background(accentSoft)), s.Pressed(s.Background(border)))
-	primaryLaunchBtnStyle = s.Of(primaryStyle, s.MinHeight(launchHeight), s.Padding(sp12, sp24), s.Gap(sp8), s.FontSize(fontAction))
+	primaryLaunchBtnStyle = s.Of(primaryStyle, s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.MinHeight(launchHeight), s.Padding(sp8), s.Gap(sp4), s.FontSize(fontAction))
 	inputStyle            = s.Of(s.MinHeight(buttonHeight), s.Radius(radiusField), s.Background(surface2), s.BorderColor(s.Palette.Border), s.FocusVisible(s.BorderColor(accent)), hoverMotion)
 	settingInputStyle     = s.Of(inputStyle, s.Width(268))
 	searchStyle           = s.Of(inputStyle, s.MinHeight(searchHeight), s.Radius(radiusButton))
@@ -203,6 +213,9 @@ var (
 	filterStyle              = s.Of(selectTriggerStyle, s.Radius(radiusPill))
 	selectPopupStyle         = s.Of(cardSurfaceStyle, s.MinWidth(240), s.Padding(sp4), s.Gap(sp4), s.Radius(radiusButton), s.Shadow(shadow(4, 12, .16)))
 	selectItemStyle          = s.Of(lineStyle, s.Padding(sp8, sp12), s.Radius(radiusField), s.Hover(s.Background(surface2)), s.Focused(s.Background(surface2)), s.Checked(s.Background(accentSoft), s.TextColor(brandInk)), hoverMotion)
+	activityStyle            = s.Of(lineStyle, s.NoShrink(true), s.Height(44), s.Padding(0, sp16), s.Gap(sp12), s.BorderWidth(1, 0, 0, 0), s.BorderColor(border), s.Background(surface), s.Hover(s.Background(surface2)), s.Pressed(s.Background(border)), s.Enter(s.Y(sp8), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: pageDuration, Ease: ui.EaseOut}, Colors: true, Pose: true, Opacity: true}))
+	activityTrackStyle       = s.Of(s.Width(s.Percent(30)), s.MaxWidth(360))
+	activityValueStyle       = s.Of(s.Width(64), strongStyle, s.FontFeatures("tnum"), successTextStyle, s.TextAlign(s.End))
 	taskManagerBodyStyle     = s.Of(s.Width(s.Fill), s.Align(s.Stretch), s.Gap(sp12), s.Wrap(true))
 	taskMetricsStyle         = s.Of(s.Width(s.Fill), s.Columns(s.Tracks(s.Fr(1), s.Fr(1.4), s.Fr(1), s.Fr(1))), s.Gap(sp12))
 	taskMetricBlockStyle     = s.Of(cardSurfaceStyle, s.MinWidth(0), s.Gap(sp4), s.Padding(sp12), s.Align(s.Center))
@@ -233,9 +246,7 @@ var (
 	loaderVersionRowSelectedStyle = s.Of(listItemRowStyle, s.Background(accentSoft))
 	installActionRowStyle         = s.Of(s.Width(s.Fill), s.Justify(s.Center), s.Padding(sp8, 0, 0, 0))
 	installAttributionStyle       = s.Of(s.Width(s.Fill), s.Justify(s.Center))
-	accountRowStyle               = s.Of(lineStyle, s.Gap(sp12))
 	avatarFrameStyle              = s.Of(square(iconMedium), s.Radius(radiusButton), s.Overflow(s.Clip))
-	microsoftPlaceholderCardStyle = s.Of(s.Width(s.Fill), s.Padding(sp12), s.Radius(radiusButton), s.Gap(sp8), s.Background(surface2))
 
 	contentFieldStyle             = s.Of(s.Gap(sp4), s.MinWidth(124))
 	contentFieldLabelStyle        = s.Of(captionStyle, s.FontWeight(s.Medium))

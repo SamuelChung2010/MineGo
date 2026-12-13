@@ -178,7 +178,6 @@ func (m *Model) submitGameInstall() {
 	next[versionID] = string(id)
 	m.installingByVersion.Set(next)
 	m.closeInstallPage()
-	m.page.Set(PageDownloads)
 }
 
 func (m *Model) installPage(gameVersion string) {
