@@ -44,10 +44,9 @@ v1.0.0-beta.10 原生 UI，Core（`core/...`）独立于界面框架。
    shasum -a 256 -c SHA256SUMS-macos.txt --ignore-missing
    ```
 2. 双击打开 dmg，把 `MineGo Launcher` 拖到“应用程序”文件夹。
-3. 安装包只有 ad hoc 签名、没有经过 Apple 公证，第一次打开会提示“无法验证开发者”或“已损坏”。任选一种方式放行（只需一次）：
-   - 先双击打开一次并关闭提示，然后到“系统设置 → 隐私与安全性”，在页面下方找到 MineGo Launcher，点“仍要打开”，输入密码确认。（macOS 15 起右键“打开”已不能绕过这个提示。）
-   - 或在终端运行：`xattr -dr com.apple.quarantine "/Applications/MineGo Launcher.app"`
-4. 需要 macOS 12 或更高版本、Apple Silicon（M 系列）芯片。没有 Apple Silicon 原生库的旧版 Minecraft（如 1.12.2）会用 x86_64 的 Java 与本地库运行，需要 Rosetta 2（首次需要时系统会提示安装，也可运行 `softwareupdate --install-rosetta`）。
+3. 安装包只有 ad hoc 签名、没有经过 Apple 公证，第一次打开时 macOS 会提示无法验证开发者。确认上一步 SHA-256 校验一致后，按 [Apple 的说明](https://support.apple.com/zh-cn/102445)放行（只需一次）：先双击打开一次并关闭提示，再到“系统设置 → 隐私与安全性”，在页面下方找到 MineGo Launcher，点“仍要打开”并输入密码确认。（macOS 15 起右键“打开”已不能绕过这个提示。）
+   **如果系统提示应用“已损坏”、检测到恶意软件，或 SHA-256 校验不一致，请不要打开，删除安装包并在 Issues 中报告。**
+4. 需要 macOS 13（Ventura）或更高版本、Apple Silicon（M 系列）芯片。没有 Apple Silicon 原生库的旧版 Minecraft（如 1.12.2）会用 x86_64 的 Java 与本地库运行，需要 Rosetta 2（首次需要时系统会提示安装，也可运行 `softwareupdate --install-rosetta`）。
 5. 卸载：把 `MineGo Launcher` 从“应用程序”移到废纸篓即可。
 
 ## 打包
