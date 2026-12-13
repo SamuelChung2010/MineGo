@@ -1001,7 +1001,7 @@ func (m *Model) ensureInstanceAsync(versionID string, selectIt bool) {
 				m.creatingInstance.Set(false)
 			}
 			if err != nil {
-				m.launchNotice.Set("创建实例失败：" + err.Error())
+				m.launchNotice.Set("添加版本失败：" + err.Error())
 				return
 			}
 			if chosen {
@@ -1352,7 +1352,10 @@ func (m *Model) selectedInstanceDisplayLabel() string {
 }
 
 // View is the main window's interface. It runs once, as the window opens.
-func (m *Model) View() {
+func (m *Model) View() { m.WindowView(nil, nil) }
+
+// WindowView adds a draggable title bar when the host supplies window actions.
+func (m *Model) WindowView(minimize, closeWindow func()) {
 	c := ui.Current()
 	m.setPost(c.Post)
 	ui.OnCleanup(func() {
@@ -1379,54 +1382,79 @@ func (m *Model) View() {
 	ui.Watch(func() appearance {
 		return appearance{m.themeMode.Get(), c.Preferences()}
 	}, func(a, _ appearance) {
-		t := themeFor(a.mode)
-		if t != nil {
-			t = t.WithPreferences(a.prefs)
+		// Custom themes must explicitly follow accessibility preferences.
+		if t := themeFor(a.mode); t != nil {
+			c.SetTheme(t.WithPreferences(a.prefs))
+			return
 		}
-		c.SetTheme(t)
+		c.SetThemes(launcherTheme(false).WithPreferences(a.prefs), launcherTheme(true).WithPreferences(a.prefs))
 	})
+	// Change the whole palette in one frame. Otherwise each hover transition
+	// briefly mixes the old text color with the new page background.
+	ui.Watch(c.Theme, func(_, _ *ui.Theme) { c.DisableAnimations() })
 
 	ui.Row().Style(rootStyle).Children(func() {
 		// PCL-style left navigation sidebar.
 		ui.Column().Style(sidebarWrapStyle).Children(func() {
-			ui.Column().Style(brandBoxStyle).Children(func() {
-				ui.Text("MineGo").Style(brandTitleStyle)
-				ui.Text("Minecraft 启动器").Style(captionStyle)
-			})
+			ui.Column().Style(brandBoxStyle).DragWindow().OnWindowDoubleClick(func() {}).Children(sidebarTitle)
 			ui.Sidebar(m.page, func() {
-				ui.SidebarSection("导航", nil, func() {
-					ui.SidebarItem(PageHome, iconPlay, "启动")
-					ui.SidebarItem(PageVersions, iconDownload, "下载")
-					ui.SidebarItem(PageDownloads, iconTasks, "任务").Children(func() {
-						ui.Show(func() bool { return runningCount.Get() > 0 }, func() {
-							ui.Badge(func() string { return fmt.Sprint(runningCount.Get()) }).Style(badgeAccentStyle)
-						})
+				navigationItem(m.page, PageHome, iconPlay, "启动")
+				navigationItem(m.page, PageVersions, iconDownload, "下载")
+				navigationItem(m.page, PageDownloads, iconTasks, "任务").Children(func() {
+					ui.Show(func() bool { return runningCount.Get() > 0 }, func() {
+						ui.Badge(func() string { return fmt.Sprint(runningCount.Get()) }).Style(badgeAccentStyle)
 					})
-					ui.SidebarItem(PageSettings, iconSettings, "设置")
 				})
+				navigationItem(m.page, PageSettings, iconSettings, "设置")
 			}).Label("导航").Style(sidebarListStyle)
 
 			ui.Column().Style(sidebarFooterStyle).Children(func() {
-				ui.Text("当前实例").Style(captionStyle)
-				ui.Text(func() string {
-					if label := m.selectedInstanceDisplayLabel(); label != "" {
-						return label
-					}
-					return "未选择实例"
-				}).Style(s.FontSize(12), s.SingleLine(true))
+				ui.Show(func() bool { return m.page.Get() != PageHome && len(m.instances.Get()) > 0 }, func() {
+					ui.Column().Style(s.Gap(sp4), s.Padding(0, sp8, sp8, sp8)).Children(func() {
+						ui.Text("当前版本").Style(captionStyle)
+						ui.Text(m.selectedInstanceDisplayLabel).Style(strongStyle, s.SingleLine(true))
+					})
+				})
+				ui.Row().Style(accountTileStyle).Children(func() {
+					ui.Image(iconDefaultAvatar).Style(avatarFrameStyle)
+					ui.Column().Style(flexStyle, s.Gap(sp4)).Children(func() {
+						ui.Text(func() string {
+							if m.accountMode.Get() == 0 {
+								return "微软账户"
+							}
+							if name := strings.TrimSpace(m.offlineName.Get()); name != "" {
+								return name
+							}
+							return "未设置玩家名"
+						}).Style(strongStyle, s.SingleLine(true))
+						ui.Text(func() string {
+							if m.accountMode.Get() == 0 {
+								return "尚未登录"
+							}
+							return "离线账户"
+						}).Style(captionStyle)
+					})
+				})
 			})
 		})
 
 		// Right workspace: download page owns a left sub-navigation; other
 		// pages scroll directly inside the card container.
 		ui.Column().Style(contentHostStyle).Children(func() {
+			if minimize != nil && closeWindow != nil {
+				ui.Row().Style(s.Width(s.Fill), s.Height(sp32), s.NoShrink(true)).Children(func() {
+					ui.Box().Style(flexStyle, s.Height(s.Fill)).DragWindow().OnWindowDoubleClick(func() {})
+					ui.ButtonBase().Label("最小化").Style(windowControlStyle).OnClick(minimize).Children(func() { ui.Text("−") })
+					ui.ButtonBase().Label("关闭窗口").Style(closeControlStyle).OnClick(closeWindow).Children(func() { ui.Text("×") })
+				})
+			}
 			ui.DynamicOn(m.page.Get, func(p string) {
 				switch p {
 				case PageVersions:
 					m.downloadHubPage()
 				default:
-					ui.ScrollView().Style(contentScrollStyle).Children(func() {
-						ui.Column().Style(pageContainerStyle, s.When(p == PageDownloads, s.MaxWidth(s.Fill))).Children(func() {
+					ui.ScrollView().Style(contentScrollStyle, pageMotion).Children(func() {
+						ui.Column().Style(pageContainerStyle).Children(func() {
 							switch p {
 							case PageInstanceContent:
 								m.instanceContentPage()
@@ -1442,6 +1470,16 @@ func (m *Model) View() {
 				}
 			})
 		})
+	})
+}
+
+// Keep SidebarItem's selection, focus and keyboard navigation. Its stock
+// icon is smaller and changes to white when the sidebar has focus.
+func navigationItem(selected *ui.Signal[string], id string, icon *ui.SVG, label string) ui.Element {
+	chosen := func() bool { return selected.Get() == id }
+	return ui.SidebarItem(id, nil, label).Style(navItemStyle).Children(func() {
+		ui.Icon(icon).Style(navIconStyle, s.When(chosen, s.TextColor(brandInk)))
+		ui.Box().Style(navIndicatorStyle, s.When(chosen, s.Opacity(1)))
 	})
 }
 
@@ -1526,9 +1564,9 @@ func themeModeOf(name string) int {
 func themeFor(mode int) *ui.Theme {
 	switch mode {
 	case 1:
-		return ui.LightTheme()
+		return launcherTheme(false)
 	case 2:
-		return ui.DarkTheme()
+		return launcherTheme(true)
 	}
 	return nil
 }
@@ -1578,17 +1616,17 @@ func (m *Model) downloadHubPage() {
 		ui.Column().Style(downloadSubSidebarStyle).Children(func() {
 			ui.Sidebar(m.downloadTab, func() {
 				ui.SidebarSection("游戏", nil, func() {
-					ui.SidebarItem(DownloadTabGame, iconCube, "原版游戏").OnClick(func() {
+					navigationItem(m.downloadTab, DownloadTabGame, iconCube, "原版游戏").OnClick(func() {
 						m.downloadTab.Set(DownloadTabGame)
 						m.closeInstallPage()
 					})
 				})
 				ui.SidebarSection("社区资源", nil, func() {
-					ui.SidebarItem(DownloadTabMod, iconPuzzle, "Mod")
-					ui.SidebarItem(DownloadTabModpack, iconPackage, "整合包")
-					ui.SidebarItem(DownloadTabDatapack, iconGrid, "数据包")
-					ui.SidebarItem(DownloadTabResourcePack, iconImage, "资源包")
-					ui.SidebarItem(DownloadTabShader, iconSun, "光影包")
+					navigationItem(m.downloadTab, DownloadTabMod, iconPuzzle, "Mod")
+					navigationItem(m.downloadTab, DownloadTabModpack, iconPackage, "整合包")
+					navigationItem(m.downloadTab, DownloadTabDatapack, iconGrid, "数据包")
+					navigationItem(m.downloadTab, DownloadTabResourcePack, iconImage, "资源包")
+					navigationItem(m.downloadTab, DownloadTabShader, iconSun, "光影包")
 				})
 			}).Label("下载分类").Style(sidebarListStyle)
 		})
@@ -1596,28 +1634,32 @@ func (m *Model) downloadHubPage() {
 		ui.ScrollView().Style(contentScrollStyle).Children(func() {
 			ui.Column().Style(pageContainerStyle).Children(func() {
 				ui.DynamicOn(m.downloadTab.Get, func(tab string) {
-					switch tab {
-					case DownloadTabGame:
-						ui.DynamicOn(m.installTarget.Get, func(ver string) {
-							if ver != "" {
-								m.installPage(ver)
-								return
-							}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(sp12), pageMotion).Children(func() {
+						switch tab {
+						case DownloadTabGame:
+							ui.DynamicOn(m.installTarget.Get, func(ver string) {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(sp12), pageMotion).Children(func() {
+									if ver != "" {
+										m.installPage(ver)
+										return
+									}
+									m.versionsPage()
+								})
+							})
+						case DownloadTabMod:
+							m.communityPage(content.Mod)
+						case DownloadTabModpack:
+							m.communityPage(content.Modpack)
+						case DownloadTabDatapack:
+							m.communityPage(content.Datapack)
+						case DownloadTabResourcePack:
+							m.communityPage(content.ResourcePack)
+						case DownloadTabShader:
+							m.communityPage(content.Shader)
+						default:
 							m.versionsPage()
-						})
-					case DownloadTabMod:
-						m.communityPage(content.Mod)
-					case DownloadTabModpack:
-						m.communityPage(content.Modpack)
-					case DownloadTabDatapack:
-						m.communityPage(content.Datapack)
-					case DownloadTabResourcePack:
-						m.communityPage(content.ResourcePack)
-					case DownloadTabShader:
-						m.communityPage(content.Shader)
-					default:
-						m.versionsPage()
-					}
+						}
+					})
 				})
 			})
 		})

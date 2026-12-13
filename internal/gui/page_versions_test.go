@@ -67,7 +67,7 @@ func TestVersionListMakesRowsNearView(t *testing.T) {
 }
 
 func TestDeleteVersionConfirmationAndRefresh(t *testing.T) {
-	for _, from := range []string{"下载", "选择实例"} {
+	for _, from := range []string{"下载", "切换版本"} {
 		t.Run(from, func(t *testing.T) {
 			fc, m, tt := newWiredTestHarness(t, fakecore.Options{})
 			click := func(label string) {
@@ -86,7 +86,7 @@ func TestDeleteVersionConfirmationAndRefresh(t *testing.T) {
 			if len(fc.Tasks()) != 0 {
 				t.Fatal("cancel started deletion")
 			}
-			if from == "选择实例" {
+			if from == "切换版本" {
 				click(from)
 			}
 			click("删除 1.21.4")
@@ -122,7 +122,7 @@ func TestDeleteInheritedAndLocalVersion(t *testing.T) {
 		},
 		InitialInstances: []instance.Instance{{ID: "custom", Name: "Shared", VersionID: "base"}},
 	})
-	for _, from := range []string{"选择实例", "下载"} {
+	for _, from := range []string{"切换版本", "下载"} {
 		if err := tt.Click(from); err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +130,7 @@ func TestDeleteInheritedAndLocalVersion(t *testing.T) {
 		if !ok || !a.Disabled || !tt.HasText("pack、loader") {
 			t.Fatalf("missing disabled reason: %+v %q", a, tt.Texts())
 		}
-		if from == "选择实例" {
+		if from == "切换版本" {
 			tt.Key(0, ui.KeyEscape)
 		}
 	}

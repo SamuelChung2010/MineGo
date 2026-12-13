@@ -245,10 +245,10 @@ func TestFirstRunCreatesLatestReleaseInstance(t *testing.T) {
 	tt := ui.NewTester(m.View, 1040, 680)
 	t.Cleanup(tt.Close)
 
-	if !tt.HasText("创建 1.21.4 实例") || !tt.HasText("还没有游戏实例") || !launchDisabled(t, tt) {
+	if !tt.HasText("添加 1.21.4") || !tt.HasText("还没有游戏版本") || !launchDisabled(t, tt) {
 		t.Fatalf("first-run home page: %q", tt.Texts())
 	}
-	if err := tt.Click("创建最新正式版实例"); err != nil {
+	if err := tt.Click("添加最新正式版"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "the instance selected", func() bool {
@@ -470,7 +470,7 @@ func launchAndWait(t *testing.T, g *gatedInstanceAPI, tt *ui.Tester) []string {
 func pickerDisabled(t *testing.T, tt *ui.Tester) bool {
 	t.Helper()
 	for _, role := range []ui.AccessRole{ui.RoleComboBox, ui.RolePopUpButton, ui.RoleButton} {
-		if a, ok := tt.AccessByRole(role, "选择实例"); ok {
+		if a, ok := tt.AccessByRole(role, "切换版本"); ok {
 			return a.Disabled
 		}
 	}
@@ -563,7 +563,7 @@ func TestFirstSettingsKeepChosenInstance(t *testing.T) {
 	}{
 		{"none", nil, "inst-old"},
 		{"versions page", []string{"下载", "启动 1.20.1"}, "1.20.1"},
-		{"picker", []string{"选择实例", "另一个实例 (1.21.4)"}, "inst-c"},
+		{"picker", []string{"切换版本", "另一个实例 (1.21.4)"}, "inst-c"},
 	}
 	for _, read := range []string{"late", "retry"} {
 		for _, c := range choices {

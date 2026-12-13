@@ -154,7 +154,7 @@ func TestHomePage(t *testing.T) {
 	}
 
 	// Select second instance and enter a new offline player name.
-	if err := tt.Click("选择实例"); err != nil {
+	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("原版 1.20.1"); err != nil {
@@ -637,7 +637,7 @@ func TestDuplicateInstanceSelectionByID(t *testing.T) {
 	m.Apply([]event.Event{{Kind: event.TaskFinished, TaskID: m.lastLaunchTaskID.Peek()}})
 	tt.Frame()
 
-	if err := tt.Click("选择实例"); err != nil {
+	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("原版 1.21.4 [inst-a]"); err != nil {
@@ -1124,7 +1124,7 @@ func TestDuplicateInstanceNameCollidingWithFormattedID(t *testing.T) {
 	tt.Frame()
 
 	// Pick inst-c (whose literal name is "Vanilla 1.20.1 [inst-a]") -> must show 8192 MB and launch inst-c.
-	if err := tt.Click("选择实例"); err != nil {
+	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("Vanilla 1.20.1 [inst-a]"); err != nil {

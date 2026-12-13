@@ -240,7 +240,7 @@ func TestComputeStepDisplay(t *testing.T) {
 			row:     TaskRow{State: "running", Stage: "plan", Stages: []string{"plan"}},
 			stages:  installStages,
 			stageID: "download",
-			want:    stepDisplay{State: stepQueued, Status: "…"},
+			want:    stepDisplay{State: stepQueued, Status: "•"},
 		},
 		{
 			name:    "seen prior stage shows check",
@@ -331,8 +331,8 @@ func TestTaskManagerInstallLifecycleAndSteps(t *testing.T) {
 	})
 	tt.Frame()
 
-	// All 3 expected install steps should be listed; plan active (no total yet -> …), download & post-process queued (…).
-	for _, want := range []string{"安装 Minecraft 1.21.4", "生成安装计划", "下载游戏文件", "整理游戏文件", "…", "—", "0 B/s"} {
+	// All 3 expected install steps should be listed; plan active (no total yet -> …), download & post-process queued (•).
+	for _, want := range []string{"安装 Minecraft 1.21.4", "生成安装计划", "下载游戏文件", "整理游戏文件", "…", "•", "—", "0 B/s"} {
 		if !tt.HasText(want) {
 			t.Errorf("plan stage missing %q: %q", want, tt.Texts())
 		}
@@ -393,8 +393,8 @@ func TestTaskManagerInstallLifecycleAndSteps(t *testing.T) {
 			t.Errorf("finished stage missing %q: %q", want, tt.Texts())
 		}
 	}
-	if tt.HasText("…") {
-		t.Errorf("unexpected queued … after task finished: %q", tt.Texts())
+	if tt.HasText("…") || tt.HasText("•") {
+		t.Errorf("unexpected pending step after task finished: %q", tt.Texts())
 	}
 	if err := tt.Click("清理已完成"); err != nil {
 		t.Fatalf("click 清理已完成: %v", err)
@@ -467,8 +467,8 @@ func TestTaskManagerFailureAndCancel(t *testing.T) {
 	waitUntil(t, tt, "25w13a failed on task manager page", func() bool {
 		return tt.HasText("✗") && tt.HasText("文件校验失败，请重试") && tt.HasText("失败原因：SHA-1 校验失败（download.checksum）")
 	})
-	// Even after installingByVersion was pruned on failure, expected post-process step remains listed as queued ….
-	if !tt.HasText("整理游戏文件") || !tt.HasText("…") {
+	// Even after installingByVersion was pruned on failure, expected post-process step remains listed as queued •.
+	if !tt.HasText("整理游戏文件") || !tt.HasText("•") {
 		t.Errorf("expected remaining install step after failure: %q", tt.Texts())
 	}
 

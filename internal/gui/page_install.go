@@ -184,8 +184,8 @@ func (m *Model) submitGameInstall() {
 func (m *Model) installPage(gameVersion string) {
 	// Top card: back button, block icon, editable instance name.
 	ui.Column().Style(installHeaderCardStyle).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Button("←").
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(sp12)).Children(func() {
+			button("←").
 				Label("返回版本列表").
 				Style(installBackBtnStyle).
 				OnClick(func() {
@@ -200,18 +200,17 @@ func (m *Model) installPage(gameVersion string) {
 			}).Style(installBlockIconStyle)
 
 			ui.TextInput(m.installInstanceName).
-				Placeholder("实例名称（留空则使用版本名）").
-				Label("实例名称").
-				Style(s.Grow(1))
+				Placeholder("版本名称，留空使用默认名称").
+				Label("版本名称").Style(inputStyle, flexStyle)
 		})
 
 		ui.Text(func() string {
 			k := m.installSelectedKind.Get()
 			v := m.installSelectedVer.Get()
 			if k == modloader.Vanilla || v == "" {
-				return fmt.Sprintf("基础版本：%s · 当前：原版（可不选加载器直接安装）", gameVersion)
+				return fmt.Sprintf("Minecraft %s · 原版", gameVersion)
 			}
-			return fmt.Sprintf("基础版本：%s · 已选加载器：%s %s", gameVersion, k.Name(), v)
+			return fmt.Sprintf("Minecraft %s · %s %s", gameVersion, k.Name(), v)
 		}).Style(captionStyle)
 	})
 
@@ -222,7 +221,7 @@ func (m *Model) installPage(gameVersion string) {
 
 	// Bottom centered install button.
 	ui.Row().Style(installActionRowStyle).Children(func() {
-		ui.PrimaryButton("开始安装").
+		primary("开始安装").
 			Label("开始安装").
 			Style(primaryLaunchBtnStyle).
 			OnClick(m.submitGameInstall)
@@ -252,7 +251,7 @@ func (m *Model) installLoaderCard(gameVersion string, kind modloader.Kind) {
 		ui.Row().Style(loaderCardHeaderRowStyle).Children(func() {
 			co = ui.CollapsibleBase(expanded)
 			co.Trigger.Label(kind.Name()).Style(loaderCardTriggerStyle).Children(func() {
-				ui.Text(kind.Name()).Style(loaderCardNameStyle)
+				ui.Badge(kind.Name()).Style(loaderBadge(kind.Name()), loaderCardNameStyle)
 
 				ui.Text(func() string {
 					if isSelected.Get() {
@@ -274,7 +273,7 @@ func (m *Model) installLoaderCard(gameVersion string, kind modloader.Kind) {
 					}
 				}).Style(s.Grow(1), s.Dynamic(func() s.Attr {
 					if isSelected.Get() {
-						return s.Of(s.TextColor(s.Palette.Accent), strongStyle)
+						return s.Of(successTextStyle, strongStyle)
 					}
 					if stateSig.Get().Status == loaderStatusError {
 						return errorTextStyle
@@ -282,16 +281,11 @@ func (m *Model) installLoaderCard(gameVersion string, kind modloader.Kind) {
 					return mutedStyle
 				}))
 
-				ui.Icon(func() *ui.SVG {
-					if expanded.Get() {
-						return iconChevronDown
-					}
-					return iconChevronRight
-				}).Style(s.Width(14), s.Height(14), mutedStyle, s.NoShrink(true))
+				disclosureIcon(expanded)
 			})
 
 			ui.Show(func() bool { return stateSig.Get().Status == loaderStatusError }, func() {
-				ui.Button("重试").
+				button("重试").
 					Label("重试 " + kind.Name()).
 					OnClick(func() {
 						m.fetchLoaderVersions(gameVersion, kind)
@@ -299,7 +293,7 @@ func (m *Model) installLoaderCard(gameVersion string, kind modloader.Kind) {
 			})
 
 			ui.Show(isSelected, func() {
-				ui.Button("移除").
+				button("移除").
 					Label("移除 " + kind.Name()).
 					OnClick(func() {
 						m.clearLoaderSelection()
@@ -312,9 +306,10 @@ func (m *Model) installLoaderCard(gameVersion string, kind modloader.Kind) {
 			ui.DynamicOn(func() loaderLoadStatus { return stateSig.Get().Status }, func(status loaderLoadStatus) {
 				switch status {
 				case loaderStatusLoading, loaderStatusIdle:
+					loadingSkeleton("获取 " + kind.Name() + " 版本列表")
 					ui.Text("正在获取 " + kind.Name() + " 版本列表…").Style(mutedStyle)
 				case loaderStatusError:
-					ui.Row().Style(errorBannerStyle, s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.Row().Style(errorBannerStyle, s.Align(s.Center), s.Gap(sp12)).Children(func() {
 						ui.Text(func() string {
 							msg := stateSig.Get().Err
 							if msg == "" {
@@ -322,7 +317,7 @@ func (m *Model) installLoaderCard(gameVersion string, kind modloader.Kind) {
 							}
 							return "获取 " + kind.Name() + " 版本列表失败：" + msg
 						}).Style(errorTextStyle, s.Grow(1))
-						ui.Button("重试").
+						button("重试").
 							Label("重试加载 " + kind.Name()).
 							OnClick(func() {
 								m.fetchLoaderVersions(gameVersion, kind)
@@ -330,11 +325,12 @@ func (m *Model) installLoaderCard(gameVersion string, kind modloader.Kind) {
 					})
 				case loaderStatusReady:
 					ui.Show(func() bool { return len(versionsMemo.Get()) == 0 }, func() {
-						ui.Text("当前游戏版本暂无可用的 " + kind.Name() + " 版本").Style(mutedStyle)
+						emptyState(iconLayers, "当前游戏版本暂无可用的 "+kind.Name()+" 版本", "可选择其他加载器或直接安装原版。", "重新获取", func() { m.fetchLoaderVersions(gameVersion, kind) })
 					})
 					ui.Show(func() bool { return len(versionsMemo.Get()) > 0 }, func() {
 						ui.ScrollView().Style(loaderVersionScrollStyle).Children(func() {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+							ui.Column().Style(s.Width(s.Fill)).Children(func() {
+								next := staggerRows()
 								ui.For(versionsMemo, func(v modloader.Version) string { return v.Version }, func(v modloader.Version) {
 									ver := v.Version
 									recommended := v.Recommended
@@ -350,8 +346,8 @@ func (m *Model) installLoaderCard(gameVersion string, kind modloader.Kind) {
 									ui.Row().
 										Role(ui.RoleButton).
 										Focusable().
-										Label(kind.Name() + " " + ver).
-										Style(s.Dynamic(func() s.Attr {
+										Label(kind.Name()+" "+ver).
+										Style(next(), s.Dynamic(func() s.Attr {
 											if rowSelected.Get() {
 												return loaderVersionRowSelectedStyle
 											}

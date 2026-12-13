@@ -291,7 +291,7 @@ func TestInstallPageSubmitVanillaAndLoaderInstallGame(t *testing.T) {
 	if err := tt.Click("NeoForge 21.4.147"); err != nil {
 		t.Fatal(err)
 	}
-	clearAndType(t, tt, "实例名称", "我的 NeoForge")
+	clearAndType(t, tt, "版本名称", "我的 NeoForge")
 
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
