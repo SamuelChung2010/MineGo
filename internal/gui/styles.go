@@ -158,11 +158,21 @@ var (
 	launchSidebarStyle = s.Of(sidebarWrapStyle, s.Width(s.Percent(27)), s.MinWidth(224), s.MaxWidth(320), s.Padding(sp16), s.Gap(sp12), s.Align(s.Stretch))
 	profileStyle       = s.Of(s.Grow(1), s.MinHeight(0), s.Justify(s.Center), s.Align(s.Center))
 	profileBodyStyle   = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(sp12))
+	profileToolsStyle  = s.Of(s.Align(s.Center), s.Gap(sp4), s.Padding(0, sp4), s.Background(accentSoft), s.Radius(radiusButton),
+		s.Enter(s.Opacity(0), s.Y(-sp4)), s.Exit(s.Opacity(0), s.Y(-sp4)),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: hoverDuration, Ease: ui.EaseOut}, Pose: true, Opacity: true}))
+	profileToolStyle = s.Of(square(sp32), s.Justify(s.Center), s.Align(s.Center), s.Radius(radiusField), s.TextColor(brandInk),
+		s.Hover(s.Background(accentSoft)), s.Pressed(s.Scale(.98)), hoverMotion)
+	// MyGo positions the tip above its anchor. Move it below the 32 DIP
+	// tool by its own height and the two 6 DIP gaps to leave the name clear.
+	profileTipStyle    = s.Of(cardSurfaceStyle, s.Padding(0, sp12), s.Height(stepHeight), s.Y(sp32+stepHeight+sp12), s.Radius(radiusButton), s.Justify(s.Center), s.TextColor(ink))
+	profileDialogStyle = s.Of(s.Width(360), s.Radius(radiusLarge), s.Gap(sp12))
 	profileAvatarStyle = s.Of(square(56), s.Radius(radiusButton), s.Shadow(shadow(2, 8, .12)), s.Hover(s.Y(-sp4)), hoverMotion)
 	launchActionsStyle = s.Of(s.Width(s.Fill), s.Gap(sp8), s.NoShrink(true))
 	launchToolStyle    = s.Of(flexStyle, s.Basis(0), s.Padding(sp8, sp4), s.Justify(s.Center), s.Align(s.Center))
 	launchVersionStyle = s.Of(s.Width(s.Fill), s.TextAlign(s.Center), s.SingleLine(true), s.FontSize(fontCaption), s.FontWeight(s.Medium))
-	playerNameStyle    = s.Of(inputStyle, s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(fontSection), s.Background(s.Transparent), s.BorderColor(s.Transparent), s.Hover(s.Background(surface2)), s.Focused(s.BorderColor(accent)))
+	playerFieldStyle   = s.Of(lineStyle, outlineStyle, s.Gap(0), s.Radius(radiusField), s.Background(surface), s.BorderColor(accent), s.FocusWithin(s.BorderColor(brandInk)), hoverMotion)
+	playerNameStyle    = s.Of(flexStyle, s.Padding(sp4, sp8), s.MinHeight(sp32), s.FontSize(fontBody), s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(s.Transparent)), s.Focused(s.Background(s.Transparent)))
 	letteringStyle     = s.Of(s.Width(len(mineGoLetters[0])*letterPixel), s.Height(len(mineGoLetters)*letterPixel), s.NoShrink(true))
 	letterDotStyle     = s.Of(square(2*letterPixel), s.Position(s.Absolute), s.Left(10*letterPixel), s.Top(0), s.Background(letterGreen))
 	sidebarListStyle   = s.Of(s.Grow(1), s.Width(s.Fill), s.Padding(sp8), s.Gap(sp4), s.Background(s.Transparent))

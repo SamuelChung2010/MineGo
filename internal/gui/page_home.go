@@ -31,12 +31,7 @@ func (m *Model) launchSidebar() {
 		}).Label("账户类型").Style(tabRowStyle)
 
 		ui.Column().Style(profileStyle).Children(func() {
-			ui.Show(func() bool { return m.accountMode.Get() == 1 }, func() {
-				ui.Column().Style(profileBodyStyle, pageMotion).Children(func() {
-					ui.Image(iconDefaultAvatar).Label("默认皮肤头像").Style(profileAvatarStyle)
-					ui.TextInput(m.offlineName).Placeholder("输入离线玩家名").Label("离线玩家名").Style(playerNameStyle).Tooltip("点击编辑玩家名。离线模式不验证微软账户。")
-				})
-			}, func() {
+			ui.Show(func() bool { return m.accountMode.Get() == 1 }, m.offlineProfile, func() {
 				ui.Column().Style(profileBodyStyle, pageMotion).Children(func() {
 					ui.Icon(iconShield).Style(emptyIconStyle)
 					button("微软登录即将推出").Disabled(true)

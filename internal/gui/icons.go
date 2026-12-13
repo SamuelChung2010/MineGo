@@ -2,9 +2,18 @@ package gui
 
 import "github.com/egoist/mygo/ui"
 
-// Minimal 16x16 monochrome SVG icons for the left navigation sidebar, parsed
+// Minimal 16x16 monochrome SVG icons for navigation and account actions, parsed
 // once at package initialization.
 var (
+	iconSwap = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.7"/><path d="M4.3 6.5 H11.4 L9.1 4.2 M11.7 9.5 H4.6 L6.9 11.8"/></svg>`,
+	))
+	iconPencil = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 14 L3 10 L11.4 1.6 L14.4 4.6 L6 13 Z M9.4 3.6 L12.4 6.6 M3 10 L6 13"/></svg>`,
+	))
+	iconShirt = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2 C6.2 4.5 9.8 4.5 10.5 2 L14.8 4.3 L13.4 7.4 L11.6 6.6 V14 H4.4 V6.6 L2.6 7.4 L1.2 4.3 Z"/></svg>`,
+	))
 	iconBranch = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3" r="1.75"/><circle cx="4" cy="13" r="1.75"/><circle cx="12" cy="4" r="1.75"/><path d="M4 4.75 V11.25 M12 5.75 C12 11 4 6 4 11.25"/></svg>`,
 	))

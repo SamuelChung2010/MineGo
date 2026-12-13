@@ -217,6 +217,7 @@ type Model struct {
 	instances          *ui.Signal[[]instance.Instance]
 	selectedInstanceID *ui.Signal[string]
 	offlineName        *ui.Signal[string]
+	offlineNames       []string // recent valid player names, limited to this session
 	launchNotice       *ui.Signal[string]
 	// creatingInstance is set while an instance chosen to launch is being
 	// created: launching and the instance picker wait for it, so that the
