@@ -717,15 +717,20 @@ func TestTaskEndToasts(t *testing.T) {
 
 // PR #83 review: while a launch waits for its task ID, an ended task may or
 // may not be that launch. Its toast waits until the ID is known: the launch
-// gets none, a modpack that ended meanwhile gets its own, in either order.
+// gets none, a modpack that ended meanwhile gets its own, in either order,
+// and also when the user cancels the launch before its ID arrives.
 func TestTaskEndToastsWhileLaunchPending(t *testing.T) {
-	for _, launchFirst := range []bool{true, false} {
+	for _, c := range []struct {
+		name                string
+		launchFirst, cancel bool
+	}{{"launch first", true, false}, {"modpack first", false, false}, {"cancelled launch", true, true}} {
 		m := NewModel(nil)
 		tt := ui.NewTester(m.View, 1040, 680)
 		m.SetPage(PageHome)
 		tt.Frame()
 
 		m.launchPending = true
+		m.launchHolds = 1
 		launch := []event.Event{
 			{Kind: event.TaskStarted, TaskID: "t5", Name: "启动 26.4"},
 			{Kind: event.TaskFailed, TaskID: "t5", Err: &event.ErrorInfo{Message: "Java 不可用"}},
@@ -734,25 +739,30 @@ func TestTaskEndToastsWhileLaunchPending(t *testing.T) {
 			{Kind: event.TaskStarted, TaskID: "t6", Name: "安装整合包 测试"},
 			{Kind: event.TaskFinished, TaskID: "t6"},
 		}
-		if launchFirst {
+		if c.launchFirst {
 			m.Apply(launch)
 			m.Apply(pack)
 		} else {
 			m.Apply(pack)
 			m.Apply(launch)
 		}
-		tt.Frame()
-		if tt.HasText("安装整合包 测试 已完成") {
-			t.Errorf("launchFirst=%v: toast before the launch ID was known", launchFirst)
+		if c.cancel {
+			m.cancelLaunch()
 		}
-		m.settleLaunch("t5")
-		m.lastLaunchTaskID.Set("t5")
+		tt.Frame()
+		if tt.HasText("安装整合包 测试 已完成") || tt.HasText("启动 26.4 失败") {
+			t.Errorf("%s: toast before the launch ID was known: %q", c.name, tt.Texts())
+		}
+		m.launchResolved("t5")
+		if !c.cancel {
+			m.lastLaunchTaskID.Set("t5")
+		}
 		tt.Frame()
 		if !tt.HasText("安装整合包 测试 已完成") {
-			t.Errorf("launchFirst=%v: the modpack's toast was lost: %q", launchFirst, tt.Texts())
+			t.Errorf("%s: the modpack's toast was lost: %q", c.name, tt.Texts())
 		}
 		if tt.HasText("启动 26.4 失败") {
-			t.Errorf("launchFirst=%v: toast for the launch", launchFirst)
+			t.Errorf("%s: toast for the launch", c.name)
 		}
 		assertCleanTester(t, tt)
 		tt.Close()

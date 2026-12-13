@@ -199,12 +199,13 @@ type Model struct {
 	// not missed.
 	launchPending bool
 	launchRecords map[string]launchRecord
-	// heldEnded are tasks that ended while a launch was pending: until
-	// Launch returns its ID, any of them may be that launch, which gets no
-	// toast (settleLaunch). quietTasks are launches given up before their
-	// ID arrived, which get none either. Main thread only.
-	heldEnded  []TaskRow
-	quietTasks map[string]bool
+	// launchHolds counts launch attempts whose task ID is not known yet,
+	// even when cancelled. heldEnded are tasks that ended meanwhile: any of
+	// them may be such a launch, which gets no toast (launchResolved).
+	// quietTasks are the launches' task IDs. Main thread only.
+	launchHolds int
+	heldEnded   []TaskRow
+	quietTasks  map[string]bool
 	// launchGameID is the game session (event TaskID of game.*) that the
 	// latest launch started; once set, the game, not the launch task, drives
 	// the launch card. Main thread only.
@@ -1171,7 +1172,7 @@ func (m *Model) Apply(batch []event.Event) {
 			}
 		}
 	})
-	if m.launchPending {
+	if m.launchHolds > 0 {
 		m.heldEnded = append(m.heldEnded, ended...)
 	} else {
 		for _, r := range ended {
@@ -1283,15 +1284,23 @@ func taskToast(t ui.ToastParts) {
 	})
 }
 
-// settleLaunch ends a pending launch: id is its task, or "" when it never
-// started. The tasks that ended meanwhile, except that launch, get their
-// toasts now.
-func (m *Model) settleLaunch(id string) {
-	m.launchPending = false
+// launchResolved ends the wait of one launch attempt: id is its task, or
+// "" when it made none. Once no attempt waits, the tasks that ended
+// meanwhile, except the launches, get their toasts.
+func (m *Model) launchResolved(id string) {
+	if id != "" {
+		m.quietTasks[id] = true
+	}
+	if m.launchHolds > 0 {
+		m.launchHolds--
+	}
+	if m.launchHolds > 0 {
+		return
+	}
 	held := m.heldEnded
 	m.heldEnded = nil
 	for _, r := range held {
-		if r.ID != id {
+		if !m.quietTasks[r.ID] {
 			m.notifyTaskEnded(r)
 		}
 	}
