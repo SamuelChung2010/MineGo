@@ -38,13 +38,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Page IDs, the sidebar's item IDs.
+// Page IDs used for navigation.
 const (
 	PageHome            = "home"
 	PageInstanceContent = "instance-content"
 	PageVersions        = "versions"
 	PageDownloads       = "downloads"
 	PageSettings        = "settings"
+	PageMore            = "more"
 )
 
 // Download sub-page IDs (left navigation inside the download page, task #52).
@@ -216,6 +217,7 @@ type Model struct {
 	instances          *ui.Signal[[]instance.Instance]
 	selectedInstanceID *ui.Signal[string]
 	offlineName        *ui.Signal[string]
+	offlineNames       []string // recent valid player names, limited to this session
 	launchNotice       *ui.Signal[string]
 	// creatingInstance is set while an instance chosen to launch is being
 	// created: launching and the instance picker wait for it, so that the
@@ -1001,7 +1003,7 @@ func (m *Model) ensureInstanceAsync(versionID string, selectIt bool) {
 				m.creatingInstance.Set(false)
 			}
 			if err != nil {
-				m.launchNotice.Set("创建实例失败：" + err.Error())
+				m.launchNotice.Set("添加版本失败：" + err.Error())
 				return
 			}
 			if chosen {
@@ -1352,21 +1354,14 @@ func (m *Model) selectedInstanceDisplayLabel() string {
 }
 
 // View is the main window's interface. It runs once, as the window opens.
-func (m *Model) View() {
+func (m *Model) View() { m.WindowView(nil, nil) }
+
+// WindowView adds a draggable title bar when the host supplies window actions.
+func (m *Model) WindowView(minimize, closeWindow func()) {
 	c := ui.Current()
 	m.setPost(c.Post)
 	ui.OnCleanup(func() {
 		m.clearPost()
-	})
-
-	runningCount := m.tasks.Select(func(rows *[]TaskRow) int {
-		n := 0
-		for _, r := range *rows {
-			if r.State == "running" {
-				n++
-			}
-		}
-		return n
 	})
 
 	// The appearance the user chose (settings page), or the system's.
@@ -1379,73 +1374,98 @@ func (m *Model) View() {
 	ui.Watch(func() appearance {
 		return appearance{m.themeMode.Get(), c.Preferences()}
 	}, func(a, _ appearance) {
-		t := themeFor(a.mode)
-		if t != nil {
-			t = t.WithPreferences(a.prefs)
+		// Custom themes must explicitly follow accessibility preferences.
+		if t := themeFor(a.mode); t != nil {
+			c.SetTheme(t.WithPreferences(a.prefs))
+			return
 		}
-		c.SetTheme(t)
+		c.SetThemes(launcherTheme(false).WithPreferences(a.prefs), launcherTheme(true).WithPreferences(a.prefs))
+	})
+	// Change the whole palette in one frame. Otherwise each hover transition
+	// briefly mixes the old text color with the new page background.
+	ui.Watch(c.Theme, func(_, _ *ui.Theme) { c.DisableAnimations() })
+
+	summary := m.tasks.Select(func(rows *[]TaskRow) taskSummary { return summarizeTasks(*rows) })
+	positions := make(map[string]*ui.ScrollState)
+	back := PageHome
+	ui.Watch(m.page.Get, func(page, previous string) {
+		if page == PageDownloads && previous != "" {
+			back = previous
+		}
 	})
 
-	ui.Row().Style(rootStyle).Children(func() {
-		// PCL-style left navigation sidebar.
-		ui.Column().Style(sidebarWrapStyle).Children(func() {
-			ui.Column().Style(brandBoxStyle).Children(func() {
-				ui.Text("MineGo").Style(brandTitleStyle)
-				ui.Text("Minecraft 启动器").Style(captionStyle)
-			})
-			ui.Sidebar(m.page, func() {
-				ui.SidebarSection("导航", nil, func() {
-					ui.SidebarItem(PageHome, iconPlay, "启动")
-					ui.SidebarItem(PageVersions, iconDownload, "下载")
-					ui.SidebarItem(PageDownloads, iconTasks, "任务").Children(func() {
-						ui.Show(func() bool { return runningCount.Get() > 0 }, func() {
-							ui.Badge(func() string { return fmt.Sprint(runningCount.Get()) }).Style(badgeAccentStyle)
-						})
+	ui.Column().Style(rootStyle).Children(func() {
+		// Equal flexible wings keep navigation centered as the window resizes.
+		ui.Row().Style(titleBarStyle).Children(func() {
+			ui.Row().Style(titleWingStyle, s.Padding(0, sp16)).DragWindow().OnWindowDoubleClick(func() {}).Children(windowTitle)
+			ui.RadioGroup(func() {
+				for _, tab := range []struct {
+					id, label string
+					icon      *ui.SVG
+				}{
+					{PageHome, "启动", iconPlay},
+					{PageVersions, "下载", iconDownload},
+					{PageSettings, "设置", iconSettings},
+					{PageMore, "更多", iconGrid},
+				} {
+					ui.RadioBase(m.page, tab.id).Label(tab.label).Style(titleTabStyle).Children(func() {
+						ui.Icon(tab.icon).Style(square(iconSmall))
+						ui.Text(tab.label).Style(s.SingleLine(true))
 					})
-					ui.SidebarItem(PageSettings, iconSettings, "设置")
-				})
-			}).Label("导航").Style(sidebarListStyle)
-
-			ui.Column().Style(sidebarFooterStyle).Children(func() {
-				ui.Text("当前实例").Style(captionStyle)
-				ui.Text(func() string {
-					if label := m.selectedInstanceDisplayLabel(); label != "" {
-						return label
-					}
-					return "未选择实例"
-				}).Style(s.FontSize(12), s.SingleLine(true))
-			})
-		})
-
-		// Right workspace: download page owns a left sub-navigation; other
-		// pages scroll directly inside the card container.
-		ui.Column().Style(contentHostStyle).Children(func() {
-			ui.DynamicOn(m.page.Get, func(p string) {
-				switch p {
-				case PageVersions:
-					m.downloadHubPage()
-				default:
-					ui.ScrollView().Style(contentScrollStyle).Children(func() {
-						ui.Column().Style(pageContainerStyle).Children(func() {
-							switch p {
-							case PageInstanceContent:
-								m.instanceContentPage()
-							case PageDownloads:
-								m.downloadsPage()
-							case PageSettings:
-								m.settingsPage()
-							default:
-								m.homePage()
-							}
-						})
-					})
+				}
+			}).Label("导航").Style(tabRowStyle)
+			ui.Row().Style(titleWingStyle, s.Justify(s.End)).Children(func() {
+				ui.Box().Style(flexStyle, s.Height(s.Fill)).DragWindow().OnWindowDoubleClick(func() {})
+				if minimize != nil && closeWindow != nil {
+					ui.ButtonBase().Label("最小化").Style(windowControlStyle).OnClick(minimize).Children(func() { ui.Text("−") })
+					ui.ButtonBase().Label("关闭窗口").Style(closeControlStyle).OnClick(closeWindow).Children(func() { ui.Text("×") })
 				}
 			})
 		})
+		ui.Row().Style(workspaceStyle).Children(func() {
+			ui.DynamicOn(m.page.Get, func(p string) {
+				switch p {
+				case PageVersions:
+					m.downloadHubPage(positions, summary)
+				case PageInstanceContent:
+					pageScroll(nil, m.instanceContentPage)
+				case PageDownloads:
+					pageScroll(nil, func() { m.downloadsPage(summary, func() { m.SetPage(back) }) })
+				case PageSettings:
+					pageScroll(nil, m.settingsPage)
+				case PageMore:
+					pageScroll(nil, morePage)
+				default:
+					m.homePage()
+				}
+			})
+		})
+		m.activityBar(summary)
+	})
+}
+
+// Only the incoming content moves. Keep the scroll viewport and its hit
+// targets in the final layout from the first frame.
+func pageScroll(position *ui.ScrollState, body func()) {
+	ui.ScrollView().TrackScroll(position).Style(contentScrollStyle).Children(func() {
+		ui.Column().Style(pageContainerStyle, pageMotion).Children(body)
+	})
+}
+
+// Keep SidebarItem's selection, focus and keyboard navigation. Its stock
+// icon is smaller and changes to white when the sidebar has focus.
+func navigationItem(selected *ui.Signal[string], id string, icon *ui.SVG, label string) ui.Element {
+	chosen := func() bool { return selected.Get() == id }
+	return ui.SidebarItem(id, nil, label).Style(navItemStyle).Children(func() {
+		ui.Icon(icon).Style(navIconStyle, s.When(chosen, s.TextColor(brandInk)))
+		ui.Show(chosen, func() { ui.Box().Style(navIndicatorStyle) })
 	})
 }
 
 func instanceBaseLabel(in instance.Instance) string {
+	if in.VersionID != "" && in.Name == "原版 "+in.VersionID {
+		return in.VersionID
+	}
 	if in.VersionID == "" || strings.Contains(in.Name, in.VersionID) {
 		return in.Name
 	}
@@ -1526,9 +1546,9 @@ func themeModeOf(name string) int {
 func themeFor(mode int) *ui.Theme {
 	switch mode {
 	case 1:
-		return ui.LightTheme()
+		return launcherTheme(false)
 	case 2:
-		return ui.DarkTheme()
+		return launcherTheme(true)
 	}
 	return nil
 }
@@ -1567,59 +1587,87 @@ func (m *Model) buildSettingsFromSignals() settings.Settings {
 
 // downloadHubPage renders the PCL-style download workspace with a left
 // navigation sidebar ("游戏" and "社区资源") and a scrollable right content pane.
-func (m *Model) downloadHubPage() {
+func (m *Model) downloadHubPage(positions map[string]*ui.ScrollState, summary *ui.Memo[taskSummary]) {
 	ui.Watch(m.downloadTab.Get, func(tab, _ string) {
 		if pt, ok := downloadTabProjectType(tab); ok {
 			m.ensureContentPageLoaded(pt)
 		}
 	})
 
-	ui.Row().Style(downloadHubRowStyle).Children(func() {
-		ui.Column().Style(downloadSubSidebarStyle).Children(func() {
-			ui.Sidebar(m.downloadTab, func() {
-				ui.SidebarSection("游戏", nil, func() {
-					ui.SidebarItem(DownloadTabGame, iconCube, "原版游戏").OnClick(func() {
-						m.downloadTab.Set(DownloadTabGame)
-						m.closeInstallPage()
-					})
-				})
-				ui.SidebarSection("社区资源", nil, func() {
-					ui.SidebarItem(DownloadTabMod, iconPuzzle, "Mod")
-					ui.SidebarItem(DownloadTabModpack, iconPackage, "整合包")
-					ui.SidebarItem(DownloadTabDatapack, iconGrid, "数据包")
-					ui.SidebarItem(DownloadTabResourcePack, iconImage, "资源包")
-					ui.SidebarItem(DownloadTabShader, iconSun, "光影包")
-				})
-			}).Label("下载分类").Style(sidebarListStyle)
-		})
-
-		ui.ScrollView().Style(contentScrollStyle).Children(func() {
-			ui.Column().Style(pageContainerStyle).Children(func() {
-				ui.DynamicOn(m.downloadTab.Get, func(tab string) {
-					switch tab {
-					case DownloadTabGame:
-						ui.DynamicOn(m.installTarget.Get, func(ver string) {
-							if ver != "" {
-								m.installPage(ver)
-								return
-							}
-							m.versionsPage()
-						})
-					case DownloadTabMod:
-						m.communityPage(content.Mod)
-					case DownloadTabModpack:
-						m.communityPage(content.Modpack)
-					case DownloadTabDatapack:
-						m.communityPage(content.Datapack)
-					case DownloadTabResourcePack:
-						m.communityPage(content.ResourcePack)
-					case DownloadTabShader:
-						m.communityPage(content.Shader)
-					default:
-						m.versionsPage()
-					}
+	ui.Column().Style(sidebarWrapStyle, railMotion).Children(func() {
+		ui.Sidebar(m.downloadTab, func() {
+			ui.SidebarSection("游戏", nil, func() {
+				navigationItem(m.downloadTab, DownloadTabGame, iconCube, "原版游戏").OnClick(func() {
+					m.downloadTab.Set(DownloadTabGame)
+					m.closeInstallPage()
 				})
 			})
+			ui.SidebarSection("社区资源", nil, func() {
+				navigationItem(m.downloadTab, DownloadTabMod, iconPuzzle, "Mod")
+				navigationItem(m.downloadTab, DownloadTabModpack, iconPackage, "整合包")
+				navigationItem(m.downloadTab, DownloadTabDatapack, iconGrid, "数据包")
+				navigationItem(m.downloadTab, DownloadTabResourcePack, iconImage, "资源包")
+				navigationItem(m.downloadTab, DownloadTabShader, iconSun, "光影包")
+			})
+		}).Label("下载分类").Style(sidebarListStyle)
+		ui.Column().Style(sidebarFooterStyle).Children(func() {
+			ui.Show(func() bool {
+				st := summary.Get()
+				return st.Done+st.Failed+st.Cancelled > 0
+			}, func() {
+				ghost(func() string {
+					if n := summary.Get().Failed; n > 0 {
+						return fmt.Sprintf("下载记录 · %d 失败", n)
+					}
+					return "下载记录"
+				}).Label("下载记录").OnClick(func() { m.SetPage(PageDownloads) })
+			})
+			ui.Show(func() bool { return len(m.instances.Get()) > 0 }, func() {
+				ui.Column().Style(s.Gap(sp4), s.Padding(0, sp8, sp8, sp8)).Children(func() {
+					ui.Text("当前版本").Style(captionStyle)
+					ui.Text(m.selectedInstanceDisplayLabel).Style(strongStyle, s.SingleLine(true))
+				})
+			})
+			ui.Row().Style(accountTileStyle).Children(func() {
+				ui.Image(iconDefaultAvatar).Style(avatarFrameStyle)
+				ui.Column().Style(flexStyle, s.Gap(sp4)).Children(func() {
+					ui.Text(func() string {
+						if m.accountMode.Get() == 0 {
+							return "微软账户"
+						}
+						if name := strings.TrimSpace(m.offlineName.Get()); name != "" {
+							return name
+						}
+						return "未设置玩家名"
+					}).Style(strongStyle, s.SingleLine(true))
+					ui.Text(func() string {
+						if m.accountMode.Get() == 0 {
+							return "尚未登录"
+						}
+						return "离线账户"
+					}).Style(captionStyle)
+				})
+			})
+		})
+	})
+
+	// Each category has its own list position. Details open at the top
+	// and returning restores the list without keeping hidden views alive.
+	ui.DynamicOn(m.downloadTab.Get, func(tab string) {
+		if positions[tab] == nil {
+			positions[tab] = ui.NewScrollState()
+		}
+		list := positions[tab]
+		if pt, ok := downloadTabProjectType(tab); ok {
+			m.communityPage(pt, list)
+			return
+		}
+		ui.DynamicOn(m.installTarget.Get, func(ver string) {
+			if ver == "" {
+				pageScroll(list, m.versionsPage)
+				return
+			}
+			pageScroll(nil, func() { m.installPage(ver) })
 		})
 	})
 }

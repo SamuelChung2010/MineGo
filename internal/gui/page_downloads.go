@@ -9,6 +9,7 @@ import (
 )
 
 type taskSummary struct {
+	Name           string // label when a single task is running
 	Running        int
 	Done           int
 	Failed         int
@@ -34,26 +35,41 @@ type stepDisplay struct {
 	Status string
 }
 
-func (m *Model) downloadsPage() {
-	summary := m.tasks.Select(func(rows *[]TaskRow) taskSummary {
-		return summarizeTasks(*rows)
+// The bottom bar lives outside page lifetimes. Progress events update its
+// bindings without recreating the button or interrupting keyboard focus.
+func (m *Model) activityBar(summary *ui.Memo[taskSummary]) {
+	ui.Show(func() bool { return m.page.Get() != PageDownloads && summary.Get().Running > 0 }, func() {
+		ui.ButtonBase().Label("查看任务详情").Style(activityStyle).OnClick(func() {
+			m.SetPage(PageDownloads)
+		}).Children(func() {
+			ui.Icon(iconDownload).Style(square(iconSmall), successTextStyle)
+			ui.Text(func() string {
+				st := summary.Get()
+				if st.Running > 1 {
+					return fmt.Sprintf("%d 项进行中", st.Running)
+				}
+				return st.Name
+			}).Style(flexStyle, strongStyle, s.SingleLine(true))
+			ui.Text(func() string { return formatSummarySpeed(summary.Get().BytesPerSec) }).Style(captionStyle)
+			ui.Box().Style(activityTrackStyle).Children(func() {
+				animatedProgress(func() float64 { return summary.Get().Progress }, "总下载进度")
+			})
+			ui.Text(func() string {
+				st := summary.Get()
+				if !st.HasProgress {
+					return "进行中"
+				}
+				return formatTotalProgress(st)
+			}).Style(activityValueStyle)
+			ui.Icon(iconChevronRight).Style(square(iconSmall), mutedStyle)
+		})
 	})
+}
 
+func (m *Model) downloadsPage(summary *ui.Memo[taskSummary], back func()) {
 	headerSubtitle := ui.NewMemo(func() string {
 		st := summary.Get()
 		return fmt.Sprintf("进行中 %d · 已完成 %d · 失败 %d", st.Running, st.Done, st.Failed)
-	})
-
-	totalProgressText := ui.NewMemo(func() string {
-		return formatTotalProgress(summary.Get())
-	})
-
-	totalSpeedText := ui.NewMemo(func() string {
-		return formatSummarySpeed(summary.Get().BytesPerSec)
-	})
-
-	remainingFilesText := ui.NewMemo(func() string {
-		return fmt.Sprintf("%d", summary.Get().RemainingFiles)
 	})
 
 	hasDone := m.tasks.Select(func(rows *[]TaskRow) bool {
@@ -71,183 +87,172 @@ func (m *Model) downloadsPage() {
 
 	// Page header.
 	ui.Row().Style(pageHeaderRowStyle).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+		ui.ButtonBase().Label("返回上一页").Style(ghostStyle).OnClick(back).Children(func() {
+			ui.Icon(iconArrowLeft).Style(square(iconSmall))
+		})
+		ui.Column().Style(s.Grow(1), s.Gap(sp4)).Children(func() {
 			ui.Text("任务管理").Style(pageTitleStyle)
 			ui.Text(headerSubtitle).Style(mutedStyle)
 		})
-		ui.Button("清理已完成").
+		button("清理已完成").
 			Disabled(func() bool { return !hasDone.Get() }).
 			OnClick(m.clearFinishedTasks)
 	})
 
-	// Two-column body: global summary on the left, per-task cards on the right.
+	ui.Box().Style(taskMetricsStyle).Children(func() {
+		taskMetric("总进度", func() string { return formatTotalProgress(summary.Get()) })
+		taskMetric("下载速度", func() string { return formatSummarySpeed(summary.Get().BytesPerSec) })
+		taskMetric("剩余文件", func() string { return fmt.Sprint(summary.Get().RemainingFiles) })
+		taskMetric("进行中任务", func() string { return fmt.Sprint(summary.Get().Running) })
+	})
+
+	// Two cards fit once both have room for their title, controls and footer.
+	// A basis just under half leaves space for the gap and caps each row at
+	// two cards. Grow gives a lone card the entire row, even after clearing.
+	next := staggerRows()
 	ui.Row().Style(taskManagerBodyStyle).Children(func() {
-		// Left summary column.
-		ui.Column().Style(taskSummaryColStyle).Children(func() {
-			ui.Column().Style(taskMetricBlockStyle).Children(func() {
-				ui.Text("总进度").Style(taskMetricTitleStyle)
-				ui.Divider()
-				ui.Text(totalProgressText).Style(taskMetricValueStyle)
-			})
-			ui.Column().Style(taskMetricBlockStyle).Children(func() {
-				ui.Text("下载速度").Style(taskMetricTitleStyle)
-				ui.Divider()
-				ui.Text(totalSpeedText).Style(taskMetricValueStyle)
-			})
-			ui.Column().Style(taskMetricBlockStyle).Children(func() {
-				ui.Text("剩余文件").Style(taskMetricTitleStyle)
-				ui.Divider()
-				ui.Text(remainingFilesText).Style(taskMetricValueStyle)
-			})
+		// Empty state card.
+		ui.Show(isEmpty, func() {
+			emptyState(iconTasks, "没有任务", "下载和启动进度都会显示在这里。", "前往版本列表", func() { m.page.Set(PageVersions) })
 		})
 
-		// Right task cards column.
-		ui.Column().Style(taskCardsColStyle).Children(func() {
-			// Empty state card.
-			ui.Show(isEmpty, func() {
-				ui.Column().Style(cardStyle, s.Align(s.Start)).Children(func() {
-					ui.Text("没有任务").Style(cardTitleStyle)
-					ui.Text("前往「版本」页面选择游戏版本开始安装，或在「启动」页面启动实例。").Style(mutedStyle)
-					ui.Button("前往版本列表").OnClick(func() {
-						m.page.Set(PageVersions)
-					})
-				})
+		// Task cards kept alive across progress updates via ForStore.
+		ui.ForStore(m.tasks, taskRowKey, func(row *ui.Store[TaskRow]) {
+			taskID := row.Peek().ID
+			isRunning := row.Select(func(r *TaskRow) bool { return r.State == "running" })
+			isFailed := row.Select(func(r *TaskRow) bool { return r.State == "failed" && r.Err != "" })
+			rawKind := row.Select(func(r *TaskRow) string { return r.Kind })
+			taskKind := ui.NewMemo(func() string {
+				if k := rawKind.Get(); k != "" {
+					return k
+				}
+				return m.lookupTaskKind(taskID)
+			})
+			seenStages := row.SelectFunc(func(r *TaskRow) []string {
+				return taskSeenStages(*r)
+			}, slices.Equal)
+			stepStageIDs := ui.NewMemoFunc(func() []string {
+				return mergeExpectedStages(seenStages.Get(), taskKind.Get())
+			}, slices.Equal)
+			hasSteps := ui.NewMemo(func() bool {
+				return len(stepStageIDs.Get()) > 0
+			})
+			detailText := row.Select(func(r *TaskRow) string {
+				return progressDetail(*r)
+			})
+			speedText := row.Select(func(r *TaskRow) string {
+				if r.State == "running" && r.BytesPerSec > 0 {
+					return formatSpeed(r.BytesPerSec)
+				}
+				return ""
+			})
+			showFooter := ui.NewMemo(func() bool {
+				return detailText.Get() != "" || speedText.Get() != ""
 			})
 
-			// Task cards kept alive across progress updates via ForStore.
-			ui.ForStore(m.tasks, taskRowKey, func(row *ui.Store[TaskRow]) {
-				taskID := row.Peek().ID
-				isRunning := row.Select(func(r *TaskRow) bool { return r.State == "running" })
-				isFailed := row.Select(func(r *TaskRow) bool { return r.State == "failed" && r.Err != "" })
-				rawKind := row.Select(func(r *TaskRow) string { return r.Kind })
-				taskKind := ui.NewMemo(func() string {
-					if k := rawKind.Get(); k != "" {
-						return k
-					}
-					return m.lookupTaskKind(taskID)
-				})
-				seenStages := row.SelectFunc(func(r *TaskRow) []string {
-					return taskSeenStages(*r)
-				}, slices.Equal)
-				stepStageIDs := ui.NewMemoFunc(func() []string {
-					return mergeExpectedStages(seenStages.Get(), taskKind.Get())
-				}, slices.Equal)
-				hasSteps := ui.NewMemo(func() bool {
-					return len(stepStageIDs.Get()) > 0
-				})
-				detailText := row.Select(func(r *TaskRow) string {
-					return progressDetail(*r)
-				})
-				speedText := row.Select(func(r *TaskRow) string {
-					if r.State == "running" && r.BytesPerSec > 0 {
-						return formatSpeed(r.BytesPerSec)
-					}
-					return ""
-				})
-				showFooter := ui.NewMemo(func() bool {
-					return detailText.Get() != "" || speedText.Get() != ""
-				})
+			state := row.Select(func(r *TaskRow) string { return r.State })
+			flash := completionFlash(state.Get)
+			ui.Column().Style(taskCardStyle, next(), flash).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(sp8)).Children(func() {
+					ui.Text(row.Select(func(r *TaskRow) string { return r.Name })).Style(cardTitleStyle, flexStyle)
 
-				ui.Column().Style(cardStyle).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-						ui.Text(row.Select(func(r *TaskRow) string { return r.Name })).Style(cardTitleStyle, s.Grow(1))
-
-						ui.Badge(row.Select(func(r *TaskRow) string {
-							switch r.State {
-							case "succeeded":
-								return "完成"
-							case "failed":
-								return "失败"
-							case "cancelled":
-								return "已取消"
-							default:
-								return "进行中"
-							}
-						})).Style(s.Dynamic(func() s.Attr {
-							switch row.Get().State {
-							case "succeeded":
-								return badgeSuccessStyle
-							case "failed":
-								return badgeDangerStyle
-							case "cancelled":
-								return badgeMutedStyle
-							default:
-								return badgeAccentStyle
-							}
-						}))
-
-						ui.Show(isRunning, func() {
-							ui.Button("取消").Label("取消 " + taskID).OnClick(func() {
-								m.cancelTask(taskID)
-							})
-						})
-					})
-
-					ui.Show(hasSteps, func() {
-						ui.Column().Style(taskStepListStyle).Children(func() {
-							ui.For(stepStageIDs, func(st string) string { return st }, func(stageID string) {
-								stepInfo := ui.NewMemo(func() stepDisplay {
-									r := row.Get()
-									return computeStepDisplay(r, stepStageIDs.Get(), stageID)
-								})
-								ui.Row().Style(taskStepRowStyle).Children(func() {
-									ui.Text(func() string { return stepInfo.Get().Status }).Style(s.Dynamic(func() s.Attr {
-										switch stepInfo.Get().State {
-										case stepDone:
-											return taskStepDoneStyle
-										case stepActive:
-											return taskStepActiveStyle
-										case stepFailed:
-											return taskStepFailedStyle
-										default:
-											return taskStepQueuedStyle
-										}
-									}))
-									ui.Text(stageLabel(stageID)).Style(s.Dynamic(func() s.Attr {
-										switch stepInfo.Get().State {
-										case stepQueued, stepCancelled:
-											return taskStepLabelMutedStyle
-										case stepActive:
-											return taskStepLabelActiveStyle
-										default:
-											return taskStepLabelStyle
-										}
-									}))
-								})
-							})
-						})
+					ui.DynamicOn(state.Get, func(st string) {
+						switch st {
+						case "succeeded":
+							ui.Badge("✓ 已完成").Style(badgeSuccessStyle, doneMotion)
+						case "failed":
+							ui.Badge("✗ 失败").Style(badgeDangerStyle)
+						case "cancelled":
+							ui.Badge("已取消").Style(badgeMutedStyle)
+						default:
+							ui.Badge("进行中").Style(badgeAccentStyle)
+						}
 					})
 
 					ui.Show(isRunning, func() {
-						ui.ProgressBar(row.Select(func(r *TaskRow) float64 { return r.Fraction() })).
-							Style(progressBarStyle).
-							Label("任务进度 " + taskID)
-					})
-
-					ui.Show(showFooter, func() {
-						ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-							ui.Text(detailText).Style(captionStyle)
-							ui.Text(speedText).Style(captionStyle)
+						ghost("取消").Label("取消 " + taskID).OnClick(func() {
+							m.cancelTask(taskID)
 						})
 					})
+				})
 
-					ui.Show(isFailed, func() {
-						ui.Column().Style(errorBannerStyle, s.Gap(4)).Children(func() {
-							hint := row.Select(func(r *TaskRow) string { return errorHint(r.ErrCode) })
-							ui.Show(func() bool { return hint.Get() != "" }, func() {
-								ui.Text(hint).Style(errorTextStyle, strongStyle)
+				ui.Show(func() bool { return isRunning.Get() || state.Get() == "succeeded" }, func() {
+					progress := row.Select(func(r *TaskRow) float64 {
+						if r.State == "succeeded" {
+							return 1
+						}
+						return r.Fraction()
+					})
+					animatedProgress(progress.Get, "任务进度 "+taskID)
+				})
+
+				ui.Show(hasSteps, func() {
+					ui.Column().Style(taskStepListStyle).Children(func() {
+						ui.For(stepStageIDs, func(st string) string { return st }, func(stageID string) {
+							stepInfo := ui.NewMemo(func() stepDisplay {
+								r := row.Get()
+								return computeStepDisplay(r, stepStageIDs.Get(), stageID)
 							})
-							ui.Text(row.Select(func(r *TaskRow) string {
-								if r.ErrCode != "" {
-									return fmt.Sprintf("失败原因：%s（%s）", r.Err, r.ErrCode)
-								}
-								return "失败原因：" + r.Err
-							})).Style(errorTextStyle)
+							ui.Row().Style(taskStepRowStyle).Children(func() {
+								ui.Text(func() string {
+									return stepInfo.Get().Status
+								}).Style(s.Dynamic(func() s.Attr {
+									switch stepInfo.Get().State {
+									case stepDone:
+										return taskStepDoneStyle
+									case stepActive:
+										return taskStepActiveStyle
+									case stepFailed:
+										return taskStepFailedStyle
+									default:
+										return taskStepQueuedStyle
+									}
+								}))
+								ui.Text(stageLabel(stageID)).Style(s.Dynamic(func() s.Attr {
+									switch stepInfo.Get().State {
+									case stepQueued, stepCancelled:
+										return taskStepLabelMutedStyle
+									case stepActive:
+										return taskStepLabelActiveStyle
+									default:
+										return taskStepLabelStyle
+									}
+								}))
+							})
 						})
+					})
+				})
+
+				ui.Show(showFooter, func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(sp8)).Children(func() {
+						ui.Text(detailText).Style(captionStyle, s.Grow(1))
+						ui.Text(speedText).Style(captionStyle, s.NoShrink(true))
+					})
+				})
+
+				ui.Show(isFailed, func() {
+					ui.Column().Style(errorBannerStyle, s.Gap(sp4)).Children(func() {
+						hint := row.Select(func(r *TaskRow) string { return errorHint(r.ErrCode) })
+						ui.Show(func() bool { return hint.Get() != "" }, func() {
+							ui.Text(hint).Style(errorTextStyle, strongStyle)
+						})
+						ui.Text(row.Select(func(r *TaskRow) string {
+							if r.ErrCode != "" {
+								return fmt.Sprintf("失败原因：%s（%s）", r.Err, r.ErrCode)
+							}
+							return "失败原因：" + r.Err
+						})).Style(errorTextStyle)
 					})
 				})
 			})
 		})
+	})
+}
+
+func taskMetric(title string, value func() string) {
+	ui.Column().Style(taskMetricBlockStyle).Children(func() {
+		ui.Text(title).Style(taskMetricTitleStyle)
+		ui.Text(value).Style(taskMetricValueStyle)
 	})
 }
 
@@ -288,6 +293,7 @@ func summarizeTasks(rows []TaskRow) taskSummary {
 		switch r.State {
 		case "running":
 			out.Running++
+			out.Name = r.Name
 			if r.BytesPerSec > 0 {
 				out.BytesPerSec += r.BytesPerSec
 			}
@@ -434,7 +440,7 @@ func computeStepDisplay(r TaskRow, stages []string, stageID string) stepDisplay 
 			return stepDisplay{State: stepDone, Status: "✓"}
 		}
 	}
-	return stepDisplay{State: stepQueued, Status: "…"}
+	return stepDisplay{State: stepQueued, Status: "•"}
 }
 
 func clamp01(v float64) float64 {

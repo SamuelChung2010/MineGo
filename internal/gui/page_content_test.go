@@ -539,7 +539,7 @@ func TestCommunityLoadingEmptyErrorRetryAndPartialFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "empty state visible", func() bool {
-		return tt.HasText("没有找到符合条件的Mod")
+		return tt.HasText("没有匹配的结果")
 	})
 
 	assertCleanTester(t, tt)
@@ -621,7 +621,7 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Mod detail -> InstallContent with WithDependencies=true -> jumps to PageDownloads.
+	// 1. Mod detail -> InstallContent with WithDependencies=true -> stays on detail.
 	if err := tt.Click("Mod"); err != nil {
 		t.Fatal(err)
 	}
@@ -647,31 +647,32 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 	if len(rec.InstallReqs()) != 0 {
 		t.Fatalf("incompatible mod installed without confirmation: %+v", rec.InstallReqs())
 	}
-	if !tt.HasText("该文件可能与目标实例不兼容") || !tt.HasText("原版") {
+	if !tt.HasText("这个文件可能不兼容") || !tt.HasText("原版") {
 		t.Fatalf("expected compatibility warning banner, got %q", tt.Texts())
 	}
 	// Cancel confirmation -> banner disappears, still no install.
 	if err := tt.Click("取消不兼容安装"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("该文件可能与目标实例不兼容") || len(rec.InstallReqs()) != 0 {
+	if tt.HasText("这个文件可能不兼容") || len(rec.InstallReqs()) != 0 {
 		t.Fatalf("confirmation not dismissed cleanly")
 	}
-	// Click download again and confirm -> installs and jumps to PageDownloads.
+	// Click download again and confirm -> installs without navigating.
 	if err := tt.Click("下载 " + irisFiles[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("确认继续安装"); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads || !tt.HasText("任务管理") {
-		t.Fatalf("expected jump to tasks page after confirming install, page=%q", m.page.Peek())
+	if m.page.Peek() != PageVersions || !tt.HasText("同时安装必需依赖") {
+		t.Fatalf("expected to remain on detail after confirming install, page=%q", m.page.Peek())
 	}
 	reqs := rec.InstallReqs()
 	if len(reqs) != 1 || reqs[0].Type != content.Mod || !reqs[0].WithDependencies || reqs[0].File.ID != irisFiles[0].ID {
 		t.Fatalf("InstallContent req = %+v", reqs)
 	}
 	// Verify task appears on Tasks page.
+	openActivity(t, tt)
 	waitUntil(t, tt, "mod install task visible", func() bool {
 		return tt.HasText("安装 ")
 	})
@@ -697,8 +698,8 @@ func TestCommunityDetailInstallModDatapackModpackAndNoURL(t *testing.T) {
 	if err := tt.Click("下载 " + dpFiles[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads {
-		t.Fatalf("expected jump to tasks page for datapack, page=%q", m.page.Peek())
+	if m.page.Peek() != PageVersions {
+		t.Fatalf("expected to remain on detail for datapack, page=%q", m.page.Peek())
 	}
 	reqs = rec.InstallReqs()
 	if len(reqs) != 2 || reqs[1].Type != content.Datapack || reqs[1].World != "新的世界" {
@@ -972,7 +973,7 @@ func TestCommunityDetailCompatibleModAndEnabledModpack(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "compatible badge shown", func() bool {
-		return tt.HasText("目标环境：1.21.4 · Fabric") && tt.HasText("兼容") && len(m.contentState(content.Mod).files.Peek()) > 0
+		return tt.HasText("Minecraft 1.21.4 · Fabric") && tt.HasText("兼容") && len(m.contentState(content.Mod).files.Peek()) > 0
 	})
 	// Pick the first compatible Fabric 1.21.4 file.
 	var compatFile content.File
@@ -988,7 +989,7 @@ func TestCommunityDetailCompatibleModAndEnabledModpack(t *testing.T) {
 	if err := tt.Click("下载 " + compatFile.ID); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads || len(rec.InstallReqs()) != 1 {
+	if m.page.Peek() != PageVersions || len(rec.InstallReqs()) != 1 {
 		t.Fatalf("compatible mod did not install directly: page=%q reqs=%+v", m.page.Peek(), rec.InstallReqs())
 	}
 
@@ -1006,15 +1007,15 @@ func TestCommunityDetailCompatibleModAndEnabledModpack(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "modpack files ready", func() bool {
-		return len(m.contentState(content.Modpack).files.Peek()) > 0 && tt.HasText("新实例名称")
+		return len(m.contentState(content.Modpack).files.Peek()) > 0 && tt.HasText("版本名称")
 	})
-	clearAndType(t, tt, "整合包实例名称", "我的优化包")
+	clearAndType(t, tt, "整合包版本名称", "我的优化包")
 	mpFiles := m.contentState(content.Modpack).files.Peek()
 	if err := tt.Click("安装 " + mpFiles[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if m.page.Peek() != PageDownloads {
-		t.Fatalf("expected jump to tasks page for modpack, page=%q", m.page.Peek())
+	if m.page.Peek() != PageVersions {
+		t.Fatalf("expected to remain on detail for modpack, page=%q", m.page.Peek())
 	}
 	mpReqs := rec.ModpackReqs()
 	if len(mpReqs) != 1 || mpReqs[0].FileID != mpFiles[0].ID || mpReqs[0].InstanceName != "我的优化包" {
@@ -1042,7 +1043,7 @@ func TestCommunityDetailTargetInstanceSyncsWhenInstancesLoadLate(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "files ready with empty instances", func() bool {
-		return len(m.contentState(content.Mod).files.Peek()) > 0 && tt.HasText("暂无可用游戏实例")
+		return len(m.contentState(content.Mod).files.Peek()) > 0 && tt.HasText("还没安装游戏")
 	})
 	if got := m.contentState(content.Mod).targetInstanceID.Peek(); got != "" {
 		t.Fatalf("targetInstanceID = %q, want empty before instances load", got)
@@ -1061,13 +1062,13 @@ func TestCommunityDetailTargetInstanceSyncsWhenInstancesLoadLate(t *testing.T) {
 		return m.contentState(content.Mod).targetInstanceID.Peek() == "inst-late" && tt.HasText("后加载实例")
 	})
 
-	// If targetInstanceID is explicitly empty while instances exist, trigger must show "请选择实例"
+	// If targetInstanceID is explicitly empty while instances exist, trigger must show "请选择版本"
 	// and disable download buttons rather than displaying the first instance's name.
 	m.Post(func() {
 		m.contentState(content.Mod).targetInstanceID.Set("")
 	})
 	waitUntil(t, tt, "empty target displays placeholder", func() bool {
-		return tt.HasText("请选择实例")
+		return tt.HasText("请选择版本")
 	})
 	files := m.contentState(content.Mod).files.Peek()
 	if btn, ok := tt.AccessByRole(ui.RoleButton, "下载 "+files[0].ID); !ok || !btn.Disabled {

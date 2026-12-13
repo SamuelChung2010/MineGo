@@ -17,10 +17,6 @@ import (
 	_ "golang.org/x/image/webp" // register WebP decoder for ui.DecodeBitmapScaled / ui.DecodeImage (Modrinth/CurseForge icons)
 )
 
-// contentRowHeight is the estimated height (in DIPs) of a community project
-// card row for virtualized list layout.
-const contentRowHeight = 96
-
 const maxIconCacheEntries = 400
 
 type iconLoadState int
@@ -588,10 +584,10 @@ func (m *Model) projectIconSignal(url string) *ui.Signal[ui.ImageSource] {
 
 func (m *Model) projectIconView(t content.ProjectType, iconURL string, detail bool) {
 	frameStyle := contentIconFrameStyle
-	iconSize := float32(22)
+	iconSize := float32(sp24)
 	if detail {
 		frameStyle = contentDetailIconFrameStyle
-		iconSize = 26
+		iconSize = iconMedium
 	}
 	iconSig := m.projectIconSignal(iconURL)
 
@@ -608,7 +604,7 @@ func (m *Model) projectIconView(t content.ProjectType, iconURL string, detail bo
 	})
 }
 
-func (m *Model) communityPage(t content.ProjectType) {
+func (m *Model) communityPage(t content.ProjectType, list *ui.ScrollState) {
 	st := m.contentState(t)
 	if st == nil {
 		return
@@ -622,11 +618,11 @@ func (m *Model) communityPage(t content.ProjectType) {
 	}, func(key string) {
 		if key != "" {
 			if p := st.selectedProject.Peek(); p != nil {
-				m.contentDetailPage(t, *p)
+				pageScroll(nil, func() { m.contentDetailPage(t, *p) })
 				return
 			}
 		}
-		m.contentListPage(t)
+		pageScroll(list, func() { m.contentListPage(t) })
 	})
 }
 
@@ -658,12 +654,10 @@ func (m *Model) contentListPage(t content.ProjectType) {
 
 	// Header.
 	ui.Row().Style(pageHeaderRowStyle).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-			ui.Text(t.Name()).Style(pageTitleStyle)
-			ui.Text(projectTypeSubtitle(t)).Style(mutedStyle)
-		})
+		ui.Text(t.Name()).Style(pageTitleStyle)
+		ui.Spacer()
 		if t == content.Modpack && m.modpackInstallEnabled {
-			ui.Button("从本地文件导入").Label("从本地文件导入整合包").OnClick(func() { m.importLocalModpack(t) })
+			button("从本地文件导入").Label("从本地文件导入整合包").OnClick(func() { m.importLocalModpack(t) })
 		}
 		ui.Text(func() string {
 			if st.loading.Get() {
@@ -675,7 +669,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 				return ""
 			}
 			if tot > shown {
-				return fmt.Sprintf("已显示 %d 项（共约 %d 项）", shown, tot)
+				return fmt.Sprintf("已显示 %d 项，共约 %d 项", shown, tot)
 			}
 			return fmt.Sprintf("共 %d 项", shown)
 		}).Style(captionStyle)
@@ -690,23 +684,20 @@ func (m *Model) contentListPage(t content.ProjectType) {
 	// Search form card.
 	ui.Column().Style(cardStyle).Children(func() {
 		// Row 1: Name + Game Version (editable + dropdown).
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.End)).Children(func() {
-			ui.Column().Style(contentFieldStyle, s.Grow(2), s.MinWidth(220)).Children(func() {
-				ui.Text("名称").Style(contentFieldLabelStyle)
-				ui.TextInput(st.queryText).
-					Placeholder("搜索名称、简介或作者…").
+		ui.Row().Style(s.Width(s.Fill), s.Gap(sp8), s.Wrap(true), s.Align(s.End)).Children(func() {
+			ui.Column().Style(contentFieldStyle, s.Grow(2), s.MinWidth(searchMinWidth)).Children(func() {
+				ui.SearchField(st.queryText).
+					Placeholder("搜索名称或作者").
 					OnSubmit(func() { m.searchContent(t) }).
-					Label("搜索名称")
+					Label("搜索名称").Style(searchStyle)
 			})
 
-			ui.Column().Style(contentFieldStyle, s.Grow(1), s.MinWidth(200)).Children(func() {
-				ui.Text("游戏版本").Style(contentFieldLabelStyle)
+			ui.Column().Style(contentFieldStyle, s.Grow(1), s.MinWidth(fieldMinWidth)).Children(func() {
 				ui.Row().Style(contentVersionRowStyle).Children(func() {
 					ui.Autocomplete(st.queryGameVersion, versionSuggestions).
-						Placeholder("全部版本（可选择或输入）").
+						Placeholder("游戏版本").
 						OnSubmit(func() { m.searchContent(t) }).
-						Label("筛选游戏版本").
-						Style(s.Grow(1))
+						Label("筛选游戏版本").Style(flexStyle, searchStyle)
 
 					verSel := ui.SelectBase(st.queryGameVersion)
 					verSel.Trigger.Label("选择游戏版本").Style(contentVersionDropBtnStyle).Children(func() {
@@ -715,14 +706,14 @@ func (m *Model) contentListPage(t content.ProjectType) {
 					verSel.Popup(func(panel ui.Element) {
 						panel.Style(selectPopupStyle)
 						ui.ScrollView().Style(contentSelectPopupScrollStyle).Children(func() {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(sp4)).Children(func() {
 								verSel.Item("").Label("全部版本").Style(selectItemStyle).Children(func() {
 									ui.Text(func() string {
 										if st.queryGameVersion.Get() == "" {
 											return "✓"
 										}
 										return ""
-									}).Style(s.Width(14), s.NoShrink(true))
+									}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
 									ui.Text("全部版本")
 								})
 								for _, v := range versionSuggestions.Peek() {
@@ -733,7 +724,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 												return "✓"
 											}
 											return ""
-										}).Style(s.Width(14), s.NoShrink(true))
+										}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
 										ui.Text(ver)
 									})
 								}
@@ -742,15 +733,19 @@ func (m *Model) contentListPage(t content.ProjectType) {
 					})
 				})
 			})
+			ui.Row().Style(s.Gap(sp4), s.Align(s.Center)).Children(func() {
+				primary("搜索").Style(s.MinHeight(searchHeight), s.Padding(sp8, sp16)).OnClick(func() { m.searchContent(t) })
+				ghost("重置条件").Style(s.MinHeight(searchHeight), mutedStyle).OnClick(func() { m.resetContentSearch(t) })
+			})
 		})
 
 		// Row 2: Source + Category + Sort + (Mod only) Loader.
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.End)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(sp12), s.Wrap(true), s.Align(s.End)).Children(func() {
 			// Source select.
 			ui.Column().Style(contentFieldStyle, s.Grow(1)).Children(func() {
 				ui.Text("来源").Style(contentFieldLabelStyle)
 				srcSel := ui.SelectBase(st.querySource)
-				srcSel.Trigger.Label("来源").Style(selectTriggerStyle).Children(func() {
+				srcSel.Trigger.Label("来源").Style(filterStyle).Children(func() {
 					ui.Text(func() string { return st.querySource.Get().Name() }).Style(s.SingleLine(true))
 					ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
 				})
@@ -766,7 +761,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 									return "✓"
 								}
 								return ""
-							}).Style(s.Width(14), s.NoShrink(true))
+							}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
 							ui.Text(name)
 						})
 					}
@@ -774,10 +769,10 @@ func (m *Model) contentListPage(t content.ProjectType) {
 			})
 
 			// Two-level category select.
-			ui.Column().Style(contentFieldStyle, s.Grow(1), s.MinWidth(160)).Children(func() {
+			ui.Column().Style(contentFieldStyle, s.Grow(1), s.MinWidth(categoryMinWidth)).Children(func() {
 				ui.Text("分类").Style(contentFieldLabelStyle)
 				catSel := ui.SelectBase(st.queryCategory)
-				catSel.Trigger.Label("分类").Style(selectTriggerStyle).Children(func() {
+				catSel.Trigger.Label("分类").Style(filterStyle).Children(func() {
 					ui.Text(func() string {
 						id := st.queryCategory.Get()
 						if id == "" {
@@ -793,14 +788,14 @@ func (m *Model) contentListPage(t content.ProjectType) {
 				catSel.Popup(func(panel ui.Element) {
 					panel.Style(selectPopupStyle)
 					ui.ScrollView().Style(contentSelectPopupScrollStyle).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(sp4)).Children(func() {
 							catSel.Item("").Label("全部分类").Style(selectItemStyle).Children(func() {
 								ui.Text(func() string {
 									if st.queryCategory.Get() == "" {
 										return "✓"
 									}
 									return ""
-								}).Style(s.Width(14), s.NoShrink(true))
+								}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
 								ui.Text("全部")
 							})
 							for _, c := range st.categories.Peek() {
@@ -817,7 +812,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 											return "✓"
 										}
 										return ""
-									}).Style(s.Width(14), s.NoShrink(true))
+									}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
 									if cat.Parent == "" {
 										ui.Text(display).Style(strongStyle)
 									} else {
@@ -834,7 +829,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 			ui.Column().Style(contentFieldStyle, s.Grow(1)).Children(func() {
 				ui.Text("排序").Style(contentFieldLabelStyle)
 				sortSel := ui.SelectBase(st.querySort)
-				sortSel.Trigger.Label("排序").Style(selectTriggerStyle).Children(func() {
+				sortSel.Trigger.Label("排序").Style(filterStyle).Children(func() {
 					ui.Text(func() string { return contentSortName(st.querySort.Get()) }).Style(s.SingleLine(true))
 					ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
 				})
@@ -850,7 +845,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 									return "✓"
 								}
 								return ""
-							}).Style(s.Width(14), s.NoShrink(true))
+							}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
 							ui.Text(name)
 						})
 					}
@@ -862,7 +857,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 				ui.Column().Style(contentFieldStyle, s.Grow(1)).Children(func() {
 					ui.Text("加载器").Style(contentFieldLabelStyle)
 					ldrSel := ui.SelectBase(st.queryLoader)
-					ldrSel.Trigger.Label("加载器").Style(selectTriggerStyle).Children(func() {
+					ldrSel.Trigger.Label("加载器").Style(filterStyle).Children(func() {
 						ui.Text(func() string {
 							k := st.queryLoader.Get()
 							if k == modloader.Vanilla {
@@ -880,7 +875,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 									return "✓"
 								}
 								return ""
-							}).Style(s.Width(14), s.NoShrink(true))
+							}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
 							ui.Text("全部")
 						})
 						for _, k := range modloader.Kinds() {
@@ -892,7 +887,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 										return "✓"
 									}
 									return ""
-								}).Style(s.Width(14), s.NoShrink(true))
+								}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
 								ui.Text(name)
 							})
 						}
@@ -901,15 +896,6 @@ func (m *Model) contentListPage(t content.ProjectType) {
 			}
 		})
 
-		// Row 3: Action buttons.
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button("重置条件").Label("重置条件").OnClick(func() {
-				m.resetContentSearch(t)
-			})
-			ui.PrimaryButton("搜索").Label("搜索").OnClick(func() {
-				m.searchContent(t)
-			})
-		})
 	})
 
 	// Partial failure warning banner (when AllSources had one source fail).
@@ -938,34 +924,51 @@ func (m *Model) contentListPage(t content.ProjectType) {
 	ui.DynamicOn(viewState.Get, func(vs string) {
 		switch vs {
 		case "loading":
-			ui.Column().Style(contentStateCardStyle).Children(func() {
-				ui.Spinner().Label("正在搜索")
+			ui.Column().Style(sectionStyle).Children(func() {
+				loadingSkeleton("正在搜索")
 				ui.Text("正在搜索 " + t.Name() + "…").Style(mutedStyle)
 			})
 		case "error":
 			ui.Column().Style(contentStateCardStyle).Children(func() {
 				ui.Text("搜索失败").Style(cardTitleStyle, errorTextStyle)
 				ui.Text(st.searchErr).Style(mutedStyle)
-				ui.Button("重试").Label("重试搜索").OnClick(func() {
+				button("重试").Label("重试搜索").OnClick(func() {
 					m.searchContent(t)
 				})
 			})
 		case "empty":
 			ui.Column().Style(contentStateCardStyle).Children(func() {
-				ui.Text("没有找到符合条件的" + t.Name()).Style(cardTitleStyle)
-				ui.Text("尝试更换关键词、放宽版本或分类条件，或重置筛选。").Style(mutedStyle)
-				ui.Button("重置条件").Label("空结果重置条件").OnClick(func() {
+				ui.Icon(projectTypeIcon(t)).Style(emptyIconStyle)
+				ui.Text("没有匹配的结果").Style(cardTitleStyle)
+				ui.Text("换个关键词，或清空筛选条件再试。").Style(mutedStyle)
+				primary("重置条件").Label("空结果重置条件").OnClick(func() {
 					m.resetContentSearch(t)
 				})
 			})
 		default:
-			ui.List(st.projects, projectListKey, func(p content.Project, _ ui.ListRow) {
-				m.contentProjectRow(t, categoryMap, p)
-			}).
-				MadeWhileShown(func(content.Project) bool { return true }).
-				EstimatedRowHeight(contentRowHeight).
-				Style(s.Gap(10)).
-				Label(t.Name() + "列表")
+			// Virtualize rows in the page scroll view. Only regroup the
+			// projects when another whole card fits, never on every pixel.
+			panel := ui.Column().Style(s.Width(s.Fill))
+			width := panel.Size()
+			columns := ui.NewMemo(func() int { return max(1, int((width.Get().Width+sp12)/(projectMinWidth+sp12))) })
+			next := staggerRows()
+			panel.Children(func() {
+				ui.DynamicOn(columns.Get, func(cols int) {
+					rows := ui.NewMemoFunc(func() [][]content.Project {
+						return slices.Collect(slices.Chunk(st.projects.Get(), cols))
+					}, nil)
+					ui.List(rows, func(row []content.Project) string {
+						return projectListKey(row[0]) + "|" + projectListKey(row[len(row)-1])
+					}, func(row []content.Project, _ ui.ListRow) {
+						ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(sp12)).Children(func() {
+							for _, p := range row {
+								m.contentProjectRow(t, categoryMap, p, next())
+							}
+						})
+					}).MadeWhileShown(func([]content.Project) bool { return true }).
+						EstimatedRowHeight(projectRowHeight).Style(s.Gap(sp12)).Label(t.Name() + "列表")
+				})
+			})
 
 			// Load-more footer + scroll-to-bottom sentinel.
 			ui.Show(st.loadingMore, func() {
@@ -976,9 +979,9 @@ func (m *Model) contentListPage(t content.ProjectType) {
 			})
 
 			ui.Show(func() bool { return !st.loadingMore.Get() && st.loadMoreErr.Get() != "" }, func() {
-				ui.Row().Style(errorBannerStyle, s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Row().Style(errorBannerStyle, s.Align(s.Center), s.Gap(sp12)).Children(func() {
 					ui.Text(func() string { return "加载更多失败：" + st.loadMoreErr.Get() }).Style(errorTextStyle, s.Grow(1))
-					ui.Button("重试").Label("重试加载更多").OnClick(func() {
+					button("重试").Label("重试加载更多").OnClick(func() {
 						m.loadMoreContent(t)
 					})
 				})
@@ -989,7 +992,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 			}, func() {
 				var sentinel ui.Element
 				ui.Row().Ref(&sentinel).Style(contentLoadMoreRowStyle).Children(func() {
-					ui.Button("加载更多").Label("加载更多").OnClick(func() {
+					button("加载更多").Label("加载更多").OnClick(func() {
 						m.loadMoreContent(t)
 					})
 				})
@@ -1017,7 +1020,7 @@ func (m *Model) contentListPage(t content.ProjectType) {
 	})
 }
 
-func (m *Model) contentProjectRow(t content.ProjectType, categoryMap *ui.Memo[map[string]string], p content.Project) {
+func (m *Model) contentProjectRow(t content.ProjectType, categoryMap *ui.Memo[map[string]string], p content.Project, entrance s.Attr) {
 	proj := p
 	primaryName := cmp.Or(proj.TitleZh, proj.Title)
 	secondaryName := ""
@@ -1028,66 +1031,49 @@ func (m *Model) contentProjectRow(t content.ProjectType, categoryMap *ui.Memo[ma
 	downloadsText := formatDownloads(proj.Downloads) + " 次下载"
 	updatedText := formatRelativeTime(m.now(), proj.Updated)
 
-	ui.Row().
-		Role(ui.RoleButton).
-		Focusable().
-		Label(projectRowLabel(proj)).
-		Style(contentRowCardStyle).
-		OnClick(func() {
-			m.openContentDetail(t, proj)
-		}).
-		Children(func() {
+	ui.ButtonBase().Label(projectRowLabel(proj)).
+		Style(contentRowCardStyle, s.Direction(s.Vertical), s.Justify(s.Start), entrance).
+		OnClick(func() { m.openContentDetail(t, proj) }).Children(func() {
+		ui.Row().Style(pageHeaderRowStyle).Children(func() {
 			m.projectIconView(t, proj.IconURL, false)
-
-			ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-				// Top line: Chinese name + English name + source badge.
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text(primaryName).Style(cardTitleStyle, s.SingleLine(true))
-						if secondaryName != "" {
-							ui.Text(secondaryName).Style(captionStyle, s.SingleLine(true))
-						}
-					})
-					ui.Badge(proj.Source.Name()).Style(badgeMutedStyle)
-				})
-
-				// Summary (single-line truncated), preferring MCIM Chinese translation.
-				if summary, translated := projectSummaryText(proj, false); summary != "" {
-					if translated {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-							ui.Text(summary).Style(mutedStyle, s.FontSize(13), s.SingleLine(true), s.Grow(1), s.Shrink(1))
-							ui.Text("简介译文：MCIM").Style(captionStyle, s.FontSize(11), s.NoShrink(true))
-						})
-					} else {
-						ui.Text(summary).Style(mutedStyle, s.FontSize(13), s.SingleLine(true))
-					}
+			ui.Column().Style(flexStyle, s.Gap(sp4)).Children(func() {
+				ui.Text(primaryName).Style(cardTitleStyle, s.SingleLine(true))
+				if secondaryName != "" {
+					ui.Text(secondaryName).Style(captionStyle, s.SingleLine(true))
 				}
-
-				// Tags, loaders, game version range, downloads, updated time.
-				ui.Row().Style(contentMetaRowStyle).Children(func() {
-					maxCats := min(len(proj.Categories), 3)
-					for _, cid := range proj.Categories[:maxCats] {
-						catID := cid
-						ui.Badge(func() string {
-							if name, ok := categoryMap.Get()[catID]; ok {
-								return name
-							}
-							return catID
-						}).Style(contentTagBadgeStyle)
-					}
-					for _, ldr := range proj.Loaders {
-						ui.Badge(ldr.Name()).Style(contentLoaderBadgeStyle)
-					}
-					if verRange != "" {
-						ui.Text(verRange).Style(captionStyle)
-					}
-					ui.Text("· " + downloadsText).Style(captionStyle)
-					if updatedText != "" {
-						ui.Text("· 更新于 " + updatedText).Style(captionStyle)
-					}
-				})
+				if proj.Author != "" {
+					ui.Text(proj.Author).Style(captionStyle, s.SingleLine(true))
+				}
 			})
+			ui.Badge(proj.Source.Name()).Style(badgeMutedStyle)
 		})
+		summary, translated := projectSummaryText(proj, false)
+		if summary != "" {
+			ui.Text(summary).Style(mutedStyle, s.MaxLines(2), s.Width(s.Fill))
+		}
+		ui.Spacer()
+		ui.Row().Style(contentMetaRowStyle).Children(func() {
+			for _, ldr := range proj.Loaders {
+				ui.Badge(ldr.Name()).Style(loaderBadge(ldr.Name()))
+			}
+			for _, cid := range proj.Categories[:min(len(proj.Categories), 3)] {
+				ui.Badge(func() string { return cmp.Or(categoryMap.Get()[cid], cid) }).Style(contentTagBadgeStyle)
+			}
+			if verRange != "" {
+				ui.Text(verRange).Style(captionStyle)
+			}
+		})
+		ui.Row().Style(contentMetaRowStyle).Children(func() {
+			ui.Icon(iconDownload).Style(square(fontSection), mutedStyle)
+			ui.Text(downloadsText).Style(captionStyle)
+			if updatedText != "" {
+				ui.Text("更新于 " + updatedText).Style(captionStyle)
+			}
+			if translated {
+				ui.Text("简介译文：MCIM").Style(captionStyle)
+			}
+		})
+	})
 }
 
 func projectListKey(p content.Project) string {
@@ -1128,23 +1114,6 @@ func projectTypeIcon(t content.ProjectType) *ui.SVG {
 		return iconSun
 	default:
 		return iconPuzzle
-	}
-}
-
-func projectTypeSubtitle(t content.ProjectType) string {
-	switch t {
-	case content.Mod:
-		return "搜索并下载 Mod，安装到指定游戏实例"
-	case content.Modpack:
-		return "搜索并安装社区整合包为独立游戏实例"
-	case content.Datapack:
-		return "搜索并下载数据包，安装到指定实例的世界存档"
-	case content.ResourcePack:
-		return "搜索并下载材质与资源包，安装到指定游戏实例"
-	case content.Shader:
-		return "搜索并下载光影包，安装到指定游戏实例"
-	default:
-		return "搜索并下载社区资源"
 	}
 }
 

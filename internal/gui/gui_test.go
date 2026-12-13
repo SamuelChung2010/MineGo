@@ -99,9 +99,8 @@ func TestNavigationAndDownloads(t *testing.T) {
 	if !tt.HasText("启动游戏") {
 		t.Fatalf("home page not shown: %q", tt.Texts())
 	}
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
 	if !tt.HasText("没有任务") {
 		t.Fatalf("downloads page not shown: %q", tt.Texts())
 	}
@@ -140,7 +139,7 @@ func TestNavigationAndDownloads(t *testing.T) {
 func TestHomePage(t *testing.T) {
 	fc, _, tt := newWiredTestHarness(t, fakecore.Options{})
 
-	if !tt.HasText("启动游戏") || !tt.HasText("尚未启动") || !tt.HasText("原版 1.21.4") {
+	if !tt.HasText("启动游戏") || tt.HasText("尚未启动") || !tt.HasExactText("1.21.4") || tt.HasText("原版 1.21.4") {
 		t.Fatalf("unexpected initial home page: %q", tt.Texts())
 	}
 
@@ -154,10 +153,10 @@ func TestHomePage(t *testing.T) {
 	}
 
 	// Select second instance and enter a new offline player name.
-	if err := tt.Click("选择实例"); err != nil {
+	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("原版 1.20.1"); err != nil {
+	if err := tt.Click("1.20.1"); err != nil {
 		t.Fatal(err)
 	}
 	clearAndType(t, tt, "离线玩家名", "Alex")
@@ -230,7 +229,8 @@ func TestVersionsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	clearAndType(t, tt, "搜索版本", "1.12")
-	if !tt.HasExactText("1.12.2") || tt.HasExactText("1.21.4") {
+	// The sidebar still shows the current version independently of the search.
+	if !tt.HasExactText("共 1 个版本") || !tt.HasExactText("1.12.2") || tt.HasText("已安装") {
 		t.Errorf("search filter mismatch: %q", tt.Texts())
 	}
 
@@ -248,7 +248,7 @@ func TestInstallOutcomes(t *testing.T) {
 		},
 	})
 
-	// 1. Install success: 1.12.2 -> Install page -> 开始安装 (jumps to Downloads) -> Complete -> Versions shows 已安装.
+	// 1. Install success: 1.12.2 -> Install page -> 开始安装 -> open progress -> Complete -> Versions shows 已安装.
 	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}
@@ -258,6 +258,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
+	openActivity(t, tt)
 	waitUntil(t, tt, "install 1.12.2 started", func() bool {
 		return tt.HasText("安装 Minecraft 1.12.2")
 	})
@@ -293,6 +294,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
+	openActivity(t, tt)
 	waitUntil(t, tt, "install 25w13a started", func() bool {
 		return tt.HasText("安装 Minecraft 25w13a")
 	})
@@ -312,6 +314,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
+	openActivity(t, tt)
 	waitUntil(t, tt, "install 25w14a started", func() bool {
 		return tt.HasText("安装 Minecraft 25w14a")
 	})
@@ -586,6 +589,22 @@ func TestLaunchWaitsForSettingsSaveAndHandlesError(t *testing.T) {
 	assertCleanTester(t, tt)
 }
 
+func TestShortVersionLabels(t *testing.T) {
+	_, labels := instanceOptionLabels([]instance.Instance{
+		{ID: "a", Name: "原版 26.4", VersionID: "26.4"},
+		{ID: "b", Name: "26.4", VersionID: "26.4"},
+		{ID: "c", Name: "原版 26.4 生存", VersionID: "26.4"},
+		{ID: "d", Name: "26.4-Forge_67.0.4", VersionID: "26.4"},
+	})
+	for id, want := range map[string]string{
+		"a": "26.4 [a]", "b": "26.4 [b]", "c": "原版 26.4 生存", "d": "26.4-Forge_67.0.4",
+	} {
+		if got := labels[id]; got != want {
+			t.Errorf("label for %s = %q, want %q", id, got, want)
+		}
+	}
+}
+
 // Review #2: Duplicate instance names/versions must be selected and launched by
 // instance ID, with distinguishable dropdown labels.
 func TestDuplicateInstanceSelectionByID(t *testing.T) {
@@ -613,8 +632,8 @@ func TestDuplicateInstanceSelectionByID(t *testing.T) {
 		fc.Close()
 	})
 
-	// Initial selection must show inst-b's disambiguated label and metadata (6144 MB).
-	if !tt.HasText("原版 1.21.4 [inst-b]") || !tt.HasText("6144 MB") {
+	// The launch button shows the disambiguated name of the selected instance.
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 6144 || !tt.HasExactText("1.21.4 [inst-b]") {
 		t.Fatalf("expected inst-b selected initially, got %q", tt.Texts())
 	}
 
@@ -637,13 +656,13 @@ func TestDuplicateInstanceSelectionByID(t *testing.T) {
 	m.Apply([]event.Event{{Kind: event.TaskFinished, TaskID: m.lastLaunchTaskID.Peek()}})
 	tt.Frame()
 
-	if err := tt.Click("选择实例"); err != nil {
+	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("原版 1.21.4 [inst-a]"); err != nil {
+	if err := tt.Click("1.21.4 [inst-a]"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("2048 MB") {
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 2048 || !tt.HasExactText("1.21.4 [inst-a]") {
 		t.Fatalf("expected inst-a metadata (2048 MB), got %q", tt.Texts())
 	}
 	if err := tt.Click("启动游戏"); err != nil {
@@ -1102,7 +1121,7 @@ func TestDuplicateInstanceNameCollidingWithFormattedID(t *testing.T) {
 	})
 
 	// Initial selection must be inst-a (2048 MB), with a label distinct from inst-c.
-	if !tt.HasText("2048 MB") {
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 2048 || !tt.HasExactText("Vanilla 1.20.1 [inst-a #2]") {
 		t.Fatalf("expected inst-a (2048 MB) selected initially, got %q", tt.Texts())
 	}
 
@@ -1123,14 +1142,14 @@ func TestDuplicateInstanceNameCollidingWithFormattedID(t *testing.T) {
 	m.Apply([]event.Event{{Kind: event.TaskFinished, TaskID: m.lastLaunchTaskID.Peek()}})
 	tt.Frame()
 
-	// Pick inst-c (whose literal name is "Vanilla 1.20.1 [inst-a]") -> must show 8192 MB and launch inst-c.
-	if err := tt.Click("选择实例"); err != nil {
+	// Pick inst-c (whose literal name is "Vanilla 1.20.1 [inst-a]") -> must select and launch inst-c.
+	if err := tt.Click("切换版本"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("Vanilla 1.20.1 [inst-a]"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("8192 MB") {
+	if in, ok := m.selectedInstancePeek(); !ok || in.MaxMemoryMB != 8192 || !tt.HasExactText("Vanilla 1.20.1 [inst-a]") {
 		t.Fatalf("expected inst-c (8192 MB) selected, got %q", tt.Texts())
 	}
 	if err := tt.Click("启动游戏"); err != nil {
@@ -1226,7 +1245,7 @@ func TestSlowJavaRuntimesDoesNotOverwriteSettingsOnLaunchOrSave(t *testing.T) {
 
 	// Wait until Instances loaded while Settings and JavaRuntimes are still blocked.
 	waitUntil(t, tt, "instances loaded before settings", func() bool {
-		return tt.HasText("原版 1.21.4")
+		return tt.HasExactText("1.21.4")
 	})
 
 	// Launch button must be disabled before Settings loads (clicking must not save or launch).

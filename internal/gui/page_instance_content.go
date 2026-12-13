@@ -21,23 +21,23 @@ import (
 func (m *Model) instanceContentPage() {
 	in, ok := m.selectedInstancePeek()
 	ui.Row().Style(pageHeaderRowStyle).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(sp4)).Children(func() {
 			ui.Text("管理内容").Style(pageTitleStyle)
 			if ok {
 				ui.Text(instanceBaseLabel(in)).Style(mutedStyle, s.SingleLine(true))
 			}
 		})
-		ui.Button("返回启动页").OnClick(func() { m.SetPage(PageHome) })
+		button("返回启动页").OnClick(func() { m.SetPage(PageHome) })
 	})
 	if !ok || m.api == nil {
-		ui.Text("请先选择游戏实例").Style(mutedStyle)
+		emptyState(iconCube, "先选一个版本", "选择版本后就能管理它的模组、资源包和存档。", "切换版本", func() { m.SetPage(PageHome) })
 		return
 	}
 	tab := ui.NewSignal(0)
 	ui.Segmented(tab, "模组", "光影", "资源包", "数据包").Label("内容类型")
 	ui.DynamicOn(tab.Get, func(index int) {
 		typ := [...]content.ProjectType{content.Mod, content.Shader, content.ResourcePack, content.Datapack}[index]
-		m.instanceContentTab(in, typ)
+		ui.Column().Style(sectionStyle, pageMotion).Children(func() { m.instanceContentTab(in, typ) })
 	})
 }
 
@@ -161,81 +161,92 @@ func (m *Model) instanceContentTab(in instance.Instance, t content.ProjectType) 
 	}, nil)
 
 	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			ui.SearchField(query).Placeholder("搜索名称、文件名或作者").Label("搜索已安装内容").Style(s.Grow(1), s.MinWidth(180))
-			ui.Button("打开文件夹").Disabled(func() bool { return busy.Get() || needsWorld && world.Get() == "" }).OnClick(openFolder)
-			ui.Button("刷新").Disabled(busy).OnClick(func() { refresh(nil) })
+		ui.Row().Style(s.Gap(sp12), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.SearchField(query).Placeholder("搜索名称、文件名或作者").Label("搜索已安装内容").Style(searchStyle, flexStyle, s.MinWidth(searchMinWidth))
+			button("打开文件夹").Disabled(func() bool { return busy.Get() || needsWorld && world.Get() == "" }).OnClick(openFolder)
+			button("刷新").Disabled(busy).OnClick(func() { refresh(nil) })
 		})
 		if !in.Isolated {
 			ui.Text("此目录为所有未隔离版本共用").Style(mutedStyle)
 		}
 		if needsWorld {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
 				ui.Text("世界").Style(strongStyle)
 				ui.Select(world, worlds).Label("选择世界").Disabled(func() bool { return busy.Get() || len(worlds.Get()) == 0 })
 			})
 		}
 		ui.Show(func() bool { return notice.Get() != "" }, func() { ui.Text(notice).Style(errorTextStyle) })
-		ui.Text(func() string {
+		ui.DynamicOn(func() string {
 			switch {
 			case busy.Get():
-				return "处理中…"
+				return "loading"
 			case needsWorld && world.Get() == "":
-				if len(worlds.Get()) == 0 {
-					return "没有可用的世界"
-				}
-				return "请先选择世界"
+				return "world"
 			case len(rows.Get()) == 0:
-				return "此目录中暂无内容"
+				return "empty"
 			case len(filtered.Get()) == 0:
-				return "没有匹配的内容"
+				return "filtered"
 			default:
-				return fmt.Sprintf("共 %d 项", len(filtered.Get()))
+				return "list"
 			}
-		}).Style(captionStyle)
+		}, func(state string) {
+			switch state {
+			case "loading":
+				loadingSkeleton("处理中…")
+			case "world":
+				ui.Show(func() bool { return len(worlds.Get()) == 0 }, func() {
+					emptyState(iconGrid, "没有可用的世界", "进入游戏创建世界后再刷新。", "刷新世界", func() { refresh(nil) })
+				}, func() {
+					ui.Text("请先选择世界").Style(captionStyle)
+				})
+			case "empty":
+				emptyState(projectTypeIcon(t), "此目录中暂无内容", "放入文件后，刷新就能看到。", "重新读取目录", func() { refresh(nil) })
+			case "filtered":
+				emptyState(projectTypeIcon(t), "没有匹配的内容", "尝试其他名称、文件名或作者。", "清空搜索", func() { query.Set("") })
+			case "list":
+				ui.Text(func() string { return fmt.Sprintf("共 %d 项", len(filtered.Get())) }).Style(captionStyle)
+			}
+		})
 		ui.Show(func() bool { return !busy.Get() && len(filtered.Get()) > 0 }, func() {
+			next := staggerRows()
 			ui.List(filtered, func(row installedRow) string { return row.FileName }, func(row installedRow, _ ui.ListRow) {
-				installedContentRow(row, func(enabled bool) {
+				installedContentRow(row, next(), func(enabled bool) {
 					refresh(func(save string) error { return m.api.SetContentEnabled(ctx, in.ID, t, save, row.FileName, enabled) })
 				}, func() {
 					refresh(func(save string) error { return m.api.DeleteContent(ctx, in.ID, t, save, row.FileName) })
 				})
-			}).MadeWhileShown(func(installedRow) bool { return true }).EstimatedRowHeight(68).Style(s.Gap(8)).Label("已安装内容")
+			}).MadeWhileShown(func(installedRow) bool { return true }).EstimatedRowHeight(rowHeight).Style(s.Gap(0)).Label("已安装内容")
 		})
 	})
 }
 
-func installedContentRow(row installedRow, toggle func(bool), remove func()) {
+func installedContentRow(row installedRow, entrance s.Attr, toggle func(bool), remove func()) {
 	enabled := ui.NewSignal(row.Enabled)
 	asking := ui.NewSignal(false)
-	ui.Row().Style(listItemRowStyle).Children(func() {
-		icon := ui.Image(func() ui.ImageSource { return row.icon }).Style(s.Width(36), s.Height(36), s.NoShrink(true))
-		if !row.Enabled {
-			icon.Style(s.Opacity(0.45))
-		}
-		ui.Column().Style(s.Grow(1), s.Gap(3)).Children(func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				name := ui.Text(cmp.Or(row.Name, row.FileName)).Style(strongStyle, s.SingleLine(true))
-				if !row.Enabled {
-					name.Style(mutedStyle)
-				}
-				if row.Version != "" {
-					ui.Text(row.Version).Style(captionStyle, s.SingleLine(true))
-				}
-				if row.Author != "" {
-					ui.Text(row.Author).Style(captionStyle, s.SingleLine(true))
-				}
+	ui.Box().Style(s.Width(s.Fill), entrance).Children(func() {
+		ui.Row().Style(listItemRowStyle, s.When(!row.Enabled, s.Opacity(.6))).Children(func() {
+			ui.Image(func() ui.ImageSource { return row.icon }).Style(listIconStyle)
+			ui.Column().Style(flexStyle, s.Gap(sp4)).Children(func() {
+				ui.Text(cmp.Or(row.Name, row.FileName)).Style(strongStyle, s.SingleLine(true))
+				ui.Row().Style(lineStyle).Children(func() {
+					if row.Version != "" {
+						ui.Text(row.Version).Style(captionStyle, s.SingleLine(true))
+					}
+					if row.Author != "" {
+						ui.Text(row.Author).Style(captionStyle, s.SingleLine(true))
+					}
+					if row.Name != "" {
+						ui.Text(row.FileName).Style(captionStyle, s.SingleLine(true), flexStyle)
+					}
+				})
 			})
-			if row.Name != "" {
-				ui.Text(row.FileName).Style(captionStyle, s.SingleLine(true))
+			label := "已启用"
+			if !row.Enabled {
+				label = "已禁用"
 			}
+			ui.Switch(enabled, label).Label("切换 " + row.FileName).Style(s.NoShrink(true))
+			ghost("删除").Label("删除 "+row.FileName).Style(s.NoShrink(true), errorTextStyle).OnClick(func() { asking.Set(true) })
 		})
-		label := "已启用"
-		if !row.Enabled {
-			label = "已禁用"
-		}
-		ui.Switch(enabled, label).Label("切换 " + row.FileName).Style(s.NoShrink(true))
-		ui.Button("删除").Label("删除 " + row.FileName).Style(s.NoShrink(true)).OnClick(func() { asking.Set(true) })
 	})
 	ui.Watch(enabled.Get, func(value, _ bool) {
 		if value != row.Enabled {

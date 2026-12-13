@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/event"
@@ -13,6 +14,28 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func versionGroup(kind string) int {
+	switch kind {
+	case "release":
+		return 0
+	case "snapshot":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func versionBadge(group int) {
+	switch group {
+	case 0:
+		ui.Badge("正式版").Style(badgeSuccessStyle)
+	case 1:
+		ui.Badge("快照").Style(badgeAccentStyle)
+	default:
+		ui.Badge("远古版").Style(badgeMutedStyle)
+	}
+}
 
 func (m *Model) versionsPage() {
 	askDelete := m.versionDeleteDialog()
@@ -37,12 +60,13 @@ func (m *Model) versionsPage() {
 			}
 			out = append(out, v)
 		}
+		slices.SortStableFunc(out, func(a, b meta.ManifestVersion) int { return versionGroup(a.Type) - versionGroup(b.Type) })
 		return out
 	}, nil)
 
 	// Header.
 	ui.Row().Style(pageHeaderRowStyle).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(sp4)).Children(func() {
 			ui.Text("版本列表").Style(pageTitleStyle)
 			ui.Text(func() string {
 				rel := m.latestRelease.Get()
@@ -51,27 +75,21 @@ func (m *Model) versionsPage() {
 					if m.versionsLoading.Get() {
 						return "正在获取版本列表…"
 					}
-					return "浏览并安装 Minecraft 正式版与快照"
+					return "正式版与快照"
 				}
 				return fmt.Sprintf("最新正式版：%s · 最新快照：%s", rel, snap)
 			}).Style(mutedStyle)
-			ui.Text(downloadSourceAttribution).Style(captionStyle)
 		})
-		ui.Button("刷新列表").OnClick(func() {
+		button("刷新列表").OnClick(func() {
 			m.refreshVersionsAndInstancesAsync()
 		})
 	})
 
-	// Filter & search card.
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			ui.Segmented(m.versionFilter, "全部", "正式版", "快照").Label("版本类型")
-			ui.Spacer()
-			ui.SearchField(m.versionSearch).
-				Placeholder("搜索版本号…").
-				Label("搜索版本").
-				Style(s.Width(220))
-		})
+	ui.Text(downloadSourceAttribution).Style(captionStyle)
+
+	ui.Row().Style(pageHeaderRowStyle, s.Wrap(true)).Children(func() {
+		ui.SearchField(m.versionSearch).Placeholder("搜索版本号…").Label("搜索版本").Style(flexStyle, searchStyle, s.MinWidth(fieldMinWidth))
+		ui.Segmented(m.versionFilter, "全部", "正式版", "快照").Label("版本类型").Style(s.Radius(radiusPill))
 	})
 
 	// Error banner if version listing failed.
@@ -101,6 +119,7 @@ func (m *Model) versionsPage() {
 			ui.Text("本地版本和整合包").Style(cardTitleStyle)
 			ui.For(local, func(id string) string { return id }, func(id string) {
 				ui.Row().Style(listItemRowStyle).Children(func() {
+					listIcon(iconCube)
 					ui.Column().Style(s.Grow(1)).Children(func() {
 						ui.Text(id).Style(strongStyle)
 						m.versionDeleteReason(id)
@@ -122,7 +141,15 @@ func (m *Model) versionsPage() {
 		})
 
 		ui.Show(func() bool { return len(filtered.Get()) == 0 }, func() {
-			ui.Text("没有符合条件的版本").Style(mutedStyle)
+			ui.Show(m.versionsLoading, func() { loadingSkeleton("正在获取版本列表") }, func() {
+				emptyState(iconCube, "没找到匹配的版本", "试试其他版本号，或清空筛选条件。", "查看全部版本", func() {
+					m.versionSearch.Set("")
+					m.versionFilter.Set(0)
+					if len(m.availableVersions.Peek()) == 0 {
+						m.refreshVersionsAndInstancesAsync()
+					}
+				})
+			})
 		})
 
 		// A List that makes its rows only near what the page's ScrollView
@@ -130,7 +157,16 @@ func (m *Model) versionsPage() {
 		// and then tearing down a row for each of the manifest's 930 or so
 		// versions held the main thread for about 0.3 s on each switch to
 		// and from this page (measured on Windows).
-		ui.List(filtered, func(v meta.ManifestVersion) string { return v.ID }, func(v meta.ManifestVersion, _ ui.ListRow) {
+		next := staggerRows()
+		ui.List(filtered, func(v meta.ManifestVersion) string { return v.ID }, func(v meta.ManifestVersion, row ui.ListRow) {
+			group := versionGroup(v.Type)
+			ui.Show(func() bool {
+				idx := row.Index()
+				items := filtered.Get()
+				return idx == 0 || idx > 0 && idx < len(items) && versionGroup(items[idx-1].Type) != group
+			}, func() {
+				ui.Text([...]string{"正式版", "快照", "远古版"}[group]).Style(captionStyle, strongStyle, s.Padding(sp8, sp12))
+			})
 			versionID := v.ID
 			versionType := v.Type
 			releaseDate := formatReleaseDate(v.ReleaseTime)
@@ -150,15 +186,18 @@ func (m *Model) versionsPage() {
 				return "available"
 			})
 
-			ui.Row().Style(listItemRowStyle).Children(func() {
-				ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Text(versionID).Style(strongStyle)
-						if versionType == "snapshot" {
-							ui.Badge("快照").Style(badgeWarningStyle)
-						} else {
-							ui.Badge("正式版").Style(badgeMutedStyle)
-						}
+			ui.Row().Style(listItemRowStyle, next(), s.Gap(sp8), s.Padding(sp4), s.Wrap(true)).Children(func() {
+				ui.Box().Style(listIconStyle).Children(func() {
+					if group == 1 {
+						ui.Image(iconBlockSnapshot).Style(square(sp24))
+					} else {
+						ui.Image(iconBlockRelease).Style(square(sp24))
+					}
+				})
+				ui.Column().Style(flexStyle, s.MinWidth(versionLabelMinWidth), s.Gap(sp4)).Children(func() {
+					ui.Row().Style(s.Gap(sp4), s.Align(s.Center)).Children(func() {
+						ui.Text(versionID).Style(strongStyle, s.SingleLine(true), s.MinWidth(0))
+						versionBadge(group)
 						ui.Show(func() bool {
 							return versionID == m.latestRelease.Get() || versionID == m.latestSnapshot.Get()
 						}, func() {
@@ -176,33 +215,33 @@ func (m *Model) versionsPage() {
 				ui.DynamicOn(stateMemo.Get, func(st string) {
 					switch st {
 					case "installed":
-						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Row().Style(s.Gap(sp4), s.Align(s.Center)).Children(func() {
 							ui.Badge("已安装").Style(badgeSuccessStyle)
-							ui.Button("去启动").Label("启动 " + versionID).OnClick(func() {
+							ghost("去启动").Style(s.Padding(sp4)).Label("启动 " + versionID).OnClick(func() {
 								m.selectVersionForLaunch(versionID)
 							})
-							ui.Button("安装").Label("安装 " + versionID).OnClick(func() {
+							ghost("安装").Style(s.Padding(sp4)).Label("安装 " + versionID).OnClick(func() {
 								m.openInstallPage(versionID, versionType)
 							})
 							m.versionDeleteButton(versionID, askDelete)
 						})
 					case "incomplete":
-						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Row().Style(s.Gap(sp4), s.Align(s.Center)).Children(func() {
 							ui.Badge("未完成").Style(badgeWarningStyle)
-							ui.PrimaryButton("继续安装").Label("安装 " + versionID).OnClick(func() {
+							primary("继续安装").Label("安装 " + versionID).OnClick(func() {
 								m.openInstallPage(versionID, versionType)
 							})
 							m.versionDeleteButton(versionID, askDelete)
 						})
 					case "installing":
-						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Row().Style(s.Gap(sp4), s.Align(s.Center)).Children(func() {
 							ui.Badge("安装中").Style(badgeAccentStyle)
-							ui.Button("查看进度").Label("进度 " + versionID).OnClick(func() {
+							ghost("查看进度").Label("进度 " + versionID).OnClick(func() {
 								m.page.Set(PageDownloads)
 							})
 						})
 					default:
-						ui.Button("安装").Label("安装 " + versionID).OnClick(func() {
+						ghost("安装").Style(s.Padding(sp4)).Label("安装 " + versionID).OnClick(func() {
 							m.openInstallPage(versionID, versionType)
 						})
 					}
@@ -210,15 +249,11 @@ func (m *Model) versionsPage() {
 			})
 		}).
 			MadeWhileShown(func(meta.ManifestVersion) bool { return true }).
-			EstimatedRowHeight(versionRowHeight).
-			Style(s.Gap(12)).
+			EstimatedRowHeight(rowHeight).
+			Style(s.Gap(0)).
 			Label("可安装版本")
 	})
 }
-
-// versionRowHeight is how high a row of the version list shows, in DIPs, as
-// measured on Windows: the list's estimate for the rows it has not made.
-const versionRowHeight = 59
 
 func (m *Model) startInstall(versionID string) {
 	if m.api == nil {
@@ -288,7 +323,7 @@ func (m *Model) versionDeleteReason(id string) {
 }
 
 func (m *Model) versionDeleteButton(id string, ask func(string)) {
-	ui.Button("删除").Label("删除 " + id).Style(s.NoShrink(true)).
+	ghost("删除").Label("删除 "+id).Style(s.NoShrink(true), s.Padding(sp4), errorTextStyle).
 		Disabled(func() bool {
 			return !m.settingsLoaded.Get() || id == "" || m.inheritors(id) != "" || m.installingByVersion.Get()[id] != ""
 		}).
@@ -301,9 +336,9 @@ func (m *Model) versionDeleteDialog() func(string) {
 	target := ui.NewSignal("")
 	ui.DialogFor(target, func(id string, panel ui.Element) {
 		root := m.baseSettings.GameRoot
-		panel.Label("删除版本").Style(s.MaxWidth(480), s.Gap(12))
+		panel.Label("删除版本").Style(s.MaxWidth(dialogMaxWidth), s.Radius(radiusLarge), s.Gap(sp12))
 		ui.Text("确定删除版本 " + id + "？").Style(cardTitleStyle)
-		ui.Text("将永久删除以下目录和指向该版本的所有实例记录，无法撤销。")
+		ui.Text("以下目录和使用它的所有游戏配置都会永久删除，无法撤销。")
 		ui.Text(filepath.Join(root, "versions", id)).Style(strongStyle)
 		ui.Show(func() bool {
 			for _, in := range m.instances.Get() {
@@ -323,9 +358,9 @@ func (m *Model) versionDeleteDialog() func(string) {
 		})
 		ctx, cancel := context.WithCancel(m.baseContext())
 		ui.OnCleanup(cancel)
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("取消").Disabled(busy).OnClick(func() { target.Set("") })
-			ui.Button("确认删除").Style(errorTextStyle).
+		ui.Row().Style(s.Gap(sp8), s.Justify(s.End)).Children(func() {
+			button("取消").Disabled(busy).OnClick(func() { target.Set("") })
+			button("确认删除").Style(errorTextStyle).
 				Disabled(func() bool { return busy.Get() || m.inheritors(id) != "" || notice.Get() != "" }).
 				OnClick(func() {
 					busy.Set(true)

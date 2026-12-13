@@ -52,22 +52,23 @@ func TestVersionListMakesRowsNearView(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("下载"); err != nil {
+	// Opening the task and returning should retain the list position.
+	openActivity(t, tt)
+	if err := tt.Click("返回上一页"); err != nil {
 		t.Fatal(err)
 	}
-	foundProgress := false
-	for i := 0; i < 60 && !foundProgress; i++ {
-		tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 2000)
-		_, foundProgress = tt.Find("进度 v0999")
+	tt.Advance(pageDuration)
+	if _, ok := tt.Find("进度 v0999"); !ok {
+		t.Fatalf("lost the installation row on return: %q", tt.Texts())
 	}
-	if !foundProgress {
-		t.Fatal("the last version's row did not show its install progress after scrolling")
+	if _, ok := tt.Find("安装 v0000"); ok {
+		t.Fatal("the version list reset to the top")
 	}
 	assertCleanTester(t, tt)
 }
 
 func TestDeleteVersionConfirmationAndRefresh(t *testing.T) {
-	for _, from := range []string{"下载", "选择实例"} {
+	for _, from := range []string{"下载", "切换版本"} {
 		t.Run(from, func(t *testing.T) {
 			fc, m, tt := newWiredTestHarness(t, fakecore.Options{})
 			click := func(label string) {
@@ -86,7 +87,7 @@ func TestDeleteVersionConfirmationAndRefresh(t *testing.T) {
 			if len(fc.Tasks()) != 0 {
 				t.Fatal("cancel started deletion")
 			}
-			if from == "选择实例" {
+			if from == "切换版本" {
 				click(from)
 			}
 			click("删除 1.21.4")
@@ -122,7 +123,7 @@ func TestDeleteInheritedAndLocalVersion(t *testing.T) {
 		},
 		InitialInstances: []instance.Instance{{ID: "custom", Name: "Shared", VersionID: "base"}},
 	})
-	for _, from := range []string{"选择实例", "下载"} {
+	for _, from := range []string{"切换版本", "下载"} {
 		if err := tt.Click(from); err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +131,7 @@ func TestDeleteInheritedAndLocalVersion(t *testing.T) {
 		if !ok || !a.Disabled || !tt.HasText("pack、loader") {
 			t.Fatalf("missing disabled reason: %+v %q", a, tt.Texts())
 		}
-		if from == "选择实例" {
+		if from == "切换版本" {
 			tt.Key(0, ui.KeyEscape)
 		}
 	}

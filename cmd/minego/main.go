@@ -55,15 +55,22 @@ func main() {
 	m := gui.NewModel(api)
 	m.SetDefaultGameRoot(gameRoot)
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
+		var win *mygo.Window
+		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "MineGo Launcher",
-			Width:     1040,
-			Height:    680,
+			Width:     960,
+			Height:    620,
 			MinWidth:  780,
 			MinHeight: 520,
-			// Opens where the user left it last time.
-			StateKey: "main",
-			Content:  ui.View(m.View),
+			// Use the system frame and resize handles, with just the two
+			// launcher controls. Omit StateKey to open centered every time.
+			TitleBarStyle:     mygo.TitleBarHidden,
+			HideWindowButtons: true,
+			DisableMaximize:   true,
+			DisableFullScreen: true,
+			Content: ui.View(func() {
+				m.WindowView(func() { win.Minimize() }, func() { win.Close() })
+			}),
 		})
 
 		ctx, cancel := context.WithCancel(context.Background())

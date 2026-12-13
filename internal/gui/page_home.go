@@ -1,12 +1,10 @@
 package gui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/account"
-	"github.com/SamuelChung2010/MineGo/core/instance"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
 	s "github.com/egoist/mygo/style"
@@ -14,227 +12,144 @@ import (
 )
 
 func (m *Model) homePage() {
-	askDelete := m.versionDeleteDialog()
-	selectedInst := ui.NewMemoFunc(func() *instance.Instance {
-		insts := m.instances.Get()
-		if len(insts) == 0 {
-			return nil
-		}
-		id := m.selectedInstanceID.Get()
-		for i := range insts {
-			if insts[i].ID == id {
-				cp := insts[i]
-				return &cp
+	m.launchSidebar()
+	pageScroll(nil, m.launchFeedback)
+}
+
+func (m *Model) launchSidebar() {
+	ui.Column().Style(launchSidebarStyle, railMotion).Children(func() {
+		ui.RadioGroup(func() {
+			for i, option := range []struct {
+				name string
+				icon *ui.SVG
+			}{{"正版", iconShield}, {"离线", iconUser}} {
+				ui.RadioBase(m.accountMode, i).Label(option.name).Style(accountTabStyle).Children(func() {
+					ui.Icon(option.icon).Style(square(iconSmall))
+					ui.Text(option.name)
+				})
 			}
-		}
-		cp := insts[0]
-		return &cp
-	}, nil)
+		}).Label("账户类型").Style(tabRowStyle)
 
-	isLaunching := ui.NewMemo(func() bool {
-		st := m.launchState.Get()
-		return st == "running" || st == "playing"
-	})
-
-	launchFraction := ui.NewMemo(func() float64 {
-		id := m.lastLaunchTaskID.Get()
-		if id == "" {
-			return -1
-		}
-		for _, r := range m.tasks.Get() {
-			if r.ID == id {
-				return r.Fraction()
-			}
-		}
-		return -1
-	})
-
-	hasInstances := ui.NewMemo(func() bool { return len(m.instances.Get()) > 0 })
-
-	// Page header.
-	ui.Column().Style(s.Gap(4)).Children(func() {
-		ui.Text("启动游戏").Style(pageTitleStyle)
-		ui.Text("选择实例与离线账户，一键启动 Minecraft").Style(mutedStyle)
-	})
-
-	m.settingsErrorBanner()
-
-	// Hero launch card.
-	ui.Column().Style(heroCardStyle).Children(func() {
-		ui.Row().Style(s.Gap(20), s.Wrap(true), s.Align(s.Start)).Children(func() {
-			// Instance picker bound directly to instance.ID via ui.SelectBase.
-			ui.Column().Style(s.Grow(1), s.MinWidth(240), s.Gap(6)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Text("游戏实例").Style(cardTitleStyle)
-					ui.Show(hasInstances, func() {
-						ui.Button("管理内容").Disabled(m.creatingInstance).OnClick(func() {
-							m.SetPage(PageInstanceContent)
-						})
-					})
-				})
-
-				ui.Show(hasInstances, func() {
-					sel := ui.SelectBase(m.selectedInstanceID)
-					sel.Trigger.Label("选择实例").Disabled(func() bool { return m.creatingInstance.Get() }).Style(selectTriggerStyle).Children(func() {
-						ui.Text(func() string {
-							if lbl := m.selectedInstanceDisplayLabel(); lbl != "" {
-								return lbl
-							}
-							return "暂无实例"
-						}).Style(s.SingleLine(true))
-						ui.Text("▾").Style(mutedStyle, s.NoShrink(true))
-					})
-					sel.Popup(func(panel ui.Element) {
-						panel.Style(selectPopupStyle)
-						insts := m.instances.Peek()
-						labels, _ := instanceOptionLabels(insts)
-						for i, in := range insts {
-							instID := in.ID
-							lbl := labels[i]
-							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-								// Keep delete outside the option: it must not select or launch it.
-								sel.Item(instID).Label(lbl).Style(selectItemStyle, s.Grow(1)).OnClick(func() { m.selectInstance(instID) }).Children(func() {
-									ui.Text(func() string {
-										if m.selectedInstanceID.Get() == instID {
-											return "✓"
-										}
-										return ""
-									}).Style(s.Width(14), s.NoShrink(true))
-									ui.Text(lbl)
-								})
-								m.versionDeleteButton(in.VersionID, func(id string) {
-									sel.Close()
-									askDelete(id)
-								})
-							})
-							m.versionDeleteReason(in.VersionID)
-						}
-					})
-				})
-
-				// No instance yet (a first run): offer the latest release.
-				// Launching installs whatever the instance is missing.
-				ui.Show(func() bool { return !hasInstances.Get() }, func() {
-					ui.PrimaryButton(func() string {
-						if rel := m.latestRelease.Get(); rel != "" {
-							return "创建 " + rel + " 实例"
-						}
-						if m.versionsError.Get() != "" {
-							return "无法获取最新版本"
-						}
-						return "正在获取最新版本…"
-					}).
-						Label("创建最新正式版实例").
-						Disabled(func() bool { return m.latestRelease.Get() == "" }).
-						OnClick(func() {
-							m.ensureInstanceAsync(m.latestRelease.Peek(), true)
-						})
-				})
-
-				ui.Text(func() string {
-					inst := selectedInst.Get()
-					if inst == nil {
-						if m.versionsError.Get() != "" {
-							return "获取版本列表失败，请检查网络后在「下载」页面点「刷新列表」"
-						}
-						return "还没有游戏实例：创建后点「启动游戏」，缺少的游戏文件会自动下载"
-					}
-					iso := "共享目录"
-					if inst.Isolated {
-						iso = "版本隔离"
-					}
-					if inst.MaxMemoryMB > 0 {
-						return fmt.Sprintf("版本 %s · %s · 内存 %d MB", inst.VersionID, iso, inst.MaxMemoryMB)
-					}
-					return fmt.Sprintf("版本 %s · %s · 默认内存", inst.VersionID, iso)
-				}).Style(captionStyle)
-			})
-
-			// Account section: Microsoft (placeholder) / Offline toggle.
-			ui.Column().Style(s.Grow(1), s.MinWidth(240), s.Gap(8)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-					ui.Text("游戏账户").Style(cardTitleStyle)
-					ui.Segmented(m.accountMode, "正版", "离线").Label("账户类型")
-				})
-
-				ui.Show(func() bool { return m.accountMode.Get() == 0 }, func() {
-					ui.Column().Style(microsoftPlaceholderCardStyle).Children(func() {
-						ui.Button("微软登录即将推出").
-							Label("微软登录即将推出").
-							Disabled(true).
-							Style(s.Width(s.Fill))
-						ui.Text("正版微软登录将在后续版本推出，当前请切换至离线账户启动游戏").Style(captionStyle)
-					})
-				})
-
-				ui.Show(func() bool { return m.accountMode.Get() == 1 }, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-						ui.Row().Style(accountRowStyle).Children(func() {
-							ui.Column().Style(avatarFrameStyle).Children(func() {
-								ui.Image(iconDefaultAvatar).
-									Label("默认皮肤头像").
-									Style(s.Width(s.Fill), s.Height(s.Fill))
-							})
-							ui.TextInput(m.offlineName).
-								Placeholder("输入离线玩家名").
-								Label("离线玩家名").
-								Style(s.Grow(1))
-						})
-						ui.Text("离线账户仅用于本地与离线测试，不连接正版验证服务器").Style(captionStyle)
-					})
+		ui.Column().Style(profileStyle).Children(func() {
+			ui.Show(func() bool { return m.accountMode.Get() == 1 }, m.offlineProfile, func() {
+				ui.Column().Style(profileBodyStyle, pageMotion).Children(func() {
+					ui.Icon(iconShield).Style(emptyIconStyle)
+					button("微软登录即将推出").Disabled(true)
+					ui.Text("先切换到离线模式就能启动游戏。").Style(captionStyle, s.TextAlign(s.Center))
 				})
 			})
 		})
 
-		ui.Show(func() bool { return m.launchNotice.Get() != "" }, func() {
-			ui.Row().Style(errorBannerStyle).Children(func() {
-				ui.Text(m.launchNotice).Style(errorTextStyle)
-			})
-		})
-
-		ui.Divider()
-
-		ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			ui.PrimaryButton(func() string {
-				if m.launchState.Get() == "playing" {
-					return "游戏运行中…"
-				}
-				if m.launchState.Get() == "running" {
-					return "正在启动…"
-				}
-				if m.creatingInstance.Get() {
-					return "正在创建实例…"
-				}
-				return "启动游戏"
-			}).
-				Label("启动游戏").
-				Style(primaryLaunchBtnStyle).
-				Disabled(func() bool {
-					return isLaunching.Get() || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get() || m.accountMode.Get() == 0
-				}).
-				OnClick(m.startLaunch)
-
-			// Once the game runs, the launch is over: quitting the game is
-			// how to stop it.
+		ui.Column().Style(launchActionsStyle).Children(func() {
 			ui.Show(func() bool { return m.launchState.Get() == "running" }, func() {
-				ui.Button("取消启动").OnClick(m.cancelLaunch)
+				button("取消启动").Style(s.Width(s.Fill)).OnClick(m.cancelLaunch)
 			})
-
-			ui.Spacer()
-
-			ui.Button("下载游戏").OnClick(func() {
-				m.page.Set(PageVersions)
+			ui.ButtonBase().Label("启动游戏").Style(primaryLaunchBtnStyle).
+				Disabled(func() bool {
+					state := m.launchState.Get()
+					return state == "running" || state == "playing" || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get() || m.accountMode.Get() == 0
+				}).OnClick(m.startLaunch).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(sp8)).Children(func() {
+					ui.Icon(iconPlay).Style(square(iconSmall))
+					ui.Text(func() string {
+						switch m.launchState.Get() {
+						case "playing":
+							return "游戏运行中…"
+						case "running":
+							return "正在启动…"
+						}
+						if m.creatingInstance.Get() {
+							return "正在添加版本…"
+						}
+						return "启动游戏"
+					}).Style(s.SingleLine(true))
+				})
+				ui.Show(func() bool { return len(m.instances.Get()) != 0 }, func() {
+					ui.Text(m.selectedInstanceDisplayLabel).Style(launchVersionStyle).TooltipTruncated()
+				})
 			})
-			ui.Button("查看下载").OnClick(func() {
-				m.page.Set(PageDownloads)
+			ui.Row().Style(lineStyle).Children(func() {
+				m.versionPicker()
+				button("管理内容").Style(launchToolStyle).Disabled(func() bool {
+					return len(m.instances.Get()) == 0 || m.creatingInstance.Get()
+				}).OnClick(func() { m.SetPage(PageInstanceContent) })
 			})
 		})
 	})
+}
 
-	// Recent launch status card.
+func (m *Model) versionPicker() {
+	askDelete := m.versionDeleteDialog()
+	sel := ui.SelectBase(m.selectedInstanceID)
+	sel.Trigger.Label("切换版本").Disabled(func() bool {
+		return len(m.instances.Get()) == 0 || m.creatingInstance.Get()
+	}).Style(buttonStyle, launchToolStyle).Children(func() {
+		ui.Text("切换版本")
+	})
+	sel.Popup(func(panel ui.Element) {
+		panel.Style(selectPopupStyle)
+		insts := m.instances.Peek()
+		labels, _ := instanceOptionLabels(insts)
+		for i, in := range insts {
+			instID := in.ID
+			lbl := labels[i]
+			ui.Row().Style(s.Align(s.Center), s.Gap(sp8)).Children(func() {
+				// Keep delete outside the option: it must not select or launch it.
+				sel.Item(instID).Label(lbl).Style(selectItemStyle, s.Grow(1)).OnClick(func() { m.selectInstance(instID) }).Children(func() {
+					ui.Text(func() string {
+						if m.selectedInstanceID.Get() == instID {
+							return "✓"
+						}
+						return ""
+					}).Style(s.Width(optionMarkWidth), s.NoShrink(true))
+					ui.Text(lbl)
+				})
+				m.versionDeleteButton(in.VersionID, func(id string) {
+					sel.Close()
+					askDelete(id)
+				})
+			})
+			m.versionDeleteReason(in.VersionID)
+		}
+	})
+}
+
+// Leave the workspace clear until there is something to act on.
+func (m *Model) launchFeedback() {
+	m.settingsErrorBanner()
+	ui.Show(func() bool { return m.launchNotice.Get() != "" }, func() {
+		ui.Row().Style(errorBannerStyle).Children(func() { ui.Text(m.launchNotice).Style(errorTextStyle) })
+	})
+	ui.Show(func() bool { return len(m.instances.Get()) == 0 }, func() {
+		ui.Column().Style(contentStateCardStyle).Children(func() {
+			ui.Icon(iconCube).Style(emptyIconStyle)
+			ui.Text("还没有游戏版本").Style(cardTitleStyle)
+			ui.Text(func() string {
+				if m.versionsError.Get() != "" {
+					return "获取版本列表失败。请在「下载」里刷新列表。"
+				}
+				return "第一次启动时会自动下载游戏文件。"
+			}).Style(captionStyle)
+			primary(func() string {
+				if rel := m.latestRelease.Get(); rel != "" {
+					return "添加 " + rel
+				}
+				if m.versionsError.Get() != "" {
+					return "无法获取最新版本"
+				}
+				return "正在获取最新版本…"
+			}).Label("添加最新正式版").
+				Disabled(func() bool { return m.latestRelease.Get() == "" || m.creatingInstance.Get() }).
+				OnClick(func() { m.ensureInstanceAsync(m.latestRelease.Peek(), true) })
+		})
+	})
+	ui.Show(func() bool { return m.launchState.Get() != "idle" }, m.launchRecord)
+}
+
+func (m *Model) launchRecord() {
 	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text("最近一次启动").Style(cardTitleStyle)
+		ui.Row().Style(s.Align(s.Center), s.Gap(sp12)).Children(func() {
+			ui.Text("启动记录").Style(cardTitleStyle)
 			ui.Spacer()
 			ui.Badge(func() string {
 				switch m.launchState.Get() {
@@ -269,10 +184,6 @@ func (m *Model) homePage() {
 
 		ui.Text(m.launchStatus)
 
-		ui.Show(isLaunching, func() {
-			ui.ProgressBar(launchFraction).Style(progressBarStyle).Label("启动进度")
-		})
-
 		ui.Show(func() bool { return m.launchDetail.Get() != "" }, func() {
 			ui.Text(m.launchDetail).Style(captionStyle)
 		})
@@ -299,7 +210,7 @@ func (m *Model) startLaunch() {
 	}
 	inst, ok := m.selectedInstancePeek()
 	if !ok {
-		m.launchNotice.Set("当前没有可启动的实例，请先安装游戏版本")
+		m.launchNotice.Set("请先安装一个游戏版本。")
 		return
 	}
 	seq := m.beginLaunchAttempt()
