@@ -664,3 +664,53 @@ func TestTaskManagerNarrowWindowLayout(t *testing.T) {
 	}
 	assertCleanTester(t, tt)
 }
+
+// Issue #82: a download or install that ends shows a toast wherever the
+// user is, failures with their reason; 查看 opens the task manager.
+// Launches have their own card and show none.
+func TestTaskEndToasts(t *testing.T) {
+	m := NewModel(nil)
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(tt.Close)
+	m.SetPage(PageHome)
+	tt.Frame()
+
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "t1", Name: "安装 Minecraft 26.4"},
+		{Kind: event.TaskFinished, TaskID: "t1"},
+	})
+	tt.Frame()
+	if !tt.HasText("安装 Minecraft 26.4 已完成") {
+		t.Fatalf("no toast for a finished install: %q", tt.Texts())
+	}
+	if err := tt.Click("查看"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if m.page.Peek() != PageDownloads {
+		t.Errorf("查看 opened %q, want the task manager", m.page.Peek())
+	}
+
+	m.SetPage(PageHome)
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "t2", Name: "安装 钠"},
+		{Kind: event.TaskFailed, TaskID: "t2", Err: &event.ErrorInfo{Code: "x.unknown", Message: "连接被重置"}},
+	})
+	tt.Frame()
+	if !tt.HasText("安装 钠 失败") || !tt.HasText("连接被重置") {
+		t.Errorf("no failure toast with its reason: %q", tt.Texts())
+	}
+
+	m.lastLaunchTaskID.Set("t3")
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "t3", Name: "启动 26.4"},
+		{Kind: event.TaskFinished, TaskID: "t3"},
+		{Kind: event.TaskStarted, TaskID: "t4", Name: "安装 光影"},
+		{Kind: event.TaskCancelled, TaskID: "t4"},
+	})
+	tt.Frame()
+	if tt.HasText("启动 26.4 已完成") || tt.HasText("安装 光影 已完成") || tt.HasText("安装 光影 失败") {
+		t.Errorf("toast for a launch or a cancelled task: %q", tt.Texts())
+	}
+	assertCleanTester(t, tt)
+}

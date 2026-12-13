@@ -22,6 +22,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// dismissToasts lets the task toasts (notifyTaskEnded) time out, so they
+// cover nothing a test clicks.
+func dismissToasts(tt *ui.Tester) {
+	tt.Advance(15 * time.Second)
+	tt.Frame()
+}
+
 func assertCleanTester(t *testing.T, tt *ui.Tester) {
 	t.Helper()
 	if u := tt.Untracked(); len(u) > 0 {
@@ -335,6 +342,7 @@ func TestInstallOutcomes(t *testing.T) {
 	if cancelTaskID == "" {
 		t.Fatal("could not find task ID for 25w14a")
 	}
+	dismissToasts(tt) // the failure toast of 25w13a covers the card
 	if err := tt.Click("取消 " + cancelTaskID); err != nil {
 		t.Fatalf("click cancel: %v", err)
 	}

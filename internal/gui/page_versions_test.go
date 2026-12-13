@@ -148,6 +148,7 @@ func TestDeleteInheritedAndLocalVersion(t *testing.T) {
 	fc.StepAll()
 	fc.StepAll()
 	waitUntil(t, tt, "pack removed", func() bool { return len(m.installedVersions.Peek()) == 2 })
+	dismissToasts(tt) // "删除版本 pack 已完成"
 	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)
 	}

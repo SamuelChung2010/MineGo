@@ -37,6 +37,7 @@ const (
 	buttonHeight          = 36
 	searchHeight          = 40
 	launchHeight          = 48
+	activityHeight        = 44
 	projectMinWidth       = 300
 	taskMinWidth          = 384
 	progressHeight        = 6
@@ -213,6 +214,9 @@ var (
 	badgeMutedStyle       = pill(surface2, text2)
 	bannerStyle           = s.Of(s.Width(s.Fill), s.Padding(sp12, sp16), s.Radius(radiusButton), s.Gap(sp8))
 	errorBannerStyle      = s.Of(bannerStyle, s.Background(tint(danger)))
+	toastViewportStyle    = s.Of(s.Position(s.Absolute), s.Bottom(activityHeight+sp12), s.Right(sp16), s.Gap(sp8), s.Width(360))
+	toastStyle            = s.Of(cardSurfaceStyle, s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(sp12), s.Padding(sp12, sp16), s.Shadow(shadow(4, 16, .16)))
+	toastErrorStyle       = s.Of(toastStyle, s.BorderColor(danger))
 	successBannerStyle    = s.Of(bannerStyle, s.Background(accentSoft))
 	warningBannerStyle    = s.Of(bannerStyle, s.Background(tint(warn)), s.Align(s.Center))
 	errorTextStyle        = s.TextColor(dangerInk)
@@ -223,7 +227,7 @@ var (
 	filterStyle              = s.Of(selectTriggerStyle, s.Radius(radiusPill))
 	selectPopupStyle         = s.Of(cardSurfaceStyle, s.MinWidth(240), s.Padding(sp4), s.Gap(sp4), s.Radius(radiusButton), s.Shadow(shadow(4, 12, .16)))
 	selectItemStyle          = s.Of(lineStyle, s.Padding(sp8, sp12), s.Radius(radiusField), s.Hover(s.Background(surface2)), s.Focused(s.Background(surface2)), s.Checked(s.Background(accentSoft), s.TextColor(brandInk)), hoverMotion)
-	activityStyle            = s.Of(lineStyle, s.NoShrink(true), s.Height(44), s.Padding(0, sp16), s.Gap(sp12), s.BorderWidth(1, 0, 0, 0), s.BorderColor(border), s.Background(surface), s.Hover(s.Background(surface2)), s.Pressed(s.Background(border)), s.Enter(s.Y(sp8), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: pageDuration, Ease: ui.EaseOut}, Colors: true, Pose: true, Opacity: true}))
+	activityStyle            = s.Of(lineStyle, s.NoShrink(true), s.Height(activityHeight), s.Padding(0, sp16), s.Gap(sp12), s.BorderWidth(1, 0, 0, 0), s.BorderColor(border), s.Background(surface), s.Hover(s.Background(surface2)), s.Pressed(s.Background(border)), s.Enter(s.Y(sp8), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: pageDuration, Ease: ui.EaseOut}, Colors: true, Pose: true, Opacity: true}))
 	activityTrackStyle       = s.Of(s.Width(s.Percent(30)), s.MaxWidth(360))
 	activityValueStyle       = s.Of(s.Width(64), strongStyle, s.FontFeatures("tnum"), successTextStyle, s.TextAlign(s.End))
 	taskManagerBodyStyle     = s.Of(s.Width(s.Fill), s.Align(s.Stretch), s.Gap(sp12), s.Wrap(true))

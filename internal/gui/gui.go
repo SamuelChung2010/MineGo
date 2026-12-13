@@ -139,6 +139,9 @@ type Model struct {
 
 	postMu sync.Mutex
 	post   func(func())
+	// toast shows a toast in the main window (ui.Context.AddToast); nil
+	// while no window shows. Only the main thread uses it.
+	toast func(ui.Toast) string
 
 	ctxMu   sync.Mutex
 	baseCtx context.Context
@@ -1089,6 +1092,7 @@ func (m *Model) Apply(batch []event.Event) {
 		installingIDs[tid] = struct{}{}
 	}
 
+	var ended []TaskRow
 	m.tasks.Update(func(rows *[]TaskRow) {
 		index := make(map[string]int, len(*rows))
 		for i, r := range *rows {
@@ -1155,8 +1159,16 @@ func (m *Model) Apply(batch []event.Event) {
 				r.BytesPerSec = 0
 				mark(&finishedTaskIDs, e.TaskID)
 			}
+			if e.Kind == event.TaskFinished || e.Kind == event.TaskFailed {
+				if _, launching := m.launchRecords[e.TaskID]; !launching && r.Kind != taskKindLaunch && e.TaskID != lastLaunchID {
+					ended = append(ended, *r)
+				}
+			}
 		}
 	})
+	for _, r := range ended {
+		m.notifyTaskEnded(r)
+	}
 
 	// Record per-task launch progress only for active/pending launch tasks (not
 	// install tasks) so launchRecords stays bounded even after many installs.
@@ -1241,6 +1253,48 @@ func (m *Model) Apply(batch []event.Event) {
 	if shouldRefreshCatalog {
 		m.refreshVersionsAndInstancesAsync()
 	}
+}
+
+// taskToast draws a toast of notifyTaskEnded.
+func taskToast(t ui.ToastParts) {
+	look, titleLook := toastStyle, strongStyle
+	if t.Type == "error" {
+		look, titleLook = toastErrorStyle, s.Of(strongStyle, errorTextStyle)
+	}
+	t.Root.Style(look).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(sp4)).Children(func() {
+			ui.Text(t.Title).Style(titleLook)
+			if t.Description != "" {
+				ui.Text(t.Description).Style(captionStyle)
+			}
+		})
+		if t.Action != "" {
+			t.ActionButton().Style(buttonStyle).Children(func() { ui.Text(t.Action) })
+		}
+	})
+}
+
+// notifyTaskEnded tells the user, wherever they are in the window, that a
+// download or install task finished or failed (issue #82). Launches have
+// their own card on the home page and are not announced here.
+func (m *Model) notifyTaskEnded(r TaskRow) {
+	if m.toast == nil {
+		return
+	}
+	t := ui.Toast{
+		ID:       "task-" + r.ID,
+		Title:    r.Name + " 已完成",
+		Timeout:  6 * time.Second,
+		Action:   "查看",
+		OnAction: func() { m.SetPage(PageDownloads) },
+	}
+	if r.State == "failed" {
+		t.Title = r.Name + " 失败"
+		t.Description = describeFailure(r.ErrCode, r.Err)
+		t.Type = "error"
+		t.Timeout = 12 * time.Second
+	}
+	m.toast(t)
 }
 
 // applyGameEvent follows the game the latest launch started. Core reports a
@@ -1360,8 +1414,15 @@ func (m *Model) View() { m.WindowView(nil, nil) }
 func (m *Model) WindowView(minimize, closeWindow func()) {
 	c := ui.Current()
 	m.setPost(c.Post)
+	m.toast = c.AddToast
+	// Toasts sit at the bottom right, above the activity bar, so they
+	// never cover it.
+	ui.ToastViewportBase(func(v ui.Element) {
+		v.Style(toastViewportStyle)
+	}, taskToast)
 	ui.OnCleanup(func() {
 		m.clearPost()
+		m.toast = nil
 	})
 
 	// The appearance the user chose (settings page), or the system's.
