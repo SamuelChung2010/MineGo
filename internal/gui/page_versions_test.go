@@ -52,16 +52,17 @@ func TestVersionListMakesRowsNearView(t *testing.T) {
 	if err := tt.Click("开始安装"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("下载"); err != nil {
+	// Opening the task and returning should retain the list position.
+	openActivity(t, tt)
+	if err := tt.Click("返回上一页"); err != nil {
 		t.Fatal(err)
 	}
-	foundProgress := false
-	for i := 0; i < 60 && !foundProgress; i++ {
-		tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 2000)
-		_, foundProgress = tt.Find("进度 v0999")
+	tt.Advance(pageDuration)
+	if _, ok := tt.Find("进度 v0999"); !ok {
+		t.Fatalf("lost the installation row on return: %q", tt.Texts())
 	}
-	if !foundProgress {
-		t.Fatal("the last version's row did not show its install progress after scrolling")
+	if _, ok := tt.Find("安装 v0000"); ok {
+		t.Fatal("the version list reset to the top")
 	}
 	assertCleanTester(t, tt)
 }

@@ -1,10 +1,12 @@
 package gui
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
+	"github.com/SamuelChung2010/MineGo/internal/version"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -128,5 +130,35 @@ func TestLaunchSidebarAndBottomActivity(t *testing.T) {
 		}
 	}
 	absent("下载记录")
+	assertCleanTester(t, tt)
+}
+
+func TestMoreFollowsSettingsAndLinksToReleases(t *testing.T) {
+	m := NewModel(nil)
+	tt := ui.NewTester(func() { m.WindowView(func() {}, func() {}) }, 780, 520)
+	t.Cleanup(tt.Close)
+	for _, label := range []string{"设置", "更多"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings, ok := tt.Find("设置")
+	more, found := tt.Find("更多")
+	closeButton, _ := tt.Find("最小化")
+	if !ok || !found || more.Y != settings.Y || settings.X+settings.W > more.X || more.X+more.W > closeButton.X {
+		t.Fatalf("title bar order: settings=%+v more=%+v minimize=%+v", settings, more, closeButton)
+	}
+	if !tt.HasExactText(version.Launcher) || !tt.HasText("GitHub 仓库") {
+		t.Fatalf("missing version or repository: %q", tt.Texts())
+	}
+	for _, label := range []string{"打开仓库", "查看更新"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const repo = "https://github.com/SamuelChung2010/MineGo"
+	if got := tt.OpenedURLs(); !slices.Equal(got, []string{repo, repo + "/releases"}) {
+		t.Fatalf("opened %q", got)
+	}
 	assertCleanTester(t, tt)
 }

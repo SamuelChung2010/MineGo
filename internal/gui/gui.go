@@ -45,6 +45,7 @@ const (
 	PageVersions        = "versions"
 	PageDownloads       = "downloads"
 	PageSettings        = "settings"
+	PageMore            = "more"
 )
 
 // Download sub-page IDs (left navigation inside the download page, task #52).
@@ -1404,6 +1405,7 @@ func (m *Model) WindowView(minimize, closeWindow func()) {
 					{PageHome, "启动", iconPlay},
 					{PageVersions, "下载", iconDownload},
 					{PageSettings, "设置", iconSettings},
+					{PageMore, "更多", iconGrid},
 				} {
 					ui.RadioBase(m.page, tab.id).Label(tab.label).Style(titleTabStyle).Children(func() {
 						ui.Icon(tab.icon).Style(square(iconSmall))
@@ -1430,6 +1432,8 @@ func (m *Model) WindowView(minimize, closeWindow func()) {
 					pageScroll(nil, func() { m.downloadsPage(summary, func() { m.SetPage(back) }) })
 				case PageSettings:
 					pageScroll(nil, m.settingsPage)
+				case PageMore:
+					pageScroll(nil, morePage)
 				default:
 					m.homePage()
 				}
