@@ -217,7 +217,9 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 	jobs := plan(files)
 	report := Report{Results: make([]Result, len(jobs))}
 	p := &progress{Handle: h}
-	var items, total int64
+	// Every distinct file counts in the items total; one already present
+	// counts as done at once. Bytes count only what will be transferred.
+	var present, total int64
 	// Reserve paths without waiting. Two overlapping batches may each own
 	// part of the other's work, so no waiter may block this planning pass.
 	for i := range jobs {
@@ -236,6 +238,9 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 			continue
 		}
 		r.Skipped, r.Err = e.cache.present(ctx, j.file)
+		if r.Skipped {
+			present++
+		}
 		if r.Skipped || r.Err != nil {
 			j.current.result = *r
 			e.finish(j.current, ctx)
@@ -243,10 +248,10 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 			continue
 		}
 		j.planned = plannedBytes(j.file)
-		items++
 		total += j.planned
 	}
-	h.SetTotal(items, total)
+	h.SetTotal(int64(len(jobs)), total)
+	p.Add(present, 0)
 	var wg sync.WaitGroup
 	for i := range jobs {
 		if jobs[i].current == nil {
@@ -285,6 +290,7 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 		}
 		same := other.file.Size == f.Size && other.file.Hash == f.Hash && (!f.Executable || other.file.Executable)
 		if same && other.result.Err == nil {
+			p.Add(1, 0)
 			return Result{Path: f.Path, Skipped: true}
 		}
 		if same && !other.cancelled && slices.Equal(other.file.URLs, f.URLs) {
@@ -303,12 +309,15 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 				if held {
 					e.give()
 				}
+				if ok {
+					p.Add(1, 0)
+				}
 				j.current.result = Result{Path: f.Path, Skipped: ok, Err: err}
 				e.finish(j.current, ctx)
 				return j.current.result
 			}
 			j.planned = plannedBytes(f)
-			p.AddTotal(1, j.planned)
+			p.AddTotal(0, j.planned)
 		}
 	}
 	defer e.finish(j.current, ctx)

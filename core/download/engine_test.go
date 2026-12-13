@@ -231,7 +231,7 @@ func TestExistingHashCache(t *testing.T) {
 		for range 2 {
 			h := counting(t.Context())
 			r, err := e.Fetch(t.Context(), []File{f}, h)
-			if err != nil || !r.Results[0].Skipped || r.Bytes != 0 || h.plannedItems != 0 || h.plannedBytes != 0 {
+			if err != nil || !r.Results[0].Skipped || r.Bytes != 0 || h.plannedItems != 1 || h.items.Load() != 1 || h.plannedBytes != 0 {
 				t.Fatalf("skip: %+v %v", r, err)
 			}
 		}
@@ -299,7 +299,7 @@ func TestPublishedBatchSkipsWithoutRehash(t *testing.T) {
 	for range 2 {
 		h := counting(t.Context())
 		r, err := e.Fetch(t.Context(), files, h)
-		if err != nil || !r.Results[0].Skipped || !r.Results[1].Skipped || r.Bytes != 0 || h.plannedItems != 0 || hits.Load() != 2 {
+		if err != nil || !r.Results[0].Skipped || !r.Results[1].Skipped || r.Bytes != 0 || h.plannedItems != 2 || h.items.Load() != 2 || hits.Load() != 2 {
 			t.Fatalf("cached batch: %+v %v", r, err)
 		}
 	}

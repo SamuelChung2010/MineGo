@@ -314,6 +314,7 @@ func (e *e2e) install(t *testing.T) {
 		t.Fatalf("the install ended with %s: %+v", end.Kind, end.Err)
 	}
 	checkFiles(t, e.root, files)
+	checkFileCounts(t, evs)
 	var js meta.ClientJSON
 	readJSON(t, filepath.Join(e.root, filepath.FromSlash(v.JSON.Path)), &js)
 	if js.ID != v.ID {

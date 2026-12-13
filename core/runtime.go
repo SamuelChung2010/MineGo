@@ -32,6 +32,31 @@ type runtimeProgress struct{ task.Handle }
 
 func (h runtimeProgress) SetTotal(items, bytes int64) { h.AddTotal(items, bytes) }
 
+// laterBatch is the Handle of a step that sets its own totals after earlier
+// batches of the same task have finished: SetTotal counts on top of what the
+// task has already reached, so ItemsTotal−Items stays the files still to
+// fetch and the counters never run past their totals.
+type laterBatch struct {
+	task.Handle
+	items, bytes int64
+}
+
+func (h laterBatch) SetTotal(items, bytes int64) {
+	h.Handle.SetTotal(h.items+items, h.bytes+bytes)
+}
+
+// nextBatch returns h for a step that starts a new batch of work after the
+// earlier ones on the top-level task h have finished (see laterBatch).
+func (s *service) nextBatch(h task.Handle) task.Handle {
+	for _, in := range s.tasks.Snapshot() {
+		if in.ID == h.ID() {
+			p := in.Progress
+			return laterBatch{Handle: h, items: p.Items, bytes: p.Bytes}
+		}
+	}
+	return h
+}
+
 func (s *service) ensureJava(h task.Handle, req java.Requirement, path string) (java.Runtime, error) {
 	ctx := h.Context()
 	h.SetStage("java")

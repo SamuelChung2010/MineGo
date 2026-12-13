@@ -94,7 +94,9 @@ func (m versionTasks) Start(name string, fn task.Func) task.ID {
 }
 
 func (a *rootActivity) install(h task.Handle, root, id string) error {
-	v, ok := h.(*versionTask)
+	// A step's Handle may wrap the task's (nextBatch); its context still
+	// names the task.
+	v, ok := h.Context().Value(versionTaskKey{}).(*versionTask)
 	if !ok {
 		return errors.New("core: missing version task")
 	}

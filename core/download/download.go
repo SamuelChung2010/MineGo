@@ -73,8 +73,10 @@ type Report struct {
 // Engine downloads and verifies files.
 type Engine interface {
 	// Fetch makes every file present and verified. It reports progress to h:
-	// SetTotal with the files and bytes it will transfer, then Add as they
-	// complete. It returns an error wrapping every failed required file
+	// SetTotal with every distinct file of the batch and the bytes it will
+	// transfer, Add for the files already present at once, then Add as the
+	// others complete. ItemsTotal−Items is thus the files still to fetch,
+	// and bytes count transfers only. It returns an error wrapping every failed required file
 	// (errors.Is/As work on it) and a Report in all cases.
 	Fetch(ctx context.Context, files []File, h task.Handle) (Report, error)
 }

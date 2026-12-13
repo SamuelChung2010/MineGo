@@ -610,7 +610,7 @@ func (s *service) installModpack(h task.Handle, req ModpackRequest) error {
 		files = append(files, download.File{Path: target, URLs: contentURLs(f.URLs), Size: f.Size, Hash: download.Hash{SHA1: f.SHA1, SHA512: f.SHA512}, Required: true})
 	}
 	if len(files) > 0 {
-		if _, err := s.downloads.Fetch(ctx, files, h); err != nil {
+		if _, err := s.downloads.Fetch(ctx, files, s.nextBatch(h)); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -624,7 +624,7 @@ func (s *service) installModpack(h task.Handle, req ModpackRequest) error {
 	if _, err := modpack.ExtractOverrides(ctx, path, dir, pack.Overrides, reserved); err != nil {
 		return err
 	}
-	if err := s.installVersion(h, cfg, pack.GameVersion, pack.Loader, pack.LoaderVersion, id); err != nil {
+	if err := s.installVersion(s.nextBatch(h), cfg, pack.GameVersion, pack.Loader, pack.LoaderVersion, id); err != nil {
 		return err
 	}
 	if err := s.saveModpackInstance(ctx, id, name); err != nil {
