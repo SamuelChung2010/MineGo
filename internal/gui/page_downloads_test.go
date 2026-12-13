@@ -664,3 +664,143 @@ func TestTaskManagerNarrowWindowLayout(t *testing.T) {
 	}
 	assertCleanTester(t, tt)
 }
+
+// Issue #82: a download or install that ends shows a toast wherever the
+// user is, failures with their reason; 查看 opens the task manager.
+// Launches have their own card and show none.
+func TestTaskEndToasts(t *testing.T) {
+	m := NewModel(nil)
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(tt.Close)
+	m.SetPage(PageHome)
+	tt.Frame()
+
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "t1", Name: "安装 Minecraft 26.4"},
+		{Kind: event.TaskFinished, TaskID: "t1"},
+	})
+	tt.Frame()
+	if !tt.HasText("安装 Minecraft 26.4 已完成") {
+		t.Fatalf("no toast for a finished install: %q", tt.Texts())
+	}
+	if err := tt.Click("查看"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if m.page.Peek() != PageDownloads {
+		t.Errorf("查看 opened %q, want the task manager", m.page.Peek())
+	}
+
+	m.SetPage(PageHome)
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "t2", Name: "安装 钠"},
+		{Kind: event.TaskFailed, TaskID: "t2", Err: &event.ErrorInfo{Code: "x.unknown", Message: "连接被重置"}},
+	})
+	tt.Frame()
+	if !tt.HasText("安装 钠 失败") || !tt.HasText("连接被重置") {
+		t.Errorf("no failure toast with its reason: %q", tt.Texts())
+	}
+
+	m.lastLaunchTaskID.Set("t3")
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "t3", Name: "启动 26.4"},
+		{Kind: event.TaskFinished, TaskID: "t3"},
+		{Kind: event.TaskStarted, TaskID: "t4", Name: "安装 光影"},
+		{Kind: event.TaskCancelled, TaskID: "t4"},
+	})
+	tt.Frame()
+	if tt.HasText("启动 26.4 已完成") || tt.HasText("安装 光影 已完成") || tt.HasText("安装 光影 失败") {
+		t.Errorf("toast for a launch or a cancelled task: %q", tt.Texts())
+	}
+	assertCleanTester(t, tt)
+}
+
+// PR #83 review: while a launch waits for its task ID, an ended task may or
+// may not be that launch. Its toast waits until the ID is known: the launch
+// gets none, a modpack that ended meanwhile gets its own, in either order,
+// and also when the user cancels the launch before its ID arrives.
+func TestTaskEndToastsWhileLaunchPending(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		launchFirst, cancel bool
+	}{{"launch first", true, false}, {"modpack first", false, false}, {"cancelled launch", true, true}} {
+		m := NewModel(nil)
+		tt := ui.NewTester(m.View, 1040, 680)
+		m.SetPage(PageHome)
+		tt.Frame()
+
+		m.launchPending = true
+		m.launchHolds = 1
+		launch := []event.Event{
+			{Kind: event.TaskStarted, TaskID: "t5", Name: "启动 26.4"},
+			{Kind: event.TaskFailed, TaskID: "t5", Err: &event.ErrorInfo{Message: "Java 不可用"}},
+		}
+		pack := []event.Event{
+			{Kind: event.TaskStarted, TaskID: "t6", Name: "安装整合包 测试"},
+			{Kind: event.TaskFinished, TaskID: "t6"},
+		}
+		if c.launchFirst {
+			m.Apply(launch)
+			m.Apply(pack)
+		} else {
+			m.Apply(pack)
+			m.Apply(launch)
+		}
+		if c.cancel {
+			m.cancelLaunch()
+		}
+		tt.Frame()
+		if tt.HasText("安装整合包 测试 已完成") || tt.HasText("启动 26.4 失败") {
+			t.Errorf("%s: toast before the launch ID was known: %q", c.name, tt.Texts())
+		}
+		m.launchResolved("t5")
+		if !c.cancel {
+			m.lastLaunchTaskID.Set("t5")
+		}
+		tt.Frame()
+		if !tt.HasText("安装整合包 测试 已完成") {
+			t.Errorf("%s: the modpack's toast was lost: %q", c.name, tt.Texts())
+		}
+		if tt.HasText("启动 26.4 失败") {
+			t.Errorf("%s: toast for the launch", c.name)
+		}
+		assertCleanTester(t, tt)
+		tt.Close()
+	}
+}
+
+// PR #83 review: toasts never cover the task manager's buttons. Opening it
+// closes them, and a task ending there shows none.
+func TestTaskEndToastsLeaveTaskManagerUsable(t *testing.T) {
+	m := NewModel(nil)
+	tt := ui.NewTester(m.View, 1040, 680)
+	t.Cleanup(tt.Close)
+	m.SetPage(PageHome)
+	tt.Frame()
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "a", Name: "安装 A"},
+		{Kind: event.TaskStarted, TaskID: "b", Name: "安装 B"},
+		{Kind: event.TaskFailed, TaskID: "b", Err: &event.ErrorInfo{Message: "坏了"}},
+	})
+	tt.Frame()
+	if !tt.HasText("安装 B 失败") {
+		t.Fatalf("no failure toast: %q", tt.Texts())
+	}
+	m.SetPage(PageDownloads)
+	tt.Frame()
+	if tt.HasText("安装 B 失败") {
+		t.Errorf("toast still shows in the task manager: %q", tt.Texts())
+	}
+	m.Apply([]event.Event{
+		{Kind: event.TaskStarted, TaskID: "c", Name: "安装 C"},
+		{Kind: event.TaskFailed, TaskID: "c", Err: &event.ErrorInfo{Message: "也坏了"}},
+	})
+	tt.Frame()
+	if tt.HasText("安装 C 失败") {
+		t.Errorf("toast in the task manager: %q", tt.Texts())
+	}
+	if err := tt.Click("取消 a"); err != nil {
+		t.Errorf("cancel of another task: %v", err)
+	}
+	assertCleanTester(t, tt)
+}

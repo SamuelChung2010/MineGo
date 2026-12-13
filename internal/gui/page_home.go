@@ -218,6 +218,7 @@ func (m *Model) startLaunch() {
 		delete(m.launchRecords, prev)
 	}
 	m.launchPending = true
+	m.launchHolds++
 	m.launchGameID = ""
 	m.launchNotice.Set("")
 	m.launchDetail.Set("")
@@ -227,6 +228,7 @@ func (m *Model) startLaunch() {
 
 	if m.api == nil {
 		m.launchPending = false
+		m.launchResolved("")
 		return
 	}
 	st := m.buildSettingsFromSignals()
@@ -236,6 +238,7 @@ func (m *Model) startLaunch() {
 		defer setCancel()
 		if err := m.writeSettings(setSeq, st); err != nil {
 			m.launchPending = false
+			m.launchResolved("")
 			m.launchState.Set("failed")
 			m.launchStatus.Set("启动失败：保存配置失败")
 			m.launchNotice.Set("保存配置失败：" + err.Error())
@@ -247,6 +250,7 @@ func (m *Model) startLaunch() {
 		}
 		id := m.api.Launch(inst.ID)
 		m.launchPending = false
+		m.launchResolved(string(id))
 		m.lastLaunchTaskID.Set(string(id))
 		m.syncLaunchFromRecord(string(id))
 		return
@@ -256,10 +260,12 @@ func (m *Model) startLaunch() {
 		defer setCancel()
 		err := m.writeSettings(sSeq, cfg)
 		if !m.isLaunchActive(attempt) {
+			post(func() { m.launchResolved("") })
 			return
 		}
 		if err != nil {
 			post(func() {
+				m.launchResolved("")
 				if !m.isLaunchActive(attempt) {
 					return
 				}
@@ -274,17 +280,20 @@ func (m *Model) startLaunch() {
 		id := api.Launch(instID)
 		if !m.isLaunchActive(attempt) {
 			api.Cancel(id)
+			post(func() { m.launchResolved(string(id)) })
 			return
 		}
 		post(func() {
 			if !m.isLaunchActive(attempt) {
 				api.Cancel(id)
+				m.launchResolved(string(id))
 				return
 			}
 			if !m.isStaleSettings(sSeq) {
 				m.baseSettings = cfg
 			}
 			m.launchPending = false
+			m.launchResolved(string(id))
 			m.lastLaunchTaskID.Set(string(id))
 			m.syncLaunchFromRecord(string(id))
 		})
@@ -293,6 +302,8 @@ func (m *Model) startLaunch() {
 
 func (m *Model) cancelLaunch() {
 	m.markLaunchCancelled()
+	// The attempt still resolves its toasts (launchResolved) once Launch
+	// returns, or once it knows it made no task.
 	m.launchPending = false
 	if id := m.lastLaunchTaskID.Peek(); id != "" {
 		m.cancelTask(id)

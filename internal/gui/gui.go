@@ -139,6 +139,9 @@ type Model struct {
 
 	postMu sync.Mutex
 	post   func(func())
+	// toast shows a toast in the main window (ui.Context.AddToast); nil
+	// while no window shows. Only the main thread uses it.
+	toast func(ui.Toast) string
 
 	ctxMu   sync.Mutex
 	baseCtx context.Context
@@ -196,6 +199,13 @@ type Model struct {
 	// not missed.
 	launchPending bool
 	launchRecords map[string]launchRecord
+	// launchHolds counts launch attempts whose task ID is not known yet,
+	// even when cancelled. heldEnded are tasks that ended meanwhile: any of
+	// them may be such a launch, which gets no toast (launchResolved).
+	// quietTasks are the launches' task IDs. Main thread only.
+	launchHolds int
+	heldEnded   []TaskRow
+	quietTasks  map[string]bool
 	// launchGameID is the game session (event TaskID of game.*) that the
 	// latest launch started; once set, the game, not the launch task, drives
 	// the launch card. Main thread only.
@@ -300,6 +310,7 @@ func NewModel(api core.API) *Model {
 		versionsTimeout: 60 * time.Second,
 		baseSettings:    settings.Settings{Schema: settings.SchemaVersion, DownloadSource: "official"},
 		launchRecords:   make(map[string]launchRecord),
+		quietTasks:      make(map[string]bool),
 		page:            ui.NewSignal(PageHome),
 		tasks:           ui.NewStore([]TaskRow(nil)),
 		settingsLoaded:  ui.NewSignal(api == nil),
@@ -1089,6 +1100,7 @@ func (m *Model) Apply(batch []event.Event) {
 		installingIDs[tid] = struct{}{}
 	}
 
+	var ended []TaskRow
 	m.tasks.Update(func(rows *[]TaskRow) {
 		index := make(map[string]int, len(*rows))
 		for i, r := range *rows {
@@ -1155,8 +1167,18 @@ func (m *Model) Apply(batch []event.Event) {
 				r.BytesPerSec = 0
 				mark(&finishedTaskIDs, e.TaskID)
 			}
+			if (e.Kind == event.TaskFinished || e.Kind == event.TaskFailed) && r.Kind != taskKindLaunch && e.TaskID != lastLaunchID && !m.quietTasks[e.TaskID] {
+				ended = append(ended, *r)
+			}
 		}
 	})
+	if m.launchHolds > 0 {
+		m.heldEnded = append(m.heldEnded, ended...)
+	} else {
+		for _, r := range ended {
+			m.notifyTaskEnded(r)
+		}
+	}
 
 	// Record per-task launch progress only for active/pending launch tasks (not
 	// install tasks) so launchRecords stays bounded even after many installs.
@@ -1241,6 +1263,72 @@ func (m *Model) Apply(batch []event.Event) {
 	if shouldRefreshCatalog {
 		m.refreshVersionsAndInstancesAsync()
 	}
+}
+
+// taskToast draws a toast of notifyTaskEnded.
+func taskToast(t ui.ToastParts) {
+	look, titleLook := toastStyle, strongStyle
+	if t.Type == "error" {
+		look, titleLook = toastErrorStyle, s.Of(strongStyle, errorTextStyle)
+	}
+	t.Root.Style(look).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(sp4)).Children(func() {
+			ui.Text(t.Title).Style(titleLook)
+			if t.Description != "" {
+				ui.Text(t.Description).Style(captionStyle)
+			}
+		})
+		if t.Action != "" {
+			t.ActionButton().Style(buttonStyle).Children(func() { ui.Text(t.Action) })
+		}
+	})
+}
+
+// launchResolved ends the wait of one launch attempt: id is its task, or
+// "" when it made none. Once no attempt waits, the tasks that ended
+// meanwhile, except the launches, get their toasts.
+func (m *Model) launchResolved(id string) {
+	if id != "" {
+		m.quietTasks[id] = true
+	}
+	if m.launchHolds > 0 {
+		m.launchHolds--
+	}
+	if m.launchHolds > 0 {
+		return
+	}
+	held := m.heldEnded
+	m.heldEnded = nil
+	for _, r := range held {
+		if !m.quietTasks[r.ID] {
+			m.notifyTaskEnded(r)
+		}
+	}
+}
+
+// notifyTaskEnded tells the user, wherever they are in the window, that a
+// download or install task finished or failed (issue #82). Launches have
+// their own card on the home page and are not announced here.
+func (m *Model) notifyTaskEnded(r TaskRow) {
+	// The task manager shows the outcome itself, and a toast there would
+	// cover the other tasks' buttons.
+	if m.toast == nil || m.page.Peek() == PageDownloads {
+		return
+	}
+	t := ui.Toast{
+		ID:       "task-" + r.ID,
+		Title:    r.Name + " 已完成",
+		Timeout:  6 * time.Second,
+		Action:   "查看",
+		OnAction: func() { m.SetPage(PageDownloads) },
+	}
+	if r.State == "failed" {
+		t.Title = r.Name + " 失败"
+		t.Description = describeFailure(r.ErrCode, r.Err)
+		t.Type = "error"
+		t.Timeout = 12 * time.Second
+	}
+	m.toast(t)
 }
 
 // applyGameEvent follows the game the latest launch started. Core reports a
@@ -1360,8 +1448,21 @@ func (m *Model) View() { m.WindowView(nil, nil) }
 func (m *Model) WindowView(minimize, closeWindow func()) {
 	c := ui.Current()
 	m.setPost(c.Post)
+	m.toast = c.AddToast
+	// Opening the task manager clears the task toasts it now shows.
+	ui.Watch(m.page.Get, func(page, _ string) {
+		if page == PageDownloads {
+			c.CloseToast("")
+		}
+	})
+	// Toasts sit at the bottom right, above the activity bar, so they
+	// never cover it.
+	ui.ToastViewportBase(func(v ui.Element) {
+		v.Style(toastViewportStyle)
+	}, taskToast)
 	ui.OnCleanup(func() {
 		m.clearPost()
+		m.toast = nil
 	})
 
 	// The appearance the user chose (settings page), or the system's.

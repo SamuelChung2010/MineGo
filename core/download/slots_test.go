@@ -97,14 +97,18 @@ func TestSlotsReturnedAfterEachFile(t *testing.T) {
 	}
 }
 
-// countingHandle counts the files added to the plan after the batch started:
-// the files it took over from another batch.
+// countingHandle counts the files whose bytes were added to the plan after
+// the batch started: the files it took over from another batch.
 type countingHandle struct {
 	task.Handle
 	added atomic.Int64
 }
 
-func (h *countingHandle) AddTotal(items, bytes int64) { h.added.Add(items) }
+func (h *countingHandle) AddTotal(items, bytes int64) {
+	if bytes > 0 {
+		h.added.Add(1)
+	}
+}
 
 // PR #37 review: a batch that takes over the files of a cancelled batch
 // checks and plans each one with the slot it downloads it with. While every

@@ -22,6 +22,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// dismissToasts lets the task toasts (notifyTaskEnded) time out, so they
+// cover nothing a test clicks.
+func dismissToasts(tt *ui.Tester) {
+	tt.Advance(15 * time.Second)
+	tt.Frame()
+}
+
 func assertCleanTester(t *testing.T, tt *ui.Tester) {
 	t.Helper()
 	if u := tt.Untracked(); len(u) > 0 {

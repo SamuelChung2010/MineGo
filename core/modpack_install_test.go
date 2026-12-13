@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/SamuelChung2010/MineGo/core/content"
+	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/modpack"
 )
 
@@ -58,7 +59,36 @@ func writeFile(t *testing.T, name string, data []byte) string {
 
 func waitTask(t *testing.T, e *e2e, s *service, req ModpackRequest) error {
 	t.Helper()
-	return s.tasks.Wait(t.Context(), s.InstallModpack(req))
+	id := s.InstallModpack(req)
+	if s != e.s { // e records only the events of its own service.
+		return s.tasks.Wait(t.Context(), id)
+	}
+	evs := e.rec.waitEnd(t, id)
+	err := s.tasks.Wait(t.Context(), id)
+	if err == nil {
+		checkFileCounts(t, evs)
+	}
+	return err
+}
+
+// checkFileCounts checks the file counters of a finished top-level task
+// that runs several download batches (issue #82): no event shows more
+// files done than planned, and every planned file is done at the end.
+func checkFileCounts(t *testing.T, evs []event.Event) {
+	t.Helper()
+	var last event.Progress
+	for _, ev := range evs {
+		if ev.ParentID != "" || ev.Kind == event.TaskLog {
+			continue
+		}
+		if p := ev.Progress; p.Items > p.ItemsTotal {
+			t.Errorf("%s at stage %s: %d of %d files done", ev.Kind, ev.Stage, p.Items, p.ItemsTotal)
+		}
+		last = ev.Progress
+	}
+	if last.Items != last.ItemsTotal || last.ItemsTotal == 0 {
+		t.Errorf("finished with %d of %d files done", last.Items, last.ItemsTotal)
+	}
 }
 
 // TestIntegrationInstallModpack installs a Fabric .mrpack from a local file
