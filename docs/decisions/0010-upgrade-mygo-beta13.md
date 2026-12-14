@@ -2,7 +2,7 @@
 
 - 状态：已采纳
 - 日期：2026-12-14
-- 决定者：项目负责人（经协调会话转达，见 [任务 #89](https://github.com/SamuelChung2010/MineGo-Launcher/issues/89)）
+- 决定者：项目负责人（2026-12-14 批准升级到 beta.13，经协调会话转达；任务 #89）
 - 修订：[0001](0001-mygo-native-ui-locked.md) 的锁定与升级规则、[0008](0008-upgrade-mygo-beta10.md) 的锁定版本
 
 ## 背景

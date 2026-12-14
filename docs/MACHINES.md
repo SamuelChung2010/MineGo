@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|---|
 | m1 | Samuel-Laptop | Windows 11 Pro 10.0.26300，x64 | Intel Core Ultra 5 228V，8 核 8 线程；32 GB | go1.27.4、git 2.54.0、gh 2.106.1、gcc 15.2（MSYS2 ucrt64，可跑 `-race`）、mygo CLI 1.0.0-beta.8、Java 21（Oracle，PATH）、Python 3.14、Node 24；WSL2 Ubuntu；本机网络经本地代理 127.0.0.1:7897 | Windows x64 实机：GUI（MyGo 原生 UI 真实窗口）、真实 Minecraft 安装与启动（审计阶段 T23–T30 在本机完成）、Windows 注册表与 javaw 相关任务、代理场景；WSL2 中的 Linux x64 安装验证（GUI 启动受 WSLg 限制，见审计 T37/T38） | macOS、ARM64 |
 | m2 | Mac mini | macOS，ARM64 | 10 核；内存未登记 | go1.27.4、git 2.54.0、gh 2.106.1（已登录）、CGO_ENABLED=1 与 Clang、mygo CLI 1.0.0-beta.8；`devflow doctor` 全部通过（2026-12-09，项目负责人提供） | 不需要真实 GUI/游戏的 Core 任务（下载引擎、元数据、存储等纯 Go 模块）；macOS ARM64 上的编译与测试 | `needs-real-machine` 的任务：GUI 与 Minecraft 实机运行尚未验证 |
-| m3 | YM_Desktop | Windows，amd64 | 16 逻辑核；内存未登记 | go1.27.4、git 2.56.0、gh 2.106.0、mygo CLI 1.0.0-beta.10；race detector 不可用（CGO_ENABLED=0，没有 gcc）；没有 Java（`devflow doctor`，2026-12-11，项目负责人提供） | 不需要真实 GUI/游戏的 Core 任务；Windows 上的编译与测试（`-race` 由 CI 覆盖）；用户目录含非 ASCII 字符，可以顺带测试非 ASCII 路径 | `needs-real-machine` 的 L3 验收（交给 m1） |
+| m3 | YM_Desktop | Windows，amd64 | 16 逻辑核；内存未登记 | go1.27.4、git 2.56.0、gh 2.106.0、mygo CLI 1.0.0-beta.13；race detector 不可用（CGO_ENABLED=0，没有 gcc）；没有 Java（`devflow doctor`，2026-12-11，项目负责人提供） | 不需要真实 GUI/游戏的 Core 任务；Windows 上的编译与测试（`-race` 由 CI 覆盖）；用户目录含非 ASCII 字符，可以顺带测试非 ASCII 路径 | `needs-real-machine` 的 L3 验收（交给 m1） |
 
 派单约束（docs/WORKFLOW.md §3）：每台机器同时最多 2 个编码任务（`devflow assign` 检查）；`needs-real-machine` 的任务只派给能跑
 GUI 与 Minecraft 的机器；同一时间一个任务只在一台机器上有工作树。
