@@ -75,7 +75,7 @@ func runDoctor(args []string) error {
 	line("race detector", "CGO_ENABLED="+cgo+", CC="+cc, cgo == "1" && ccErr == nil, "go test -race needs cgo and a C compiler (Windows: MSYS2 ucrt64 gcc on PATH)")
 
 	if mv, err := run(main, "go", "tool", "mygo", "version"); err == nil {
-		line("mygo CLI", mv, strings.Contains(mv, "1.0.0-beta.10"), "MyGo is locked at v1.0.0-beta.10 (ADR 0001, ADR 0008)")
+		line("mygo CLI", mv, strings.Contains(mv, "1.0.0-beta.13"), "MyGo is locked at v1.0.0-beta.13 (ADR 0001, ADR 0010)")
 	} else {
 		line("mygo CLI", "go tool mygo failed", false, err.Error())
 	}

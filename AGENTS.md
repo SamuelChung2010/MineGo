@@ -18,7 +18,7 @@
 ## 1. 项目与当前阶段
 
 MineGo Launcher：轻量、跨平台、开源的 Minecraft Java 版启动器，体验向 PCL 看齐。Go 1.27.4 +
-MyGo v1.0.0-beta.10 原生 UI（锁定版本，Alpha 前不升级），独立维护的 MineGo Core。首个 Alpha 目标 2026-12-11 下午
+MyGo v1.0.0-beta.13 原生 UI（锁定版本，升级须项目负责人批准并附 ADR），独立维护的 MineGo Core。首个 Alpha 目标 2026-12-11 下午
 （Asia/Singapore）。路线与任务见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 2. 信息的唯一权威来源
@@ -103,8 +103,8 @@ MyGo v1.0.0-beta.10 原生 UI（锁定版本，Alpha 前不升级），独立维
 - 复用审计过的上游代码（复用清单 A/B 类）时：文件头写明来源仓库、文件与行号、提交号、许可证，
   并更新 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。不复制 GPL 等不兼容许可证的代码（只参考行为）。
 - 日志与事件不得包含访问令牌、刷新令牌、密码；启动命令记录前先脱敏。
-- MyGo 原生 UI：遵守 MyGo 的 `mygo-maintenance` 技能（`go list -m -f '{{.Dir}}' github.com/egoist/mygo` 下
-  `cmd/mygo/template/shared/.agents/skills/`）与 v1.0.0-beta.10 的文档；只用该版本的 API。
+- MyGo 原生 UI：遵守 MyGo 的维护技能（在项目根目录运行
+  `go tool mygo skills get maintenance` 读取）与 v1.0.0-beta.13 的文档；只用该版本的 API。
   视图只运行一次，状态放在 signal，后台 goroutine 只能经 `ui.Context.Post` / `mygo.Window.Update` 改 signal；
   `go tool mygo vet ./internal/gui` 必须干净，界面测试用 `ui.NewTester` 且 `tt.Untracked()` 为空。
 - 测试：单元测试不访问网络（用 `httptest` 和 `testdata/`）；不靠 `time.Sleep` 等待，等条件或事件；
