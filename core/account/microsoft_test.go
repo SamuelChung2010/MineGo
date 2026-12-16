@@ -389,3 +389,54 @@ func TestRefreshDoesNotBlockLocalAccounts(t *testing.T) {
 type authTransport func(*http.Request) (*http.Response, error)
 
 func (f authTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDevicePollRetriesTransientFailures(t *testing.T) {
+	m, _, _ := loginFixture(t, "", 0, "")
+	downstream := m.auth.http.Transport
+	polls, waits := 0, 0
+	m.auth.wait = func(ctx context.Context, d time.Duration) error {
+		waits++
+		if waits > 5 || d != time.Second {
+			t.Fatal("unexpected poll interval or retries")
+		}
+		return ctx.Err()
+	}
+	m.auth.http.Transport = authTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == tokenURL {
+			polls++
+			switch polls {
+			case 1:
+				return nil, errors.New("connection reset poll-private")
+			case 2:
+				return nil, context.DeadlineExceeded
+			case 3:
+				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("poll-private"))}, nil
+			}
+		}
+		return downstream.RoundTrip(r)
+	})
+	// The fixture returns pending, then success.
+	if err := m.Login(t.Context(), func(DeviceCode) {}); err != nil || polls != 5 || waits != 5 {
+		t.Fatal("polling did not recover")
+	}
+}
+
+func TestDevicePollStopsAtExplicitFailure(t *testing.T) {
+	for _, code := range []string{"authorization_declined", "access_denied", "expired_token", "bad_verification_code"} {
+		t.Run(code, func(t *testing.T) {
+			m, _, _ := loginFixture(t, tokenURL, 400, fmt.Sprintf(`{"error":%q,"error_description":"poll-private"}`, code))
+			waits := 0
+			m.auth.wait = func(ctx context.Context, _ time.Duration) error {
+				waits++
+				if waits > 1 {
+					t.Fatal("retried explicit rejection")
+				}
+				return ctx.Err()
+			}
+			err := m.Login(t.Context(), func(DeviceCode) {})
+			if err == nil || waits != 1 || strings.Contains(err.Error(), "-private") {
+				t.Fatal("expected sanitized rejection")
+			}
+		})
+	}
+}
