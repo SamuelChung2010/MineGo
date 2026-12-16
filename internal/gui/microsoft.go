@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/task"
@@ -53,7 +54,8 @@ func (m *Model) applyAccounts(list []account.Account, err error) {
 	} else if !slices.ContainsFunc(owners, func(a account.Account) bool { return a.ID == m.bindOwner.Peek() }) {
 		m.bindOwner.Set("")
 	}
-	selected := m.selectedProfile.Peek()
+	selectedBeforeLoad := m.selectedProfile.Peek()
+	selected := selectedBeforeLoad
 	if !slices.ContainsFunc(profiles, func(a account.Account) bool { return a.ID == selected }) {
 		selected = ""
 		for _, a := range profiles {
@@ -65,7 +67,7 @@ func (m *Model) applyAccounts(list []account.Account, err error) {
 	}
 	if len(owners) == 0 {
 		m.accountMode.Set(0)
-	} else if first && m.baseSettings.MicrosoftID == "" {
+	} else if first && m.baseSettings.MicrosoftID == "" && selectedBeforeLoad == "" {
 		m.accountMode.Set(1)
 	}
 }
@@ -118,7 +120,18 @@ func (m *Model) microsoftProfile() {
 				}
 			})
 			ui.Show(func() bool { return !m.profile().Verified }, func() { ui.Text("登录已失效，请重新登录").Style(captionStyle) })
-			button("移除账户").Disabled(m.removing).OnClick(m.removeProfile)
+			details := ui.NewSignal(false)
+			ui.Row().Style(s.Gap(sp8)).Children(func() {
+				button("查看 UUID").OnClick(func() { details.Set(true) })
+				button("移除账户").Disabled(m.removing).OnClick(m.removeProfile)
+			})
+			ui.Dialog(details, func(panel ui.Element) {
+				panel.Label("正版账户详情").Style(profileDialogStyle)
+				ui.Text(func() string { return m.profile().Name }).Style(cardTitleStyle)
+				ui.Text("Minecraft UUID").Style(captionStyle)
+				ui.Text(func() string { return m.profile().UUID })
+				button("关闭").OnClick(func() { details.Set(false) })
+			})
 		}, func() { ui.Icon(iconShield).Style(emptyIconStyle) })
 		ui.Show(func() bool { return len(availableOwners(m.profiles.Get())) == 0 }, func() {
 			ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() { ui.Text(m.ownerHint).Style(captionStyle) })
@@ -198,11 +211,11 @@ func (m *Model) loginEvent(ev event.Event) {
 		if ev.Err != nil {
 			m.launchNotice.Set(ev.Err.Message)
 		}
-	case event.TaskFinished:
+	case core.MicrosoftSignedIn:
 		m.accountMode.Set(0)
-		m.selectedProfile.Set("")
+		m.selectedProfile.Set(ev.Message)
 		m.reloadAccounts(m.getPost())
-	case event.TaskCancelled:
+	case event.TaskCancelled, event.TaskFinished:
 	default:
 		return
 	}

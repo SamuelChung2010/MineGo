@@ -37,6 +37,10 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/task"
 )
 
+// MicrosoftSignedIn precedes TaskFinished on successful login. Message holds
+// the saved public account ID and TaskID identifies the initiating login.
+const MicrosoftSignedIn event.Kind = "account.microsoft-signed-in"
+
 // API is what a front end can ask of Core. Methods are safe for concurrent
 // use and never block on long work: Install, InstallGame, InstallContent,
 // InstallModpack and Launch start tasks.

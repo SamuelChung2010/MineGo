@@ -91,24 +91,30 @@ func (m *Manager) List(ctx context.Context) ([]Account, error) {
 
 // Login presents the user code once, then polls until approval or cancellation.
 func (m *Manager) Login(ctx context.Context, show func(DeviceCode)) error {
+	_, err := m.LoginID(ctx, show)
+	return err
+}
+
+// LoginID returns only the public account ID after the session is saved.
+func (m *Manager) LoginID(ctx context.Context, show func(DeviceCode)) (string, error) {
 	if show == nil {
-		return errors.New("缺少设备代码显示回调")
+		return "", errors.New("缺少设备代码显示回调")
 	}
 	ms, err := m.auth.device(ctx, show)
 	if err != nil {
-		return err
+		return "", err
 	}
 	player, err := m.auth.exchange(ctx, ms)
 	if err != nil {
-		return err
+		return "", err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.save(ctx, player, ms.Refresh); err != nil {
-		return err
+		return "", err
 	}
 	delete(m.refreshing, player.ID)
-	return nil
+	return player.ID, nil
 }
 
 func (m *Manager) save(ctx context.Context, player Account, refresh string) error {
