@@ -324,3 +324,68 @@ func TestOfflineBinding(t *testing.T) {
 		t.Fatalf("rebind after deleting public record: %v", err)
 	}
 }
+
+func TestRefreshDoesNotBlockLocalAccounts(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	m, secrets, _ := loginFixture(t, "", 0, "")
+	if err := m.Login(ctx, func(DeviceCode) {}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatal("missing account")
+	}
+	id := list[0].ID
+	if err := m.BindOffline(ctx, "Steve", id); err != nil {
+		t.Fatal(err)
+	}
+	m.auth.now = func() time.Time { return list[0].ExpiresAt }
+	started, release := make(chan struct{}), make(chan struct{})
+	downstream := m.auth.http.Transport
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return
+		}
+		io.WriteString(w, `{"access_token":"ms-private","refresh_token":"rotated-private"}`)
+	}))
+	t.Cleanup(srv.Close)
+	target, _ := url.Parse(srv.URL)
+	m.auth.http.Transport = authTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == tokenURL {
+			return redirectToTest{target}.RoundTrip(r)
+		}
+		return downstream.RoundTrip(r)
+	})
+	result := make(chan error, 1)
+	go func() { _, err := m.microsoft(ctx, id); result <- err }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := m.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Player(ctx, "", "Steve"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-result; err == nil || strings.Contains(err.Error(), "-private") {
+		t.Fatal("stale refresh accepted or credential leaked")
+	}
+	list, err = m.List(ctx)
+	if err != nil || len(list) != 1 || list[0].Kind != Offline || list[0].Verified || secrets[m.key(id)] != "" {
+		t.Fatal("removed profile restored")
+	}
+}
+
+type authTransport func(*http.Request) (*http.Response, error)
+
+func (f authTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
