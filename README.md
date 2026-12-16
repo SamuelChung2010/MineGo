@@ -20,7 +20,7 @@ An independent, free and open-source launcher for Minecraft: Java Edition. Engli
 
 每个离线玩家名都需要绑定到一个已验证的微软账户。首次使用或升级后，请登录拥有游戏的微软账户，打开「离线」，输入或选择玩家名，确认所属账户后点击「绑定」。只有一个已验证账户时会自动选中它。旧版保存的名字在绑定前不能启动。命令行 `--name` 只能选择已经绑定的名字。
 
-离线身份验证只检查本机凭据，不联网刷新令牌。移除所属账户或验证失效后，该玩家名会锁定，重新登录原账户才能恢复。其他已验证账户无法解锁或接管它。离线账户无法加入要求正版验证的服务器或 Realms。
+离线身份验证只检查本机凭据，不联网刷新令牌。移除所属账户，或本机确认验证失效（续期时确认账户不再拥有游戏或刷新令牌已被撤销）后，该玩家名会锁定，重新登录原账户才能恢复。其他已验证账户无法解锁或接管它。离线账户无法加入要求正版验证的服务器或 Realms。
 
 MineGo 不支持 authlib-injector 或其他第三方认证服务，不提供或启用第三方披风，也不分发游戏文件。
 
@@ -39,7 +39,7 @@ MineGo Launcher is an independent, free and open-source (MIT) launcher for Minec
 3. It checks ownership of Minecraft: Java Edition (`/entitlements/mcstore`) and reads the player profile (`/minecraft/profile`). The account is marked as verified only if both succeed. Clear errors are shown for an unapproved application, missing ownership, a missing profile, Xbox account problems and an expired refresh token.
 4. The Microsoft refresh token and the Minecraft access token are stored only in the operating system's credential store (Windows Credential Manager, macOS Keychain). They are never written to settings files, logs or events, and they are redacted from the recorded launch command. Tokens are refreshed and ownership is re-checked when a Microsoft account launches with an expiring token. If the refresh shows that the account no longer owns the game, has no profile, or the refresh token was revoked, the stored session is deleted, which also locks the offline names bound to it.
 
-**Offline profiles.** Gameplay requires verified ownership. An offline player name can only be created by binding it to a specific Microsoft account that has passed the ownership check above. If that account is removed or loses its verification, every offline name bound to it is locked; another account cannot unlock or take it over. The launcher core enforces this before any game file is prepared or any process starts, so the GUI and the command-line tool are both covered. There is no build tag, setting or environment variable that bypasses it. Offline profiles cannot join servers or Realms that require authentication.
+**Offline profiles.** Gameplay requires verified ownership. An offline player name can only be created by binding it to a specific Microsoft account that has passed the ownership check above. Offline launches check the bound account's stored session locally without contacting Microsoft. Removing that account, or clearing its local session (which also happens when a refresh confirms the account no longer owns the game or the refresh token was revoked), locks every offline name bound to it; another account cannot unlock or take it over. MineGo cannot detect remote revocation while offline. For both GUI and command-line launches, the launcher core checks the selected account before preparing the game for launch and again before starting the game process. There is no build tag, setting or environment variable that bypasses it. Offline profiles cannot join servers or Realms that require authentication.
 
 **Not included.** No third-party or custom capes, no cape or skin services other than the player's official profile, and no distribution of Minecraft game files. Game files are downloaded from Mojang's servers (or the BMCLAPI mirror of them) on the user's machine.
 
