@@ -4,10 +4,9 @@
 // registered with MCIM, "MineGo/<version>" (ADR 0009).
 package version
 
-// MicrosoftClientID is the public Azure application ID, supplied at link time
-// with -X github.com/SamuelChung2010/MineGo/internal/version.MicrosoftClientID=...
-// Leave empty until the project owner supplies MineGo's own registration.
-var MicrosoftClientID = ""
+// MicrosoftClientID is MineGo's public Azure application ID. Builds may
+// override it with -X github.com/SamuelChung2010/MineGo/internal/version.MicrosoftClientID=...
+var MicrosoftClientID = "92b5e2aa-887e-480f-9f4c-d519d1f518ae"
 
 // Launcher is the app's version. It must equal "version" in mygo.json, which
 // names the installer; a test checks that they match, so change both together.
