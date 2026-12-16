@@ -64,6 +64,9 @@ func TestOfflineOwnerLockedWithAnotherProfile(t *testing.T) {
 	if !launchDisabled(t, tt) || !tt.HasText("需重新登录 Alex 的微软账户") {
 		t.Fatalf("locked profile: %v", tt.Texts())
 	}
+	if b, ok := tt.AccessByRole(ui.RoleButton, "移除"); !ok || !b.Disabled {
+		t.Fatal("locked name can be removed")
+	}
 	if _, ok := tt.Find("绑定"); ok {
 		t.Fatal("locked profile can be rebound")
 	}
@@ -117,5 +120,22 @@ func TestLoginSelectsSavedProfile(t *testing.T) {
 	if !tt.HasText(uuid) {
 		t.Fatal("missing Minecraft UUID")
 	}
+	assertCleanTester(t, tt)
+}
+
+func TestRemoveAndRebindOfflineName(t *testing.T) {
+	_, m, tt := newWiredTestHarness(t, fakecore.Options{})
+	tt.Resize(780, 520)
+	tt.Advance(pageDuration)
+	if err := tt.Click("移除"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "unbound", func() bool {
+		return len(m.offlineProfiles.Peek()) == 0 && tt.HasText("绑定") && launchDisabled(t, tt)
+	})
+	if err := tt.Click("绑定"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "rebound", func() bool { return tt.HasText("所属微软账户：Alex") && !launchDisabled(t, tt) })
 	assertCleanTester(t, tt)
 }

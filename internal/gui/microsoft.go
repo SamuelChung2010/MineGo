@@ -257,7 +257,10 @@ func (m *Model) ownerHint() string {
 func (m *Model) ownerControls() {
 	ui.Column().Style(s.Height(sp32+sp12), s.Align(s.Center)).Children(func() {
 		ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() {
-			ui.Text(m.ownerHint).Style(captionStyle)
+			ui.Row().Style(lineStyle).Children(func() {
+				ui.Text(m.ownerHint).Style(captionStyle, s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+				button("移除").Disabled(func() bool { return m.api == nil || m.removing.Get() || !m.offlineIdentity().Verified }).OnClick(m.removeOffline)
+			})
 		}, func() {
 			ui.Row().Style(lineStyle).Children(func() {
 				sel := ui.SelectBase(m.bindOwner)
@@ -277,10 +280,33 @@ func (m *Model) ownerControls() {
 						sel.Item(a.ID).Label(a.Name).Style(selectItemStyle).Children(func() { ui.Text(a.Name) })
 					}
 				})
-				button("绑定").Disabled(func() bool { return m.binding.Get() || m.bindOwner.Get() == "" || m.api == nil }).OnClick(m.bindOffline)
+				button("绑定").Disabled(func() bool { return m.binding.Get() || m.removing.Get() || m.bindOwner.Get() == "" || m.api == nil }).OnClick(m.bindOffline)
 			})
 		})
 	})
+}
+
+func (m *Model) removeOffline() {
+	a := m.offlineIdentity()
+	if !a.Verified {
+		return
+	}
+	ctx := m.baseContext()
+	m.removing.Set(true)
+	m.launchNotice.Set("")
+	m.accountSeq++
+	go func() {
+		err := m.api.RemoveOffline(ctx, a.Name, a.Owner)
+		m.Post(func() {
+			m.removing.Set(false)
+			if err != nil {
+				m.launchNotice.Set("移除离线玩家名失败：" + err.Error())
+			} else {
+				m.offlineProfiles.Set(slices.DeleteFunc(slices.Clone(m.offlineProfiles.Peek()), func(p account.Account) bool { return p.ID == a.ID }))
+			}
+			m.reloadAccounts(m.getPost())
+		})
+	}()
 }
 
 func (m *Model) bindOffline() {
