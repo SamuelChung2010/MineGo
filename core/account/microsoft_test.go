@@ -215,3 +215,25 @@ func TestOfflineGate(t *testing.T) {
 	}
 	check(false)
 }
+
+func TestRefreshRevocationLocksOffline(t *testing.T) {
+	ctx := t.Context()
+	m, secrets, _ := loginFixture(t, "", 0, "")
+	if err := m.Login(ctx, func(DeviceCode) {}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatal("missing profile")
+	}
+	revoked, _, _ := loginFixture(t, tokenURL, 400, `{"error":"invalid_grant","error_description":"refresh-private"}`)
+	m.auth.http = revoked.auth.http
+	m.auth.now = func() time.Time { return list[0].ExpiresAt }
+	_, err = m.Player(ctx, list[0].ID, "Steve")
+	if !errors.Is(err, ErrInvalidRefresh) || len(secrets) != 0 || strings.Contains(err.Error(), "-private") {
+		t.Fatal("refresh failure retained or exposed a credential")
+	}
+	if _, err = m.Player(ctx, "", "Steve"); !developmentOffline && !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatalf("offline after revocation: %v", err)
+	}
+}

@@ -989,3 +989,53 @@ func TestMicrosoftLaunchDoesNotPublishSecrets(t *testing.T) {
 		t.Fatal("credential in events, game logs, tasks, settings or accounts")
 	}
 }
+
+// Simulate the entire pre-approval flow, including a server echoing secrets
+// in its diagnostic body. Only the device callback may see the user code.
+type registrationTransport struct{}
+
+func (registrationTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	status := http.StatusOK
+	var body string
+	switch r.URL.Path {
+	case "/consumers/oauth2/v2.0/devicecode":
+		body = `{"user_code":"SHOW-ONLY","device_code":"private-poll","verification_uri":"https://microsoft.com/link","expires_in":900,"interval":1}`
+	case "/consumers/oauth2/v2.0/token":
+		body = `{"access_token":"private-ms","refresh_token":"private-refresh"}`
+	case "/user/authenticate":
+		body = `{"Token":"private-xbl"}`
+	case "/xsts/authorize":
+		body = `{"Token":"private-xsts","DisplayClaims":{"xui":[{"uhs":"42"}]}}`
+	case "/authentication/login_with_xbox":
+		status = http.StatusForbidden
+		body = `{"errorMessage":"Invalid app registration private-ms private-refresh private-xbl private-xsts"}`
+	default:
+		return nil, errors.New("unexpected login request")
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+}
+
+func TestIntegrationRegistrationDenialRedactsEvents(t *testing.T) {
+	deps := testDeps(t)
+	deps.MicrosoftClientID = "test-app"
+	secrets := fixtureSecrets{}
+	deps.Secrets = secrets
+	deps.HTTP = &http.Client{Transport: registrationTransport{}}
+	svc, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := record(t, svc)
+	var shown account.DeviceCode
+	id := svc.LoginMicrosoft(func(code account.DeviceCode) { shown = code })
+	if err := svc.tasks.Wait(t.Context(), id); !errors.Is(err, account.ErrAppNotAuthorized) {
+		t.Fatalf("login: %v", err)
+	}
+	if shown.Code != "SHOW-ONLY" || len(secrets) != 0 {
+		t.Fatal("device code missing or denied credentials retained")
+	}
+	raw, err := json.Marshal([]any{rec.waitEnd(t, id), svc.Tasks()})
+	if err != nil || bytes.Contains(raw, []byte("private-")) || bytes.Contains(raw, []byte("SHOW-ONLY")) || !bytes.Contains(raw, []byte("应用尚未获得 Minecraft API 授权")) {
+		t.Fatal("unsafe or missing task error")
+	}
+}

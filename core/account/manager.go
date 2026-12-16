@@ -2,9 +2,12 @@ package account
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -33,13 +36,25 @@ type session struct {
 
 func (m *Manager) key(id string) string { return m.auth.clientID + "/" + id }
 
+// An editable metadata ID must never address a different credential or chunk.
+func validProfileKey(a Account) bool {
+	u := a.UUID
+	if a.Kind != Microsoft || a.ID != "msa:"+u || len(u) != 36 || u[8] != '-' || u[13] != '-' || u[18] != '-' || u[23] != '-' {
+		return false
+	}
+	raw, err := hex.DecodeString(strings.ReplaceAll(u, "-", ""))
+	return err == nil && len(raw) == 16
+}
+
 func (m *Manager) read(a Account) (session, error) {
 	var s session
-	if m.secrets == nil || a.Kind != Microsoft || a.ID != "msa:"+a.UUID || len(a.UUID) != 36 {
+	if m.secrets == nil || m.auth.clientID == "" || !validProfileKey(a) {
 		return s, ErrCredentials
 	}
 	raw, err := m.secrets.Get(m.key(a.ID))
-	if err != nil || json.Unmarshal([]byte(raw), &s) != nil || s.Profile.ID != a.ID || s.Profile.UUID != a.UUID || s.Profile.Kind != Microsoft || !s.Profile.Verified || s.Refresh == "" || s.Access == "" {
+	if err != nil || json.Unmarshal([]byte(raw), &s) != nil ||
+		s.Profile.ID != a.ID || s.Profile.UUID != a.UUID || s.Profile.Kind != Microsoft ||
+		!s.Profile.Verified || s.Refresh == "" || s.Access == "" {
 		return session{}, ErrCredentials
 	}
 	return s, nil
@@ -66,6 +81,9 @@ func (m *Manager) List(ctx context.Context) ([]Account, error) {
 
 // Login presents the user code once, then polls until approval or cancellation.
 func (m *Manager) Login(ctx context.Context, show func(DeviceCode)) error {
+	if show == nil {
+		return errors.New("缺少设备代码显示回调")
+	}
 	ms, err := m.auth.device(ctx, show)
 	if err != nil {
 		return err
@@ -117,7 +135,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		if a.ID != id {
 			continue
 		}
-		if a.Kind == Microsoft && (m.secrets == nil || m.secrets.Delete(m.key(id)) != nil) {
+		if validProfileKey(a) && (m.secrets == nil || m.secrets.Delete(m.key(id)) != nil) {
 			return ErrCredentials
 		}
 		return m.store.Delete(ctx, id)
@@ -166,5 +184,5 @@ func (m *Manager) microsoft(ctx context.Context, id string) (Account, error) {
 		}
 		return player, nil
 	}
-	return Account{}, ErrNotFound
+	return Account{}, fmt.Errorf("未找到所选微软账户，请重新登录：%w", ErrNotFound)
 }

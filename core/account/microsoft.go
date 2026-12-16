@@ -207,11 +207,18 @@ func (a authClient) exchange(ctx context.Context, ms oauth) (Account, error) {
 		return Account{}, ErrNoProfile
 	}
 	id := strings.ToLower(profile.ID)
-	if _, err := hex.DecodeString(id); len(id) != 32 || err != nil || ValidateOfflineName(profile.Name) != nil {
+	if len(id) != 32 || ValidateOfflineName(profile.Name) != nil {
+		return Account{}, errInvalidResponse
+	}
+	if _, err := hex.DecodeString(id); err != nil {
 		return Account{}, errInvalidResponse
 	}
 	uuid := id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:]
-	return Account{Kind: Microsoft, ID: "msa:" + uuid, Name: profile.Name, UUID: uuid, XUID: claim.XID, Verified: true, AccessToken: mc.Access, ExpiresAt: issued.Add(time.Duration(mc.Expires) * time.Second)}, nil
+	return Account{
+		Kind: Microsoft, ID: "msa:" + uuid, Name: profile.Name, UUID: uuid,
+		XUID: claim.XID, Verified: true, AccessToken: mc.Access,
+		ExpiresAt: issued.Add(time.Duration(mc.Expires) * time.Second),
+	}, nil
 }
 
 func (a authClient) request(ctx context.Context, endpoint string, data any, bearer string, out any) error {
@@ -245,6 +252,9 @@ func (a authClient) request(ctx context.Context, endpoint string, data any, bear
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(req)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("登录服务连接超时，请检查网络后重试：%w", ctx.Err())
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
