@@ -108,7 +108,7 @@ func (m *Model) removeProfile() {
 func (m *Model) microsoftProfile() {
 	ui.Column().Style(profileBodyStyle, pageMotion, s.Gap(sp12)).Children(func() {
 		ui.Show(func() bool { return len(m.profiles.Get()) > 0 }, func() {
-			ui.Image(iconDefaultAvatar).Label("微软账户头像").Style(profileAvatarStyle)
+			m.skinControls()
 			sel := ui.SelectBase(m.selectedProfile)
 			sel.Trigger.Label("切换微软账户").Style(buttonStyle).Children(func() { ui.Text(func() string { return m.profile().Name }) })
 			sel.Popup(func(panel ui.Element) {
