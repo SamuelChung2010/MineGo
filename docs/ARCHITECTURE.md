@@ -120,7 +120,9 @@ GUI 与 CLI 只用 `core.API`：订阅事件、查询任务、取消、列版本
 
 - `core.Deps` 注入应用的公开 Client ID 和 `SecretStore`。GUI 使用 `LoginMicrosoft` 发起可取消任务，用户代码只交给对话框回调。微软 OAuth 设备代码流程请求 `XboxLive.signin offline_access`，依次进行 Xbox Live、XSTS 和 Minecraft 服务认证，不经下载镜像。
 - `account.Manager` 仅在 Java 版权益和游戏档案都有效后保存会话。MyGo 适配器将会话分段存入系统凭据库，最后写入分段索引。`accounts.json` 只含公开资料，修改文件无法设置有效的 `Verified`。设置只记录所选账户 ID 和离线名，不含令牌。
-- `Accounts` 列出本机身份，`RemoveAccount` 删除凭据和本地档案。GUI 与 CLI 共用 `Launch`，在准备游戏前和创建命令前检查身份。微软访问令牌即将过期时通过刷新令牌重新认证、检查权益与档案。离线身份要求本机至少有一个已验证的微软账户，删除最后一个后失效。
+- `Accounts` 列出本机身份，`RemoveAccount` 删除凭据和本地档案。GUI 与 CLI 共用 `Launch`，在准备游戏前和创建命令前检查身份。微软访问令牌即将过期时通过刷新令牌重新认证、检查权益与档案。
+- GUI 通过 `BindOffline` 显式指定已验证的微软档案。公开记录保存所属 ID 与显示名，系统凭据库按应用 ID 与离线 UUID 单独保存所属 ID。移除微软档案或刷新被明确拒绝时保留绑定，原账户重新验证后可恢复。
+- 离线启动时，`Manager.Player` 从玩家名重算离线 UUID，核对公开记录与受保护绑定，再检查所属档案及其受保护会话。此路径不调用微软服务，也不把令牌交给离线玩家。旧设置和 CLI 的 `--name` 只选择身份，不能创建绑定。
 - 访问令牌只传给实际游戏进程，命令记录和游戏输出先脱敏。登录错误按 HTTP 状态、OAuth 错误和 XErr 分类，任务事件不转发服务器响应正文。
 
 ## 6. 线程模型与 MyGo 集成
