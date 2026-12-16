@@ -18,6 +18,8 @@ An independent, free and open-source launcher for Minecraft: Java Edition. Engli
 2. 授权后，MineGo 依次通过 Xbox Live 和 XSTS 认证，向 Minecraft 服务换取访问令牌，再检查账户是否拥有 Minecraft: Java Edition 并读取游戏档案。两项都通过后才标记为已验证。
 3. 微软刷新令牌和 Minecraft 访问令牌只保存在本机系统凭据库中。使用微软账户启动时，MineGo 会在令牌即将过期时自动续期并重新验证。
 
+在「正版」选择「皮肤」，可上传经典或纤细模型的 PNG（64×64 或 64×32，最大 1 MiB）、恢复默认皮肤、选择或隐藏已拥有的披风。更改只通过 Minecraft Services 官方接口提交。头像只从 `https://textures.minecraft.net/` 加载，读取失败时显示默认头像。离线玩家名始终显示默认头像。
+
 每个离线玩家名都需要绑定到一个已验证的微软账户。首次使用或升级后，请登录拥有游戏的微软账户，打开「离线」，输入或选择玩家名，确认所属账户后点击「绑定」。只有一个已验证账户时会自动选中它。旧版保存的名字在绑定前不能启动。命令行 `--name` 只能选择已经绑定的名字。
 
 离线身份验证只检查本机凭据，不联网刷新令牌。移除所属账户，或本机确认验证失效（续期时确认账户不再拥有游戏或刷新令牌已被撤销）后，该玩家名会锁定，重新登录原账户才能恢复。其他已验证账户无法解锁或接管它。离线账户无法加入要求正版验证的服务器或 Realms。
@@ -38,6 +40,8 @@ MineGo Launcher is an independent, free and open-source (MIT) launcher for Minec
 2. MineGo exchanges the Microsoft token for an Xbox Live token (`user.auth.xboxlive.com`), then an XSTS token for `rp://api.minecraftservices.com/` (`xsts.auth.xboxlive.com`), then a Minecraft access token (`api.minecraftservices.com/authentication/login_with_xbox`).
 3. It checks ownership of Minecraft: Java Edition (`/entitlements/mcstore`) and reads the player profile (`/minecraft/profile`). The account is marked as verified only if both succeed. Clear errors are shown for an unapproved application, missing ownership, a missing profile, Xbox account problems and an expired refresh token.
 4. The Microsoft refresh token and the Minecraft access token are stored only in the operating system's credential store (Windows Credential Manager, macOS Keychain). They are never written to settings files, logs or events, and they are redacted from the recorded launch command. Tokens are refreshed and ownership is re-checked when a Microsoft account launches with an expiring token. If the refresh shows that the account no longer owns the game, has no profile, or the refresh token was revoked, the stored session is deleted, which also locks the offline names bound to it.
+
+**Skins and capes.** Verified players can upload a classic or slim PNG (64×64 or 64×32, up to 1 MiB), reset their skin, or select or hide an owned cape. Changes go exclusively through Minecraft Services. Avatars use only official textures from `https://textures.minecraft.net/`. Offline profiles and failed loads show the default avatar.
 
 **Offline profiles.** Gameplay requires verified ownership. An offline player name can only be created by binding it to a specific Microsoft account that has passed the ownership check above. Offline launches check the bound account's stored session locally without contacting Microsoft. Removing that account, or clearing its local session (which also happens when a refresh confirms the account no longer owns the game or the refresh token was revoked), locks every offline name bound to it; another account cannot unlock or take it over. MineGo cannot detect remote revocation while offline. For both GUI and command-line launches, the launcher core checks the selected account before preparing the game for launch and again before starting the game process. There is no build tag, setting or environment variable that bypasses it. Offline profiles cannot join servers or Realms that require authentication.
 
