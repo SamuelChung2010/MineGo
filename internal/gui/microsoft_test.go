@@ -12,18 +12,9 @@ func TestMicrosoftGateAndDeviceDialog(t *testing.T) {
 	fc, m, tt := newWiredTestHarness(t, fakecore.Options{InitialAccounts: []account.Account{}})
 	tt.Resize(780, 520)
 	tt.Advance(pageDuration)
-	if account.OfflineAllowed(nil) {
-		if launchDisabled(t, tt) {
-			t.Fatal("development offline launch disabled")
-		}
-		if err := tt.Click("正版"); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		a, ok := tt.AccessByRole(ui.RoleRadio, "离线")
-		if !ok || !a.Disabled || !tt.HasText(ownershipHint) || !launchDisabled(t, tt) {
-			t.Fatalf("gate: %+v %v", a, tt.Texts())
-		}
+	a, ok := tt.AccessByRole(ui.RoleRadio, "离线")
+	if !ok || !a.Disabled || !tt.HasText(ownershipHint) || !launchDisabled(t, tt) {
+		t.Fatalf("gate: %+v %v", a, tt.Texts())
 	}
 	for _, cancel := range []bool{true, false} {
 		if err := tt.Click("微软登录"); err != nil {
@@ -57,7 +48,7 @@ func TestMicrosoftRemoveLastProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "remove", func() bool { return len(m.profiles.Peek()) == 0 })
-	if !account.OfflineAllowed(nil) && !tt.HasText(ownershipHint) {
+	if !tt.HasText(ownershipHint) {
 		t.Fatal("gate not restored")
 	}
 	assertCleanTester(t, tt)

@@ -942,9 +942,6 @@ func TestLaunchAfterOwnerRemoval(t *testing.T) {
 	if err := e.s.RemoveAccount(t.Context(), list[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if account.OfflineAllowed(nil) {
-		return
-	}
 	id := e.s.Launch(e.w.release.ID)
 	if err := e.s.tasks.Wait(t.Context(), id); !errors.Is(err, account.ErrOwnershipRequired) {
 		t.Fatalf("launch: %v", err)

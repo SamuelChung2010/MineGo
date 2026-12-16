@@ -60,7 +60,7 @@ Windows 上 `-race` 需要 cgo 与 gcc（m1 使用 MSYS2 ucrt64 的 gcc）。
 
 - 默认构建使用空账户库，确认首页禁用离线选项并显示登录提示，CLI 的 `launch 26.4 --name Steve` 被 Core 拒绝。移除最后一个已验证账户后重复检查。
 - 项目负责人使用本项目的 Client ID 在微软官方页面完成授权。获批前检查 `login_with_xbox` 的 403 提示，获批后验证正版进入游戏、续期和离线解锁。保存截图前关闭设备代码对话框。检查设置、日志、事件和命令记录，不得包含设备代码或令牌。
-- 仅本地开发及端到端测试可使用 `go build -tags=minego_devoffline ./cmd/minego` 或 `go run -tags=minego_devoffline ./cmd/minego-cli launch 26.4 --name Steve` 跳过离线账户门槛。此构建不得发布。对照运行 `go test -count=1 ./...` 和 `go test -count=1 -tags=minego_devoffline ./core/... ./internal/gui/...`。默认测试使用模拟已验证账户，不使用真实凭据。
+- 仅在 `_test.go` 使用模拟认证和内存凭据库构造已验证账户。所有发布和开发构建均执行相同的正版验证。
 
 游戏启动验收步骤如下。
 

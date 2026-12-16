@@ -72,11 +72,8 @@ func newOffline(name string) (Account, error) {
 var ErrOwnershipRequired = errors.New("需先登录一个拥有 Minecraft: Java 版的微软账户，才能使用离线账户。请在 MineGo 界面登录微软账户")
 
 // OfflineAllowed reports whether the verified profiles returned by List
-// unlock offline mode. The build tag affects offline identities only.
+// unlock offline mode.
 func OfflineAllowed(list []Account) bool {
-	if developmentOffline {
-		return true
-	}
 	for _, a := range list {
 		if a.Kind == Microsoft && a.Verified {
 			return true
@@ -94,14 +91,12 @@ func (m *Manager) Player(ctx context.Context, id, name string) (Account, error) 
 	if err := ValidateOfflineName(name); err != nil {
 		return Account{}, fmt.Errorf("core: offline player: %w", err)
 	}
-	if !developmentOffline {
-		list, err := m.List(ctx)
-		if err != nil {
-			return Account{}, err
-		}
-		if !OfflineAllowed(list) {
-			return Account{}, ErrOwnershipRequired
-		}
+	list, err := m.List(ctx)
+	if err != nil {
+		return Account{}, err
+	}
+	if !OfflineAllowed(list) {
+		return Account{}, ErrOwnershipRequired
 	}
 	return newOffline(name)
 }

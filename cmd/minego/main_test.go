@@ -20,7 +20,7 @@ import (
 
 func TestOpenCore(t *testing.T) {
 	config, cache := t.TempDir(), t.TempDir()
-	api, root, closeCore, err := openCore(false,
+	api, root, closeCore, err := openCore(
 		func() (string, error) { return config, nil },
 		func() (string, error) { return cache, nil })
 	if err != nil {
@@ -34,16 +34,7 @@ func TestOpenCore(t *testing.T) {
 		t.Errorf("Settings: %v", err)
 	}
 
-	api, root, closeCore, err = openCore(true, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeCore()
-	if _, ok := api.(*fakecore.FakeCore); !ok || root != "" {
-		t.Errorf("MINEGO_FAKE_CORE: got %T and %q, want Fake Core and no default directory", api, root)
-	}
-
-	_, _, _, err = openCore(false,
+	_, _, _, err = openCore(
 		func() (string, error) { return "", errors.New("no home") },
 		func() (string, error) { return cache, nil })
 	if err == nil || !strings.Contains(err.Error(), "no home") {

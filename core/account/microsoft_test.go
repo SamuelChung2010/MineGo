@@ -189,7 +189,7 @@ func TestOfflineGate(t *testing.T) {
 	check := func(verified bool) {
 		t.Helper()
 		player, err := m.Player(ctx, "", "Steve")
-		if verified || developmentOffline {
+		if verified {
 			if err != nil || player.Kind != Offline {
 				t.Fatalf("offline launch: %v", err)
 			}
@@ -233,7 +233,7 @@ func TestRefreshRevocationLocksOffline(t *testing.T) {
 	if !errors.Is(err, ErrInvalidRefresh) || len(secrets) != 0 || strings.Contains(err.Error(), "-private") {
 		t.Fatal("refresh failure retained or exposed a credential")
 	}
-	if _, err = m.Player(ctx, "", "Steve"); !developmentOffline && !errors.Is(err, ErrOwnershipRequired) {
+	if _, err = m.Player(ctx, "", "Steve"); !errors.Is(err, ErrOwnershipRequired) {
 		t.Fatalf("offline after revocation: %v", err)
 	}
 }

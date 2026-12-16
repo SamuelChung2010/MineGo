@@ -4,8 +4,6 @@
 // directories as minego-cli: MineGo's data in the user's config directory
 // and its cache in the user's cache directory. Until the settings name a
 // game directory, the game goes in ".minecraft" in the data directory.
-// MINEGO_FAKE_CORE=1 runs the GUI on the in-memory Fake Core instead
-// (internal/gui/fakecore): simulated progress, no network, no files.
 //
 // Closing the window cancels the downloads that are running. A game that
 // is running keeps running: the process exits once every game has exited,
@@ -30,7 +28,6 @@ import (
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/internal/gui"
-	"github.com/SamuelChung2010/MineGo/internal/gui/fakecore"
 	"github.com/SamuelChung2010/MineGo/internal/mygoadapter"
 	"github.com/SamuelChung2010/MineGo/internal/version"
 	"github.com/egoist/mygo"
@@ -42,7 +39,7 @@ import (
 const cancelGrace = 10 * time.Second
 
 func main() {
-	api, gameRoot, closeCore, err := openCore(os.Getenv("MINEGO_FAKE_CORE") == "1", os.UserConfigDir, os.UserCacheDir)
+	api, gameRoot, closeCore, err := openCore(os.UserConfigDir, os.UserCacheDir)
 	if err != nil {
 		log.Printf("minego: %v", err)
 		showError(err)
@@ -90,13 +87,9 @@ func main() {
 }
 
 // openCore returns the Core the app runs on, the default game directory
-// ("" with Fake Core, whose settings name one) and what closes the Core.
+// and what closes the Core.
 // configDir and cacheDir are os.UserConfigDir and os.UserCacheDir.
-func openCore(fake bool, configDir, cacheDir func() (string, error)) (core.API, string, func(), error) {
-	if fake {
-		fc := fakecore.New(fakecore.DemoOptions())
-		return fc, "", fc.Close, nil
-	}
+func openCore(configDir, cacheDir func() (string, error)) (core.API, string, func(), error) {
 	var paths core.Paths
 	for _, d := range []struct {
 		base func() (string, error)
