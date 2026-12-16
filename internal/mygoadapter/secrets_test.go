@@ -2,9 +2,10 @@ package mygoadapter
 
 import (
 	"errors"
-	"github.com/egoist/mygo"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo"
 )
 
 type testBackend struct {

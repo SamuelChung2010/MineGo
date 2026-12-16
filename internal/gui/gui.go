@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
@@ -263,7 +264,14 @@ type Model struct {
 	settingsNoticeError *ui.Signal[bool]
 
 	// Task #52: home account mode, download left navigation, and loader install page state.
-	accountMode         *ui.Signal[int] // 0: microsoft (placeholder), 1: offline
+	accountMode         *ui.Signal[int] // 0: Microsoft, 1: offline
+	profiles            *ui.Signal[[]account.Account]
+	selectedProfile     *ui.Signal[string]
+	loginOpen           *ui.Signal[bool]
+	device              *ui.Signal[account.DeviceCode]
+	loginTask           task.ID
+	accountSeq          uint64
+	removing            *ui.Signal[bool]
 	downloadTab         *ui.Signal[string]
 	installTarget       *ui.Signal[string]
 	installTargetType   *ui.Signal[string]
@@ -348,7 +356,12 @@ func NewModel(api core.API) *Model {
 		settingsNotice:      ui.NewSignal(""),
 		settingsNoticeError: ui.NewSignal(false),
 
-		accountMode:         ui.NewSignal(1),
+		accountMode:         ui.NewSignal(0),
+		profiles:            ui.NewSignalFunc([]account.Account(nil), nil),
+		selectedProfile:     ui.NewSignal(""),
+		loginOpen:           ui.NewSignal(false),
+		device:              ui.NewSignal(account.DeviceCode{}),
+		removing:            ui.NewSignal(false),
 		downloadTab:         ui.NewSignal(DownloadTabGame),
 		installTarget:       ui.NewSignal(""),
 		installTargetType:   ui.NewSignal(""),
@@ -591,6 +604,7 @@ func (m *Model) LoadSync(ctx context.Context) {
 	if st, err := m.api.Settings(); !m.isStaleSettings(setSeq) {
 		m.applySettingsResult(st, err, nil)
 	}
+	m.applyAccounts(m.api.Accounts(ctx))
 	rtSnap := m.fetchRuntimeSnapshot(rtCtx)
 	if !m.isStaleRuntime(rtSeq) {
 		m.applyRuntimeSnapshot(rtSnap)
@@ -613,6 +627,7 @@ func (m *Model) RefreshAsync(ctx context.Context, post func(func())) {
 	m.setBaseContext(ctx)
 
 	m.loadSettingsAsync(ctx, post, nil)
+	m.reloadAccounts(post)
 
 	rtSeq, rtCtx, rtCancel := m.beginRuntimeRefresh(ctx)
 	go func() {
@@ -713,6 +728,7 @@ func (m *Model) applyRuntimeSnapshot(snap runtimeSnapshot) {
 		for _, tid := range m.installingByVersion.Peek() {
 			installingIDs[tid] = struct{}{}
 		}
+
 		lastLaunchID := m.lastLaunchTaskID.Peek()
 
 		rows := make([]TaskRow, 0, len(snap.tasks))
@@ -903,6 +919,10 @@ func (m *Model) applySettingsToSignals(st settings.Settings) {
 	m.settingsLoadedOnce = true
 	m.settingsLoaded.Set(true)
 	m.baseSettings = st
+	if firstLoad && st.MicrosoftID != "" {
+		m.selectedProfile.Set(st.MicrosoftID)
+		m.accountMode.Set(0)
+	}
 	m.preferredInstanceID = st.SelectedInstance
 	m.gameRoot.Set(st.GameRoot)
 	if strings.TrimSpace(st.JavaPath) == "" {
@@ -1084,6 +1104,9 @@ func taskRowKey(r TaskRow) string { return r.ID }
 func (m *Model) Apply(batch []event.Event) {
 	if len(batch) == 0 {
 		return
+	}
+	for _, ev := range batch {
+		m.loginEvent(ev)
 	}
 	lastLaunchID := m.lastLaunchTaskID.Peek()
 	shouldRefreshCatalog := false
@@ -1390,6 +1413,10 @@ func (m *Model) applyLaunchRecord(rec launchRecord) {
 		m.launchStatus.Set(rec.status)
 	}
 	m.launchDetail.Set(rec.detail)
+	if rec.state == "failed" && rec.detail != "" {
+		m.launchNotice.Set(rec.detail)
+		m.reloadAccounts(m.getPost())
+	}
 }
 
 func (m *Model) syncLaunchFromRecord(taskID string) {
@@ -1448,6 +1475,7 @@ func (m *Model) View() { m.WindowView(nil, nil) }
 func (m *Model) WindowView(minimize, closeWindow func()) {
 	c := ui.Current()
 	m.setPost(c.Post)
+	m.loginDialog()
 	m.toast = c.AddToast
 	// Opening the task manager clears the task toasts it now shows.
 	ui.Watch(m.page.Get, func(page, _ string) {
@@ -1461,6 +1489,7 @@ func (m *Model) WindowView(minimize, closeWindow func()) {
 		v.Style(toastViewportStyle)
 	}, taskToast)
 	ui.OnCleanup(func() {
+		m.cancelLogin()
 		m.clearPost()
 		m.toast = nil
 	})
@@ -1683,6 +1712,10 @@ func (m *Model) buildSettingsFromSignals() settings.Settings {
 		st.SelectedInstance = inst.ID
 	}
 	st.OfflineName = strings.TrimSpace(m.offlineName.Peek())
+	st.MicrosoftID = ""
+	if m.accountMode.Peek() == 0 {
+		st.MicrosoftID = m.selectedProfile.Peek()
+	}
 	return st
 }
 
@@ -1734,6 +1767,9 @@ func (m *Model) downloadHubPage(positions map[string]*ui.ScrollState, summary *u
 				ui.Column().Style(flexStyle, s.Gap(sp4)).Children(func() {
 					ui.Text(func() string {
 						if m.accountMode.Get() == 0 {
+							if a := m.profile(); a.Verified {
+								return a.Name
+							}
 							return "微软账户"
 						}
 						if name := strings.TrimSpace(m.offlineName.Get()); name != "" {
@@ -1743,6 +1779,9 @@ func (m *Model) downloadHubPage(positions map[string]*ui.ScrollState, summary *u
 					}).Style(strongStyle, s.SingleLine(true))
 					ui.Text(func() string {
 						if m.accountMode.Get() == 0 {
+							if m.profile().Verified {
+								return "微软账户"
+							}
 							return "尚未登录"
 						}
 						return "离线账户"

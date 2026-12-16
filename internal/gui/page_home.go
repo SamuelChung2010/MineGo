@@ -23,7 +23,7 @@ func (m *Model) launchSidebar() {
 				name string
 				icon *ui.SVG
 			}{{"正版", iconShield}, {"离线", iconUser}} {
-				ui.RadioBase(m.accountMode, i).Label(option.name).Style(accountTabStyle).Children(func() {
+				ui.RadioBase(m.accountMode, i).Label(option.name).Disabled(func() bool { return i == 1 && !account.OfflineAllowed(m.profiles.Get()) }).Style(accountTabStyle).Children(func() {
 					ui.Icon(option.icon).Style(square(iconSmall))
 					ui.Text(option.name)
 				})
@@ -31,13 +31,7 @@ func (m *Model) launchSidebar() {
 		}).Label("账户类型").Style(tabRowStyle)
 
 		ui.Column().Style(profileStyle).Children(func() {
-			ui.Show(func() bool { return m.accountMode.Get() == 1 }, m.offlineProfile, func() {
-				ui.Column().Style(profileBodyStyle, pageMotion).Children(func() {
-					ui.Icon(iconShield).Style(emptyIconStyle)
-					button("微软登录即将推出").Disabled(true)
-					ui.Text("先切换到离线模式就能启动游戏。").Style(captionStyle, s.TextAlign(s.Center))
-				})
-			})
+			ui.Show(func() bool { return m.accountMode.Get() == 1 }, m.offlineProfile, m.microsoftProfile)
 		})
 
 		ui.Column().Style(launchActionsStyle).Children(func() {
@@ -47,7 +41,7 @@ func (m *Model) launchSidebar() {
 			ui.ButtonBase().Label("启动游戏").Style(primaryLaunchBtnStyle).
 				Disabled(func() bool {
 					state := m.launchState.Get()
-					return state == "running" || state == "playing" || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get() || m.accountMode.Get() == 0
+					return state == "running" || state == "playing" || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get() || m.removing.Get() || !m.canLaunchProfile()
 				}).OnClick(m.startLaunch).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(sp8)).Children(func() {
 					ui.Icon(iconPlay).Style(square(iconSmall))
@@ -191,22 +185,24 @@ func (m *Model) launchRecord() {
 }
 
 func (m *Model) startLaunch() {
-	if m.accountMode.Peek() == 0 {
-		m.launchNotice.Set("微软登录即将推出，请切换至离线账户")
+	if !m.canLaunchProfile() {
+		m.launchNotice.Set(account.ErrOwnershipRequired.Error())
 		return
 	}
 	if m.api != nil && !m.settingsLoaded.Peek() {
 		m.launchNotice.Set("正在加载配置，请稍候再启动")
 		return
 	}
-	name := strings.TrimSpace(m.offlineName.Peek())
-	if name == "" {
-		m.launchNotice.Set("请输入离线玩家名后再启动")
-		return
-	}
-	if account.ValidateOfflineName(name) != nil {
-		m.launchNotice.Set("离线玩家名需为 3–16 个英文字母、数字或下划线")
-		return
+	if m.accountMode.Peek() == 1 {
+		name := strings.TrimSpace(m.offlineName.Peek())
+		if name == "" {
+			m.launchNotice.Set("请输入离线玩家名后再启动")
+			return
+		}
+		if account.ValidateOfflineName(name) != nil {
+			m.launchNotice.Set("离线玩家名需为 3–16 个英文字母、数字或下划线")
+			return
+		}
 	}
 	inst, ok := m.selectedInstancePeek()
 	if !ok {
