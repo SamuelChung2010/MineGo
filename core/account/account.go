@@ -1,18 +1,7 @@
-// Package account holds the player identities MineGo launches with.
-//
-// Alpha ships offline accounts. Microsoft accounts (device code flow first,
-// authorization code + PKCE as fallback, typed errors for "app not
-// permitted", "does not own Minecraft", "invalid refresh token" and XErr
-// codes: T07/T08, reuse checklist B9, C4) need an Azure app approved for the
-// Minecraft API before they can work (docs/ROADMAP.md, blocked items).
-//
-// Tokens are secrets: they are never logged, never written to settings
-// files, and are kept in the system credential store through SecretStore,
-// which the app implements (internal/mygoadapter) so Core stays free of the
-// UI framework.
-//
-// Owner: shared types. Offline accounts and the store: task "stores:
-// settings, instances and accounts".
+// Package account authenticates Microsoft accounts with the OAuth device
+// flow, Xbox Live, XSTS and Minecraft Services. Only a Java entitlement
+// plus a profile establishes ownership. The system SecretStore holds the
+// session and its verified profile. FileStore holds public metadata only.
 package account
 
 import (
@@ -41,6 +30,8 @@ type Account struct {
 	UUID string `json:"uuid"`
 	// XUID is the Xbox user ID of Microsoft accounts.
 	XUID string `json:"xuid,omitempty"`
+	// Verified is derived from the protected session, never from accounts.json.
+	Verified bool `json:"verified,omitempty"`
 	// AccessToken is loaded from the SecretStore when launching; it is
 	// never serialized.
 	AccessToken string    `json:"-"`

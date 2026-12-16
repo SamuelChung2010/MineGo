@@ -1,0 +1,184 @@
+package account
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type memorySecrets map[string]string
+
+func (s memorySecrets) Get(k string) (string, error) { return s[k], nil }
+func (s memorySecrets) Set(k, v string) error        { s[k] = v; return nil }
+func (s memorySecrets) Delete(k string) error        { delete(s, k); return nil }
+
+type redirectToTest struct{ target *url.URL }
+
+func (r redirectToTest) RoundTrip(req *http.Request) (*http.Response, error) {
+	copy := req.Clone(req.Context())
+	copy.Host = req.URL.Host
+	copy.URL.Host = r.target.Host
+	copy.URL.Scheme = r.target.Scheme
+	return http.DefaultTransport.RoundTrip(copy)
+}
+
+func loginFixture(t *testing.T, fail string, status int, body string) (*Manager, memorySecrets, string) {
+	t.Helper()
+	pending := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		endpoint := "https://" + r.Host + r.URL.Path
+		if endpoint == fail {
+			w.WriteHeader(status)
+			io.WriteString(w, body)
+			return
+		}
+		check := func(ok bool) {
+			if !ok {
+				t.Errorf("unexpected request to %s", endpoint)
+			}
+		}
+		switch endpoint {
+		case deviceURL:
+			check(r.FormValue("client_id") == "test-app" && r.FormValue("scope") == scope)
+			io.WriteString(w, `{"device_code":"poll-private","user_code":"SHOW-ME","verification_uri":"https://microsoft.com/link","expires_in":900,"interval":1}`)
+		case tokenURL:
+			check(r.FormValue("client_id") == "test-app")
+			if r.FormValue("grant_type") == "refresh_token" {
+				check(r.FormValue("refresh_token") == "refresh-private")
+				io.WriteString(w, `{"access_token":"ms-private","refresh_token":"rotated-private"}`)
+				return
+			}
+			check(r.FormValue("device_code") == "poll-private")
+			if pending {
+				pending = false
+				w.WriteHeader(400)
+				io.WriteString(w, `{"error":"authorization_pending"}`)
+				return
+			}
+			io.WriteString(w, `{"access_token":"ms-private","refresh_token":"refresh-private"}`)
+		case userURL, xstsURL, loginURL:
+			raw, _ := io.ReadAll(r.Body)
+			switch endpoint {
+			case userURL:
+				check(strings.Contains(string(raw), "d=ms-private"))
+				io.WriteString(w, `{"Token":"user-private"}`)
+			case xstsURL:
+				check(strings.Contains(string(raw), "user-private") && strings.Contains(string(raw), "rp://api.minecraftservices.com/"))
+				io.WriteString(w, `{"Token":"sts-private","DisplayClaims":{"xui":[{"uhs":"42","xid":"123"}]}}`)
+			case loginURL:
+				check(strings.Contains(string(raw), "XBL3.0 x=42;sts-private"))
+				io.WriteString(w, `{"access_token":"game-private","expires_in":86400}`)
+			}
+		case ownershipURL, profileURL:
+			check(r.Header.Get("Authorization") == "Bearer game-private")
+			if endpoint == ownershipURL {
+				io.WriteString(w, `{"items":[{"name":"game_minecraft"}]}`)
+			} else {
+				io.WriteString(w, `{"id":"0123456789abcdef0123456789abcdef","name":"Alex"}`)
+			}
+		default:
+			t.Errorf("unexpected endpoint %s", endpoint)
+			w.WriteHeader(500)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	target, _ := url.Parse(srv.URL)
+	path := filepath.Join(t.TempDir(), "accounts.json")
+	store, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := memorySecrets{}
+	m := NewManager(store, secrets, &http.Client{Transport: redirectToTest{target}}, "test-app", time.Now)
+	m.auth.wait = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	return m, secrets, path
+}
+
+func TestMicrosoftLoginAndRefresh(t *testing.T) {
+	m, secrets, path := loginFixture(t, "", 0, "")
+	ctx := t.Context()
+	shown := false
+	if err := m.Login(ctx, func(code DeviceCode) { shown = code.Code == "SHOW-ME" && code.URL == "https://microsoft.com/link" }); err != nil || !shown {
+		t.Fatalf("login: %v", err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 1 || !list[0].Verified || list[0].AccessToken != "" || list[0].Name != "Alex" || list[0].XUID != "123" || list[0].UUID != "01234567-89ab-cdef-0123-456789abcdef" {
+		t.Fatal("missing verified profile")
+	}
+	id := list[0].ID
+	player, err := m.microsoft(ctx, id)
+	if err != nil || player.AccessToken != "game-private" {
+		t.Fatal("missing launch token")
+	}
+	m.auth.now = func() time.Time { return list[0].ExpiresAt }
+	player, err = m.microsoft(ctx, id)
+	if err != nil || !player.ExpiresAt.After(list[0].ExpiresAt) || !strings.Contains(secrets[m.key(id)], "rotated-private") {
+		t.Fatalf("renewal: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "-private") || strings.Contains(string(data), "SHOW-ME") {
+		t.Fatal("public account metadata contained credentials or was unreadable")
+	}
+	if err := m.Remove(ctx, id); err != nil || len(secrets) != 0 {
+		t.Fatal("session retained after removal")
+	}
+}
+
+func TestMicrosoftFailures(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		status   int
+		body     string
+		want     error
+		xerr     int64
+	}{
+		{loginURL, 403, "ms-private", ErrAppNotAuthorized, 0},
+		{loginURL, 400, "Invalid app registration", ErrAppNotAuthorized, 0},
+		{ownershipURL, 200, `{"items":[{"name":"game_minecraft_bedrock"}]}`, ErrNotOwned, 0},
+		{profileURL, 404, "", ErrNoProfile, 0},
+		{profileURL, 200, `{}`, ErrNoProfile, 0},
+		{xstsURL, 401, `{"XErr":2148916233}`, nil, 2148916233},
+		{xstsURL, 401, `{"XErr":2148916238}`, nil, 2148916238},
+		{tokenURL, 400, `{"error":"invalid_grant","error_description":"refresh-private"}`, ErrInvalidRefresh, 0},
+		{deviceURL, 200, `{"verification_uri":"https://evil.invalid/link"}`, errInvalidResponse, 0},
+	} {
+		t.Run(fmt.Sprintf("%s-%d", tc.endpoint, tc.status), func(t *testing.T) {
+			m, secrets, _ := loginFixture(t, tc.endpoint, tc.status, tc.body)
+			var err error
+			if tc.endpoint == tokenURL {
+				_, err = m.auth.refresh(t.Context(), "refresh-private")
+			} else {
+				err = m.Login(t.Context(), func(DeviceCode) {})
+			}
+			if err == nil || strings.Contains(err.Error(), "-private") || len(secrets) != 0 {
+				t.Fatal("unsafe error or saved credentials")
+			}
+			if tc.xerr != 0 {
+				var xe *XboxError
+				if !errors.As(err, &xe) || xe.Code != tc.xerr {
+					t.Errorf("wrong XErr: %v", err)
+				}
+			} else if !errors.Is(err, tc.want) {
+				t.Errorf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCancelPolling(t *testing.T) {
+	m, s, _ := loginFixture(t, "", 0, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := m.Login(ctx, func(DeviceCode) { cancel() }); !errors.Is(err, context.Canceled) || len(s) != 0 {
+		t.Fatalf("cancel: %v", err)
+	}
+}
