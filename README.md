@@ -6,8 +6,9 @@
 轻量、跨平台、开源的 Minecraft Java 版启动器，体验向 PCL 看齐。Go + [MyGo](https://github.com/egoist/mygo)
 v1.0.0-beta.13 原生 UI，Core（`core/...`）独立于界面框架。
 
-**已发布的预览版 v0.1.0-alpha.1** 提供 Windows x64 安装包和 macOS Apple Silicon 安装包（实验性）。实机验收主要在 Windows x64 上进行，已验证的范围见发版说明；其余平台目前只保证能编译。
-该历史版本的功能、已知问题和安装校验步骤见 [发版说明](docs/releases/v0.1.0-alpha.1.md)，后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+**目前没有可下载的安装包。** 预览版 v0.1.0-alpha.1 的离线账户无需验证正版即可进入游戏，不符合 Mojang 对第三方启动器的要求，其安装包已于 2026-12-16 撤下（见 [#91](https://github.com/SamuelChung2010/MineGo-Launcher/issues/91)）。下一个版本将在 Minecraft API 授权获批后发布。历史发版说明见 [docs/releases/v0.1.0-alpha.1.md](docs/releases/v0.1.0-alpha.1.md)，后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+
+An independent, free and open-source launcher for Minecraft: Java Edition. English description of the Microsoft sign-in and ownership verification: [see below](#microsoft-sign-in-and-ownership-verification-english).
 
 ## 账户与正版验证
 
@@ -22,6 +23,25 @@ v1.0.0-beta.13 原生 UI，Core（`core/...`）独立于界面框架。
 离线身份验证只检查本机凭据，不联网刷新令牌。移除所属账户或验证失效后，该玩家名会锁定，重新登录原账户才能恢复。其他已验证账户无法解锁或接管它。离线账户无法加入要求正版验证的服务器或 Realms。
 
 MineGo 不支持 authlib-injector 或其他第三方认证服务，不提供或启用第三方披风，也不分发游戏文件。
+
+## Microsoft sign-in and ownership verification (English)
+
+MineGo Launcher is an independent, free and open-source (MIT) launcher for Minecraft: Java Edition. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft. This section describes how the launcher authenticates players, for reviewers and users who do not read Chinese. The implementation is in [`core/account/microsoft.go`](core/account/microsoft.go), [`core/account/manager.go`](core/account/manager.go) and [`core/account/offline.go`](core/account/offline.go).
+
+**Status:** the sign-in flow below is implemented and merged, but MineGo's application ID has not yet been approved for the Minecraft Services API. Until it is, sign-in stops at the `login_with_xbox` step, and the current source build cannot start the game. No installer is currently offered.
+
+**Application identity.** MineGo uses its own Azure application (public client ID `92b5e2aa-887e-480f-9f4c-d519d1f518ae`, defined in [`internal/version/version.go`](internal/version/version.go)). It does not use borrowed application IDs, authlib-injector, or any third-party authentication service.
+
+**Sign-in flow.**
+
+1. The user clicks "Microsoft sign-in". MineGo starts the OAuth 2.0 device code flow at `https://login.microsoftonline.com/consumers/oauth2/v2.0/` with scope `XboxLive.signin offline_access`, and shows the code together with the official Microsoft verification page (`https://www.microsoft.com/link`). The user signs in on Microsoft's own page in their browser. MineGo never sees, asks for or stores the password.
+2. MineGo exchanges the Microsoft token for an Xbox Live token (`user.auth.xboxlive.com`), then an XSTS token for `rp://api.minecraftservices.com/` (`xsts.auth.xboxlive.com`), then a Minecraft access token (`api.minecraftservices.com/authentication/login_with_xbox`).
+3. It checks ownership of Minecraft: Java Edition (`/entitlements/mcstore`) and reads the player profile (`/minecraft/profile`). The account is marked as verified only if both succeed. Clear errors are shown for an unapproved application, missing ownership, a missing profile, Xbox account problems and an expired refresh token.
+4. The Microsoft refresh token and the Minecraft access token are stored only in the operating system's credential store (Windows Credential Manager, macOS Keychain). They are never written to settings files, logs or events, and they are redacted from the recorded launch command. Tokens are refreshed and ownership is re-checked when a Microsoft account launches with an expiring token. If the refresh shows that the account no longer owns the game, has no profile, or the refresh token was revoked, the stored session is deleted, which also locks the offline names bound to it.
+
+**Offline profiles.** Gameplay requires verified ownership. An offline player name can only be created by binding it to a specific Microsoft account that has passed the ownership check above. If that account is removed or loses its verification, every offline name bound to it is locked; another account cannot unlock or take it over. The launcher core enforces this before any game file is prepared or any process starts, so the GUI and the command-line tool are both covered. There is no build tag, setting or environment variable that bypasses it. Offline profiles cannot join servers or Realms that require authentication.
+
+**Not included.** No third-party or custom capes, no cape or skin services other than the player's official profile, and no distribution of Minecraft game files. Game files are downloaded from Mojang's servers (or the BMCLAPI mirror of them) on the user's machine.
 
 ## 已有功能
 
@@ -41,24 +61,7 @@ MineGo 不支持 authlib-injector 或其他第三方认证服务，不提供或�
 
 ## 安装
 
-安装包发布在 GitHub Releases，详细步骤与校验方法见[发版说明](docs/releases/v0.1.0-alpha.1.md#安装校验与卸载)。
-
-### Windows x64
-
-下载 `minego-launcher-setup-0.1.0-alpha.1-amd64.exe` 与 `SHA256SUMS.txt`，校验后运行安装包（每用户安装，无需管理员权限）。
-安装包未签名，Windows SmartScreen 可能提示“未知发布者”，点“更多信息 → 仍要运行”。
-
-### macOS（Apple Silicon，实验性）
-
-1. 下载 `minego-launcher-0.1.0-alpha.1-arm64.dmg` 与 `SHA256SUMS-macos.txt`，在终端校验：
-   ```bash
-   shasum -a 256 -c SHA256SUMS-macos.txt --ignore-missing
-   ```
-2. 双击打开 dmg，把 `MineGo Launcher` 拖到“应用程序”文件夹。
-3. 安装包只有 ad hoc 签名、没有经过 Apple 公证，第一次打开时 macOS 会提示无法验证开发者。确认上一步 SHA-256 校验一致后，按 [Apple 的说明](https://support.apple.com/zh-cn/102445)放行（只需一次）：先双击打开一次并关闭提示，再到“系统设置 → 隐私与安全性”，在页面下方找到 MineGo Launcher，点“仍要打开”并输入密码确认。（macOS 15 起右键“打开”已不能绕过这个提示。）
-   **如果系统提示应用“已损坏”、检测到恶意软件，或 SHA-256 校验不一致，请不要打开，删除安装包并在 Issues 中报告。**
-4. 需要 macOS 13（Ventura）或更高版本、Apple Silicon（M 系列）芯片。没有 Apple Silicon 原生库的旧版 Minecraft（如 1.12.2）会用 x86_64 的 Java 与本地库运行，需要 Rosetta 2（首次需要时系统会提示安装，也可运行 `softwareupdate --install-rosetta`）。
-5. 卸载：把 `MineGo Launcher` 从“应用程序”移到废纸篓即可。
+目前没有可下载的安装包（原因见本文开头）。下一个版本将在 Minecraft API 授权获批后发布在 GitHub Releases。
 
 ## 打包
 
