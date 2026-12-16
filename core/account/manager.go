@@ -72,6 +72,15 @@ func (m *Manager) List(ctx context.Context) ([]Account, error) {
 	for i, a := range list {
 		list[i].Verified = false
 		list[i].AccessToken = ""
+		if a.Kind == Offline {
+			if m.bound(a) {
+				if profile, ok := m.owner(list, a.Owner); ok {
+					list[i].Verified = true
+					list[i].OwnerName = profile.Name
+				}
+			}
+			continue
+		}
 		if s, err := m.read(a); err == nil {
 			list[i] = s.Profile
 		}

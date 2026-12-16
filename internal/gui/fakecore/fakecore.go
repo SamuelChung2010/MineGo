@@ -194,12 +194,18 @@ func New(opts Options) *FakeCore {
 		opts.StepInterval = 250 * time.Millisecond
 	}
 
-	if opts.InitialAccounts == nil {
-		opts.InitialAccounts = []account.Account{{ID: "msa:demo", Name: "Alex", Kind: account.Microsoft, Verified: true}}
-	}
 	st := defaultSettings()
 	if opts.InitialSettings != nil {
 		st = *opts.InitialSettings
+	}
+	if opts.InitialAccounts == nil {
+		owner := account.Account{ID: "msa:demo", Name: "Alex", Kind: account.Microsoft, Verified: true}
+		opts.InitialAccounts = []account.Account{owner}
+		name := st.OfflineName
+		if name == "" {
+			name = "Steve"
+		}
+		opts.InitialAccounts = append(opts.InitialAccounts, account.Account{Kind: account.Offline, ID: "offline:" + account.OfflineUUID(name), Name: name, Owner: owner.ID, OwnerName: owner.Name, Verified: true})
 	}
 	vl := defaultVersionList()
 	if opts.InitialVersions != nil {
@@ -478,10 +484,35 @@ func (f *FakeCore) Accounts(ctx context.Context) ([]account.Account, error) {
 	return slices.Clone(f.accounts), ctx.Err()
 }
 
+// BindOffline simulates the local binding for GUI tests.
+func (f *FakeCore) BindOffline(ctx context.Context, name, owner string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var profile account.Account
+	for _, a := range f.accounts {
+		if a.Kind == account.Offline && a.Name == name {
+			return account.ErrOwnershipRequired
+		}
+		if a.Kind == account.Microsoft && a.ID == owner && a.Verified {
+			profile = a
+		}
+	}
+	if !profile.Verified {
+		return account.ErrOwnershipRequired
+	}
+	f.accounts = append(f.accounts, account.Account{Kind: account.Offline, Name: name, ID: "offline:" + account.OfflineUUID(name), Owner: owner, OwnerName: profile.Name, Verified: true})
+	return ctx.Err()
+}
+
 // RemoveAccount forgets a simulated profile.
 func (f *FakeCore) RemoveAccount(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for i, a := range f.accounts {
+		if a.Owner == id {
+			f.accounts[i].Verified = false
+		}
+	}
 	f.accounts = slices.DeleteFunc(f.accounts, func(a account.Account) bool { return a.ID == id })
 	return ctx.Err()
 }

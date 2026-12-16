@@ -23,7 +23,7 @@ func (m *Model) launchSidebar() {
 				name string
 				icon *ui.SVG
 			}{{"正版", iconShield}, {"离线", iconUser}} {
-				ui.RadioBase(m.accountMode, i).Label(option.name).Disabled(func() bool { return i == 1 && !account.OfflineAllowed(m.profiles.Get()) }).Style(accountTabStyle).Children(func() {
+				ui.RadioBase(m.accountMode, i).Label(option.name).Disabled(func() bool { return i == 1 && len(availableOwners(m.profiles.Get())) == 0 }).Style(accountTabStyle).Children(func() {
 					ui.Icon(option.icon).Style(square(iconSmall))
 					ui.Text(option.name)
 				})

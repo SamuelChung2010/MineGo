@@ -71,6 +71,8 @@ type storedAccount struct {
 	Kind      Kind      `json:"kind"`
 	Name      string    `json:"name"`
 	UUID      string    `json:"uuid"`
+	Owner     string    `json:"owner,omitempty"`
+	OwnerName string    `json:"ownerName,omitempty"`
 	XUID      string    `json:"xuid,omitempty"`
 	ExpiresAt time.Time `json:"expiresAt,omitzero"`
 }
@@ -81,6 +83,8 @@ func toStored(a Account) storedAccount {
 		Kind:      a.Kind,
 		Name:      a.Name,
 		UUID:      a.UUID,
+		Owner:     a.Owner,
+		OwnerName: a.OwnerName,
 		XUID:      a.XUID,
 		ExpiresAt: a.ExpiresAt,
 	}
@@ -92,6 +96,8 @@ func fromStored(s storedAccount) Account {
 		Kind:      s.Kind,
 		Name:      s.Name,
 		UUID:      s.UUID,
+		Owner:     s.Owner,
+		OwnerName: s.OwnerName,
 		XUID:      s.XUID,
 		ExpiresAt: s.ExpiresAt,
 	}

@@ -65,6 +65,8 @@ type API interface {
 	InstallGame(req InstallRequest) task.ID
 	// Accounts lists local identities without returning any secret.
 	Accounts(context.Context) ([]account.Account, error)
+	// BindOffline links a name to a verified Microsoft profile. Existing owners cannot be replaced.
+	BindOffline(ctx context.Context, name, owner string) error
 	// LoginMicrosoft starts a cancellable task. Only show receives the user code.
 	LoginMicrosoft(show func(account.DeviceCode)) task.ID
 	// RemoveAccount deletes the local credentials and profile.

@@ -12,18 +12,9 @@ func TestMicrosoftGateAndDeviceDialog(t *testing.T) {
 	fc, m, tt := newWiredTestHarness(t, fakecore.Options{InitialAccounts: []account.Account{}})
 	tt.Resize(780, 520)
 	tt.Advance(pageDuration)
-	if account.OfflineAllowed(nil) {
-		if launchDisabled(t, tt) {
-			t.Fatal("development offline launch disabled")
-		}
-		if err := tt.Click("正版"); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		a, ok := tt.AccessByRole(ui.RoleRadio, "离线")
-		if !ok || !a.Disabled || !tt.HasText(ownershipHint) || !launchDisabled(t, tt) {
-			t.Fatalf("gate: %+v %v", a, tt.Texts())
-		}
+	a, ok := tt.AccessByRole(ui.RoleRadio, "离线")
+	if !ok || !a.Disabled || !tt.HasText(ownershipHint) || !launchDisabled(t, tt) {
+		t.Fatalf("gate: %+v %v", a, tt.Texts())
 	}
 	for _, cancel := range []bool{true, false} {
 		if err := tt.Click("微软登录"); err != nil {
@@ -57,8 +48,39 @@ func TestMicrosoftRemoveLastProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, tt, "remove", func() bool { return len(m.profiles.Peek()) == 0 })
-	if !account.OfflineAllowed(nil) && !tt.HasText(ownershipHint) {
+	if !tt.HasText(ownershipHint) {
 		t.Fatal("gate not restored")
 	}
+	assertCleanTester(t, tt)
+}
+
+func TestOfflineOwnerLockedWithAnotherProfile(t *testing.T) {
+	_, _, tt := newWiredTestHarness(t, fakecore.Options{InitialAccounts: []account.Account{
+		{Kind: account.Microsoft, ID: "msa:b", Name: "Other", Verified: true},
+		{Kind: account.Offline, ID: "offline:" + account.OfflineUUID("Steve"), Name: "Steve", Owner: "msa:a", OwnerName: "Alex"},
+	}})
+	if !launchDisabled(t, tt) || !tt.HasText("需重新登录 Alex 的微软账户") {
+		t.Fatalf("locked profile: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("绑定"); ok {
+		t.Fatal("locked profile can be rebound")
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestOfflineOwnerSelection(t *testing.T) {
+	_, _, tt := newWiredTestHarness(t, fakecore.Options{InitialAccounts: []account.Account{
+		{Kind: account.Microsoft, ID: "msa:a", Name: "Alex", Verified: true},
+		{Kind: account.Microsoft, ID: "msa:b", Name: "Other", Verified: true},
+	}})
+	if !launchDisabled(t, tt) {
+		t.Fatal("unbound settings unlocked")
+	}
+	for _, label := range []string{"所属微软账户", "Other", "绑定"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitUntil(t, tt, "verified owner", func() bool { return tt.HasText("所属微软账户：Other") && !launchDisabled(t, tt) })
 	assertCleanTester(t, tt)
 }

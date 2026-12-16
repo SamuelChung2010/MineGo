@@ -58,9 +58,9 @@ Windows 上 `-race` 需要 cgo 与 gcc（m1 使用 MSYS2 ucrt64 的 gcc）。
 
 在指定机器的**干净游戏目录**中验证。不要使用个人的 `.minecraft`。先按以下步骤核对账户行为。
 
-- 默认构建使用空账户库，确认首页禁用离线选项并显示登录提示，CLI 的 `launch 26.4 --name Steve` 被 Core 拒绝。移除最后一个已验证账户后重复检查。
-- 项目负责人使用本项目的 Client ID 在微软官方页面完成授权。获批前检查 `login_with_xbox` 的 403 提示，获批后验证正版进入游戏、续期和离线解锁。保存截图前关闭设备代码对话框。检查设置、日志、事件和命令记录，不得包含设备代码或令牌。
-- 仅本地开发及端到端测试可使用 `go build -tags=minego_devoffline ./cmd/minego` 或 `go run -tags=minego_devoffline ./cmd/minego-cli launch 26.4 --name Steve` 跳过离线账户门槛。此构建不得发布。对照运行 `go test -count=1 ./...` 和 `go test -count=1 -tags=minego_devoffline ./core/... ./internal/gui/...`。默认测试使用模拟已验证账户，不使用真实凭据。
+- 默认构建使用空账户库，确认首页禁用离线选项并显示登录提示，CLI 的 `launch 26.4 --name Steve` 被 Core 拒绝。绑定玩家名到 A，再登录 B。移除 A 后确认原离线名锁定并提示重新登录 A，CLI 同样拒绝。移除 B 后重复空账户检查。
+- 项目负责人使用本项目的 Client ID 在微软官方页面完成授权。获批前检查 `login_with_xbox` 的 403 提示，获批后验证正版进入游戏、续期、显式绑定旧离线名和离线启动。保存截图前关闭设备代码对话框。检查设置、日志、事件和命令记录，不得包含设备代码或令牌。
+- 仅在 `_test.go` 使用模拟认证和内存凭据库构造已验证账户。所有发布和开发构建均执行相同的正版验证。
 
 游戏启动验收步骤如下。
 
@@ -133,4 +133,4 @@ main 上的模块：事件总线与任务管理器（共用一个 Clock）、下
 - **minego-cli**：`go run ./cmd/minego-cli [--data 目录] [--cache 目录] [--root 游戏目录] <命令>`，命令为
   `versions`、`java`、`install <版本>`、`launch <实例> [--name 离线名]`。结果输出到 stdout，进度与日志输出到 stderr；
   退出码 0 成功、1 失败或取消（`launch` 还要求游戏正常退出）、2 用法错误；Ctrl+C 取消任务，再按一次立即退出。
-  Core 从设置读取游戏目录和所选账户。`--root`、`--name` 会写入设置，指定 `--name` 时切换为离线身份并检查门槛。默认数据目录为 `os.UserConfigDir()/MineGo`，缓存目录为 `os.UserCacheDir()/MineGo`。
+  Core 从设置读取游戏目录和所选账户。`--root`、`--name` 会写入设置，指定 `--name` 时只选择已绑定的离线身份，由 Core 校验其所属账户。默认数据目录为 `os.UserConfigDir()/MineGo`，缓存目录为 `os.UserCacheDir()/MineGo`。

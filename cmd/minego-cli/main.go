@@ -11,7 +11,7 @@
 //	--data DIR    MineGo's data directory (default <user config dir>/MineGo)
 //	--cache DIR   MineGo's cache directory (default <user cache dir>/MineGo)
 //	--root DIR    game directory (.minecraft) to use, saved in the settings
-//	--name NAME   offline player name for launch, saved in the settings
+//	--name NAME   bound offline player name for launch, saved in the settings
 //
 // Results go to stdout; what Core reports while it works (task progress and
 // logs, the game's output) goes to stderr. The exit status is 0 on success,
@@ -59,7 +59,7 @@ Flags, before or after the command:
   --data DIR    MineGo's data directory (default <user config dir>/MineGo)
   --cache DIR   MineGo's cache directory (default <user cache dir>/MineGo)
   --root DIR    game directory (.minecraft) to use, saved in the settings
-  --name NAME   offline player name for launch, saved in the settings
+  --name NAME   bound offline player name for launch, saved in the settings
 
 Results go to stdout, progress and logs to stderr. Ctrl+C cancels.
 `

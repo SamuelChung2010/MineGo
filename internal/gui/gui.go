@@ -265,6 +265,9 @@ type Model struct {
 
 	// Task #52: home account mode, download left navigation, and loader install page state.
 	accountMode         *ui.Signal[int] // 0: Microsoft, 1: offline
+	offlineProfiles     *ui.Signal[[]account.Account]
+	bindOwner           *ui.Signal[string]
+	binding             *ui.Signal[bool]
 	profiles            *ui.Signal[[]account.Account]
 	selectedProfile     *ui.Signal[string]
 	loginOpen           *ui.Signal[bool]
@@ -357,6 +360,9 @@ func NewModel(api core.API) *Model {
 		settingsNoticeError: ui.NewSignal(false),
 
 		accountMode:         ui.NewSignal(0),
+		offlineProfiles:     ui.NewSignalFunc([]account.Account(nil), nil),
+		bindOwner:           ui.NewSignal(""),
+		binding:             ui.NewSignal(false),
 		profiles:            ui.NewSignalFunc([]account.Account(nil), nil),
 		selectedProfile:     ui.NewSignal(""),
 		loginOpen:           ui.NewSignal(false),

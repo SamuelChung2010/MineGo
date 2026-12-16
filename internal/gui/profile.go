@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/account"
@@ -18,7 +19,7 @@ func (m *Model) offlineProfile() {
 	// Keep the avatar centered and leave the same space below the name
 	// whether or not the pointer is over the tools. Focus alone never
 	// reveals them. The dialogs outlive the hover branch.
-	ui.Box().Style(s.Height(sp32 + sp12))
+	m.ownerControls()
 	ui.Column().Style(profileBodyStyle, pageMotion).OnHover(func(in bool) {
 		if !in {
 			hovered.Set(false)
@@ -105,7 +106,13 @@ func (m *Model) playerChoices(switching *ui.Signal[bool]) {
 	})
 	sel.Popup(func(panel ui.Element) {
 		panel.Style(selectPopupStyle, s.MinWidth(searchMinWidth))
-		for _, name := range m.recentPlayers() {
+		names := m.recentPlayers()
+		for _, a := range m.offlineProfiles.Peek() {
+			if !slices.Contains(names, a.Name) {
+				names = append(names, a.Name)
+			}
+		}
+		for _, name := range names {
 			sel.Item(name).Label(name).Style(selectItemStyle).Children(func() {
 				ui.Text(name).Style(s.SingleLine(true))
 			})
@@ -117,8 +124,7 @@ func (m *Model) playerChoices(switching *ui.Signal[bool]) {
 	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: sp4})
 }
 
-// Core identifies offline players by name. Only the active name follows
-// the normal settings save path, never a new list of accounts.
+// Switching the selected name never creates or replaces a binding.
 func (m *Model) switchOfflineDialog(open *ui.Signal[bool]) {
 	ui.Dialog(open, func(panel ui.Element) {
 		panel.Label("切换账号").Style(profileDialogStyle)

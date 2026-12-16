@@ -41,6 +41,10 @@ func (s *service) Accounts(ctx context.Context) ([]account.Account, error) {
 	return s.accounts.List(ctx)
 }
 
+func (s *service) BindOffline(ctx context.Context, name, owner string) error {
+	return s.accounts.BindOffline(ctx, name, owner)
+}
+
 func (s *service) LoginMicrosoft(show func(account.DeviceCode)) task.ID {
 	return s.tasks.Start("微软登录", func(h task.Handle) error {
 		h.SetStage("microsoft")
