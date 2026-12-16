@@ -205,12 +205,16 @@ func TestOfflineGate(t *testing.T) {
 	if err := m.Login(ctx, func(DeviceCode) {}); err != nil {
 		t.Fatal(err)
 	}
-	check(true)
+	check(false) // An old settings name alone is not a binding.
 	list, err := m.List(ctx)
 	if err != nil || len(list) != 2 || list[0].Verified || !list[1].Verified {
 		t.Fatal("verification state incorrect")
 	}
-	if err := m.Remove(ctx, list[1].ID); err != nil || len(secrets) != 0 {
+	if err := m.BindOffline(ctx, "Steve", list[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := m.Remove(ctx, list[1].ID); err != nil || secrets[m.key(list[1].ID)] != "" {
 		t.Fatal("failed to remove owner")
 	}
 	check(false)
@@ -226,14 +230,97 @@ func TestRefreshRevocationLocksOffline(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatal("missing profile")
 	}
+	if err := m.BindOffline(ctx, "Steve", list[0].ID); err != nil {
+		t.Fatal(err)
+	}
 	revoked, _, _ := loginFixture(t, tokenURL, 400, `{"error":"invalid_grant","error_description":"refresh-private"}`)
 	m.auth.http = revoked.auth.http
 	m.auth.now = func() time.Time { return list[0].ExpiresAt }
 	_, err = m.Player(ctx, list[0].ID, "Steve")
-	if !errors.Is(err, ErrInvalidRefresh) || len(secrets) != 0 || strings.Contains(err.Error(), "-private") {
+	if !errors.Is(err, ErrInvalidRefresh) || secrets[m.key(list[0].ID)] != "" || strings.Contains(err.Error(), "-private") {
 		t.Fatal("refresh failure retained or exposed a credential")
 	}
 	if _, err = m.Player(ctx, "", "Steve"); !errors.Is(err, ErrOwnershipRequired) {
 		t.Fatalf("offline after revocation: %v", err)
+	}
+}
+
+func TestOfflineBinding(t *testing.T) {
+	ctx := t.Context()
+	m, secrets, path := loginFixture(t, "", 0, "")
+	const name = "LocalPlayer"
+	if err := m.BindOffline(ctx, name, "missing"); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatalf("unverified owner: %v", err)
+	}
+	if err := m.Login(ctx, func(DeviceCode) {}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatal("missing owner")
+	}
+	a := list[0]
+	b := a
+	b.UUID = "00000000-0000-4000-8000-000000000002"
+	b.ID = "msa:" + b.UUID
+	b.Name = "Other"
+	b.AccessToken = "other-private"
+	if err := m.save(ctx, b, "other-refresh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.BindOffline(ctx, name, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.BindOffline(ctx, name, b.ID); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatalf("rebind: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("offline launch made a request") }))
+	defer srv.Close()
+	target, _ := url.Parse(srv.URL)
+	m.auth.http = &http.Client{Transport: redirectToTest{target}}
+	m.auth.now = func() time.Time { return a.ExpiresAt }
+	check := func(allowed bool) {
+		t.Helper()
+		p, err := m.Player(ctx, "", name)
+		if allowed {
+			if err != nil || p.Owner != a.ID || p.AccessToken != "" {
+				t.Fatalf("bound player: %v", err)
+			}
+		} else if !errors.Is(err, ErrOwnershipRequired) {
+			t.Fatalf("expected denial, got %v", err)
+		}
+	}
+	check(true)
+	key := m.key(a.ID)
+	raw := secrets[key]
+	for _, bad := range []string{"", "{", strings.Replace(raw, "true", "false", 1), secrets[m.key(b.ID)]} {
+		secrets[key] = bad
+		check(false)
+	}
+	secrets[key] = raw
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(data), `"owner": "`+a.ID+`"`, `"owner": "`+b.ID+`","verified":true`, 1)
+	if edited == string(data) {
+		t.Fatal("owner missing")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := m.store.Delete(ctx, "offline:"+OfflineUUID(name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.BindOffline(ctx, name, b.ID); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatalf("rebind after deleting public record: %v", err)
 	}
 }

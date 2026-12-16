@@ -152,7 +152,7 @@ func TestHomePage(t *testing.T) {
 
 	// Empty player name should show validation message instead of launching.
 	clearAndType(t, tt, "离线玩家名", "")
-	if err := tt.Click("启动游戏"); err != nil {
+	if err := tt.Click("绑定"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("请输入离线玩家名") {
@@ -168,6 +168,10 @@ func TestHomePage(t *testing.T) {
 	}
 	clearAndType(t, tt, "离线玩家名", "Alex")
 
+	if err := tt.Click("绑定"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "bound Alex", func() bool { return !launchDisabled(t, tt) })
 	if err := tt.Click("启动游戏"); err != nil {
 		t.Fatal(err)
 	}
@@ -551,6 +555,10 @@ func TestLaunchWaitsForSettingsSaveAndHandlesError(t *testing.T) {
 	})
 
 	clearAndType(t, tt, "离线玩家名", "Notch")
+	if err := tt.Click("绑定"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, tt, "bound Notch", func() bool { return !launchDisabled(t, tt) })
 	if err := tt.Click("启动游戏"); err != nil {
 		t.Fatal(err)
 	}

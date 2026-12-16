@@ -35,7 +35,7 @@ type Settings struct {
 	SelectedInstance string `json:"selectedInstance,omitempty"`
 	// MicrosoftID selects a saved Microsoft profile. Empty selects offline.
 	MicrosoftID string `json:"microsoftId,omitempty"`
-	// OfflineName is the player name of the default offline account.
+	// OfflineName selects a name. Only the account manager can bind it to an owner.
 	OfflineName string `json:"offlineName,omitempty"`
 }
 

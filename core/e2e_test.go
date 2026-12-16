@@ -930,13 +930,16 @@ func seedOwner(t *testing.T, e *e2e) {
 	if err := e.deps.Secrets.Set("fixture/"+a.ID, string(raw)); err != nil {
 		t.Fatal(err)
 	}
+	if err := e.s.BindOffline(t.Context(), e.player, a.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestLaunchAfterOwnerRemoval(t *testing.T) {
 	e := newE2E(t)
 	e.settings(t)
 	list, err := e.s.Accounts(t.Context())
-	if err != nil || len(list) != 1 || !list[0].Verified {
+	if err != nil || len(list) != 2 || !list[0].Verified {
 		t.Fatal("missing owner")
 	}
 	if err := e.s.RemoveAccount(t.Context(), list[0].ID); err != nil {
@@ -959,7 +962,7 @@ func TestMicrosoftLaunchDoesNotPublishSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := e.s.Accounts(t.Context())
-	if err != nil || len(list) != 1 {
+	if err != nil || len(list) != 2 {
 		t.Fatal("missing owner")
 	}
 	cfg.MicrosoftID = list[0].ID

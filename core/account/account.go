@@ -2,6 +2,8 @@
 // flow, Xbox Live, XSTS and Minecraft Services. Only a Java entitlement
 // plus a profile establishes ownership. The system SecretStore holds the
 // session and its verified profile. FileStore holds public metadata only.
+// Each offline identity has a protected owner binding. Offline launches
+// recheck that owner's local session without refreshing it.
 package account
 
 import (
@@ -28,6 +30,9 @@ type Account struct {
 	// UUID is the profile UUID with dashes; offline accounts use the
 	// offline UUID of Name (reuse checklist A4).
 	UUID string `json:"uuid"`
+	// Owner and OwnerName identify the Microsoft profile bound to an offline name.
+	Owner     string `json:"owner,omitempty"`
+	OwnerName string `json:"ownerName,omitempty"`
 	// XUID is the Xbox user ID of Microsoft accounts.
 	XUID string `json:"xuid,omitempty"`
 	// Verified is derived from the protected session, never from accounts.json.
@@ -46,7 +51,8 @@ type Store interface {
 }
 
 // SecretStore keeps secrets in the system's credential store (Windows
-// Credential Manager, macOS Keychain, Secret Service).
+// Credential Manager, macOS Keychain, Secret Service). For binding creation,
+// Get must distinguish missing entries ("", nil or ErrNotFound) from errors.
 type SecretStore interface {
 	Get(key string) (string, error)
 	Set(key, value string) error

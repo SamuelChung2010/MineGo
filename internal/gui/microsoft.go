@@ -2,6 +2,7 @@ package gui
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/event"
@@ -24,7 +25,7 @@ func (m *Model) profile() account.Account {
 
 func (m *Model) canLaunchProfile() bool {
 	if m.accountMode.Get() == 1 {
-		return account.OfflineAllowed(m.profiles.Get())
+		return m.offlineIdentity().Verified
 	}
 	return m.profile().Verified
 }
@@ -35,13 +36,23 @@ func (m *Model) applyAccounts(list []account.Account, err error) {
 		list = nil
 	}
 	first := m.profiles.Peek() == nil
+	var offline []account.Account
 	profiles := make([]account.Account, 0, len(list))
 	for _, a := range list {
 		if a.Kind == account.Microsoft {
 			profiles = append(profiles, a)
+		} else if a.Kind == account.Offline {
+			offline = append(offline, a)
 		}
 	}
 	m.profiles.Set(profiles)
+	m.offlineProfiles.Set(offline)
+	owners := availableOwners(profiles)
+	if len(owners) == 1 {
+		m.bindOwner.Set(owners[0].ID)
+	} else if !slices.ContainsFunc(owners, func(a account.Account) bool { return a.ID == m.bindOwner.Peek() }) {
+		m.bindOwner.Set("")
+	}
 	selected := m.selectedProfile.Peek()
 	if !slices.ContainsFunc(profiles, func(a account.Account) bool { return a.ID == selected }) {
 		selected = ""
@@ -52,7 +63,7 @@ func (m *Model) applyAccounts(list []account.Account, err error) {
 		}
 		m.selectedProfile.Set(selected)
 	}
-	if !account.OfflineAllowed(profiles) {
+	if len(owners) == 0 {
 		m.accountMode.Set(0)
 	} else if first && m.baseSettings.MicrosoftID == "" {
 		m.accountMode.Set(1)
@@ -109,7 +120,8 @@ func (m *Model) microsoftProfile() {
 			ui.Show(func() bool { return !m.profile().Verified }, func() { ui.Text("登录已失效，请重新登录").Style(captionStyle) })
 			button("移除账户").Disabled(m.removing).OnClick(m.removeProfile)
 		}, func() { ui.Icon(iconShield).Style(emptyIconStyle) })
-		ui.Show(func() bool { return !account.OfflineAllowed(m.profiles.Get()) }, func() {
+		ui.Show(func() bool { return len(availableOwners(m.profiles.Get())) == 0 }, func() {
+			ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() { ui.Text(m.ownerHint).Style(captionStyle) })
 			ui.Text(ownershipHint).Style(captionStyle, s.TextAlign(s.Center), s.Width(s.Fill))
 		})
 		primary("微软登录").Disabled(func() bool { return m.api == nil || m.removing.Get() }).OnClick(m.beginLogin)
@@ -197,4 +209,89 @@ func (m *Model) loginEvent(ev event.Event) {
 	m.loginTask = ""
 	m.device.Set(account.DeviceCode{})
 	m.loginOpen.Set(false)
+}
+
+// availableOwners supplies choices for creation only. A launch needs the
+// specific binding returned by Core, even if another profile is verified.
+func availableOwners(profiles []account.Account) []account.Account {
+	var owners []account.Account
+	for _, a := range profiles {
+		if a.Verified {
+			owners = append(owners, a)
+		}
+	}
+	return owners
+}
+
+func (m *Model) offlineIdentity() account.Account {
+	name := strings.TrimSpace(m.offlineName.Get())
+	for _, a := range m.offlineProfiles.Get() {
+		if a.Name == name {
+			return a
+		}
+	}
+	return account.Account{}
+}
+
+func (m *Model) ownerHint() string {
+	a := m.offlineIdentity()
+	if a.Verified {
+		return "所属微软账户：" + a.OwnerName
+	}
+	return "需重新登录 " + a.OwnerName + " 的微软账户"
+}
+
+func (m *Model) ownerControls() {
+	ui.Column().Style(s.Height(sp32+sp12), s.Align(s.Center)).Children(func() {
+		ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() {
+			ui.Text(m.ownerHint).Style(captionStyle)
+		}, func() {
+			ui.Row().Style(lineStyle).Children(func() {
+				sel := ui.SelectBase(m.bindOwner)
+				sel.Trigger.Label("所属微软账户").Style(buttonStyle).Children(func() {
+					ui.Text(func() string {
+						for _, a := range availableOwners(m.profiles.Get()) {
+							if a.ID == m.bindOwner.Get() {
+								return a.Name
+							}
+						}
+						return "选择账户"
+					})
+				})
+				sel.Popup(func(panel ui.Element) {
+					panel.Style(selectPopupStyle)
+					for _, a := range availableOwners(m.profiles.Peek()) {
+						sel.Item(a.ID).Label(a.Name).Style(selectItemStyle).Children(func() { ui.Text(a.Name) })
+					}
+				})
+				button("绑定").Disabled(func() bool { return m.binding.Get() || m.bindOwner.Get() == "" || m.api == nil }).OnClick(m.bindOffline)
+			})
+		})
+	})
+}
+
+func (m *Model) bindOffline() {
+	name := strings.TrimSpace(m.offlineName.Peek())
+	if name == "" {
+		m.launchNotice.Set("请输入离线玩家名后再启动")
+		return
+	}
+	if account.ValidateOfflineName(name) != nil {
+		m.launchNotice.Set("离线玩家名需为 3–16 个英文字母、数字或下划线")
+		return
+	}
+	owner := m.bindOwner.Peek()
+	ctx := m.baseContext()
+	m.binding.Set(true)
+	m.launchNotice.Set("")
+	go func() {
+		err := m.api.BindOffline(ctx, name, owner)
+		m.Post(func() {
+			m.binding.Set(false)
+			if err != nil {
+				m.launchNotice.Set("绑定失败：" + err.Error())
+			}
+			m.reloadAccounts(m.getPost())
+		})
+	}()
 }

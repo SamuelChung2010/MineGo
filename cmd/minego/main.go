@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/platform"
 	"github.com/SamuelChung2010/MineGo/internal/gui"
@@ -105,12 +107,23 @@ func openCore(configDir, cacheDir func() (string, error)) (core.API, string, fun
 	}
 	api, err := core.New(core.Deps{
 		Platform: platform.Current(), Paths: paths, Proxy: mygoadapter.SystemProxy, LauncherVersion: version.Launcher,
-		MicrosoftClientID: version.MicrosoftClientID, Secrets: mygoadapter.Secrets(),
+		MicrosoftClientID: version.MicrosoftClientID, Secrets: bindingStore{mygoadapter.Secrets()},
 	})
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("starting MineGo Core: %w", err)
 	}
 	return api, filepath.Join(paths.Data, ".minecraft"), func() {}, nil
+}
+
+// Only a confirmed missing key permits creating a new binding.
+type bindingStore struct{ account.SecretStore }
+
+func (s bindingStore) Get(key string) (string, error) {
+	value, err := s.SecretStore.Get(key)
+	if errors.Is(err, mygo.ErrSecretNotFound) {
+		return "", account.ErrNotFound
+	}
+	return value, err
 }
 
 // showError shows why the launcher cannot start, until the window closes.
