@@ -152,7 +152,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		return err
 	}
 	for _, a := range list {
-		if a.ID != id {
+		if a.ID != id || a.Kind != Microsoft {
 			continue
 		}
 		if validProfileKey(a) && (m.secrets == nil || m.secrets.Delete(m.key(id)) != nil) {

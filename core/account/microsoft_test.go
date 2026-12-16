@@ -440,3 +440,56 @@ func TestDevicePollStopsAtExplicitFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoveOfflineRequiresOriginalOwner(t *testing.T) {
+	ctx := t.Context()
+	m, secrets, _ := loginFixture(t, "", 0, "")
+	owner, err := m.LoginID(ctx, func(DeviceCode) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const uuid = "00000000-0000-4000-8000-000000000002"
+	other := Account{ID: "msa:" + uuid, UUID: uuid, Kind: Microsoft, Name: "Other", Verified: true, AccessToken: "other-private"}
+	if err := m.save(ctx, other, "refresh-private"); err != nil {
+		t.Fatal(err)
+	}
+	const name = "Steve"
+	id := "offline:" + OfflineUUID(name)
+	if err := m.BindOffline(ctx, name, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove(ctx, id); !errors.Is(err, ErrNotFound) {
+		t.Fatal("generic remove bypassed ownership")
+	}
+	if err := m.RemoveOffline(ctx, name, other.ID); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatal("another owner removed the name")
+	}
+	if err := m.Remove(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveOffline(ctx, name, owner); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatal("signed-out owner removed name")
+	}
+	if secrets[m.key(id)] != owner {
+		t.Fatal("binding lost")
+	}
+	if err := m.Login(ctx, func(DeviceCode) {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveOffline(ctx, name, owner); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 2 || secrets[m.key(id)] != "" {
+		t.Fatal("incomplete removal")
+	}
+	if err := m.BindOffline(ctx, name, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveOffline(ctx, name, owner); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatal("stale removal succeeded")
+	}
+	if a, err := m.Player(ctx, "", name); err != nil || a.Owner != other.ID {
+		t.Fatal("rebinding failed")
+	}
+}

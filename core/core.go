@@ -71,9 +71,11 @@ type API interface {
 	Accounts(context.Context) ([]account.Account, error)
 	// BindOffline links a name to a verified Microsoft profile. Existing owners cannot be replaced.
 	BindOffline(ctx context.Context, name, owner string) error
+	// RemoveOffline releases a binding while its original owner is verified.
+	RemoveOffline(ctx context.Context, name, owner string) error
 	// LoginMicrosoft starts a cancellable task. Only show receives the user code.
 	LoginMicrosoft(show func(account.DeviceCode)) task.ID
-	// RemoveAccount deletes the local credentials and profile.
+	// RemoveAccount removes a Microsoft profile and its local credentials.
 	RemoveAccount(context.Context, string) error
 
 	// Launch starts an instance: ensure Java, verify files, start the game.

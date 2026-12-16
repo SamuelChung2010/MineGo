@@ -110,6 +110,41 @@ func (m *Manager) BindOffline(ctx context.Context, name, owner string) error {
 	return m.store.Save(ctx, a)
 }
 
+// RemoveOffline releases a name only if the displayed owner still matches
+// the protected binding and has a verified local session.
+func (m *Manager) RemoveOffline(ctx context.Context, name, owner string) error {
+	expected, err := newOffline(name)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, err := m.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range list {
+		if a.Kind != Offline || a.ID != expected.ID || a.Name != name {
+			continue
+		}
+		if a.Owner != owner || !m.bound(a) {
+			return ErrOwnershipRequired
+		}
+		if _, ok := m.owner(list, owner); !ok {
+			return fmt.Errorf("请先重新登录该玩家名所属的微软账户：%w", ErrOwnershipRequired)
+		}
+		// Keep the protected reservation until the public deletion succeeds.
+		if err := m.store.Delete(ctx, expected.ID); err != nil {
+			return err
+		}
+		if m.secrets.Delete(m.key(expected.ID)) != nil {
+			return errors.Join(ErrCredentials, m.store.Save(context.WithoutCancel(ctx), a))
+		}
+		return nil
+	}
+	return ErrNotFound
+}
+
 func (m *Manager) owner(list []Account, id string) (Account, bool) {
 	for _, a := range list {
 		if a.ID == id && a.Kind == Microsoft {
