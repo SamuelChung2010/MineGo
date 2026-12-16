@@ -107,6 +107,10 @@ func (m *Model) settingsPage() {
 		})
 		ui.Text("游戏文件下载源：BMCLAPI（bangbang93，bmclapidoc.bangbang93.com），失败时自动使用官方源").Style(captionStyle)
 	})
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Text("关于 MineGo Launcher").Style(cardTitleStyle)
+		ui.Text("MineGo Launcher 不是 Minecraft 官方产品，未经 Mojang 或 Microsoft 批准，也与其无关。NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.").Style(captionStyle)
+	})
 }
 
 func settingRow(title, description string, control func()) {

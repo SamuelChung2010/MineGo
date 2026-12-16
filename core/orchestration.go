@@ -37,6 +37,21 @@ func (s *service) Install(versionID string) task.ID {
 	})
 }
 
+func (s *service) Accounts(ctx context.Context) ([]account.Account, error) {
+	return s.accounts.List(ctx)
+}
+
+func (s *service) LoginMicrosoft(show func(account.DeviceCode)) task.ID {
+	return s.tasks.Start("微软登录", func(h task.Handle) error {
+		h.SetStage("microsoft")
+		return s.accounts.Login(h.Context(), show)
+	})
+}
+
+func (s *service) RemoveAccount(ctx context.Context, id string) error {
+	return s.accounts.Remove(ctx, id)
+}
+
 func (s *service) Launch(id string) task.ID {
 	return s.tasks.Start("启动 "+id, func(h task.Handle) error {
 		ctx := h.Context()
@@ -51,9 +66,8 @@ func (s *service) Launch(id string) task.ID {
 		} else if err != nil {
 			return fmt.Errorf("core: load instance %q: %w", id, err)
 		}
-		player, err := account.NewOffline(cfg.OfflineName)
-		if err != nil {
-			return fmt.Errorf("core: offline player: %w", err)
+		if _, err := s.accounts.Player(ctx, cfg.MicrosoftID, cfg.OfflineName); err != nil {
+			return err
 		}
 		dir, err := instance.GameDir(cfg.GameRoot, in)
 		if err != nil {
@@ -70,6 +84,11 @@ func (s *service) Launch(id string) task.ID {
 		game, err := s.prepare(h, cfg.GameRoot, in.VersionID, path)
 		if err != nil {
 			return fmt.Errorf("core: prepare instance %q: %w", id, err)
+		}
+		// Preparation can take minutes. Recheck removal and expiry right before launch.
+		player, err := s.accounts.Player(ctx, cfg.MicrosoftID, cfg.OfflineName)
+		if err != nil {
+			return err
 		}
 		h.SetStage("launch")
 		cmd, err := s.commands.Build(game.version, game.platform, launch.Options{

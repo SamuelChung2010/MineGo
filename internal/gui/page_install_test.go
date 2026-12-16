@@ -398,7 +398,7 @@ func (s *staleLoaderAPI) LoaderVersions(ctx context.Context, loader modloader.Ki
 	return s.API.LoaderVersions(ctx, loader, gameVersion)
 }
 
-func TestHomePageAccountModeToggleAndMicrosoftPlaceholder(t *testing.T) {
+func TestHomePageAccountModeToggleAndMicrosoftProfile(t *testing.T) {
 	_, _, tt := newWiredTestHarness(t, fakecore.Options{})
 
 	// Default mode is Offline: avatar + player name input + enabled launch button.
@@ -412,19 +412,12 @@ func TestHomePageAccountModeToggleAndMicrosoftPlaceholder(t *testing.T) {
 		t.Errorf("launch button should be enabled in offline mode")
 	}
 
-	// Switch to Microsoft mode: placeholder button is disabled and launch is disabled.
+	// The fixture owner also enables an online launch.
 	if err := tt.Click("正版"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("微软登录即将推出") {
-		t.Fatalf("Microsoft placeholder text missing: %q", tt.Texts())
-	}
-	a, ok := tt.AccessByRole(ui.RoleButton, "微软登录即将推出")
-	if !ok || !a.Disabled {
-		t.Errorf("expected disabled 微软登录即将推出 button, got ok=%v info=%+v", ok, a)
-	}
-	if !launchDisabled(t, tt) {
-		t.Errorf("launch button should be disabled in Microsoft placeholder mode")
+	if !tt.HasText("Alex") || !tt.HasText("微软登录") || launchDisabled(t, tt) {
+		t.Fatalf("missing verified profile: %q", tt.Texts())
 	}
 	if _, ok := tt.Find("离线玩家名"); ok {
 		t.Errorf("offline name input should be hidden in Microsoft mode")

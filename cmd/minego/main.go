@@ -110,7 +110,10 @@ func openCore(fake bool, configDir, cacheDir func() (string, error)) (core.API, 
 			return nil, "", nil, fmt.Errorf("finding MineGo's directories: %w", err)
 		}
 	}
-	api, err := core.New(core.Deps{Platform: platform.Current(), Paths: paths, Proxy: mygoadapter.SystemProxy, LauncherVersion: version.Launcher})
+	api, err := core.New(core.Deps{
+		Platform: platform.Current(), Paths: paths, Proxy: mygoadapter.SystemProxy, LauncherVersion: version.Launcher,
+		MicrosoftClientID: version.MicrosoftClientID, Secrets: mygoadapter.Secrets(),
+	})
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("starting MineGo Core: %w", err)
 	}

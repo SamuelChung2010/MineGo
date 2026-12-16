@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/java"
 	"github.com/SamuelChung2010/MineGo/core/meta"
@@ -362,13 +363,17 @@ func TestRootAndNameSaveToRealCoreSettings(t *testing.T) {
 	c := newCLI(t, offlineCore)
 	root := filepath.Join(t.TempDir(), ".minecraft")
 
-	// The injected transport refuses the manifest request after the CLI saves both choices.
+	// Only a development build should reach the injected transport.
 	code := c.run(t.Context(), []string{"launch", "e2e", "--root", root, "--name", "Steve"})
 	if code != exitFailed {
 		t.Fatalf("status %d, stderr:\n%s", code, c.err.String())
 	}
-	if !strings.Contains(c.err.String(), "tests have no network") {
-		t.Fatalf("stderr = %q, want manifest request failure after saving settings", c.err.String())
+	want := account.ErrOwnershipRequired.Error()
+	if account.OfflineAllowed(nil) {
+		want = "tests have no network"
+	}
+	if !strings.Contains(c.err.String(), want) {
+		t.Fatalf("stderr = %q, want %q after saving settings", c.err.String(), want)
 	}
 
 	dataDir := filepath.Join(c.dir, "config", "MineGo")

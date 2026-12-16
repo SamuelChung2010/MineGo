@@ -1,0 +1,53 @@
+package mygoadapter
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo"
+)
+
+type testBackend struct {
+	entries map[string][]byte
+	failAt  int
+}
+
+func (b *testBackend) Get(key string) ([]byte, error) {
+	if v, ok := b.entries[key]; ok {
+		return v, nil
+	}
+	return nil, mygo.ErrSecretNotFound
+}
+func (b *testBackend) Set(key string, v []byte) error {
+	if len(v) > mygo.MaxSecretSize || len(b.entries) == b.failAt {
+		return errors.New("set failed")
+	}
+	b.entries[key] = v
+	return nil
+}
+func (b *testBackend) Delete(key string) error { delete(b.entries, key); return nil }
+
+func TestSecretChunks(t *testing.T) {
+	b := &testBackend{entries: map[string][]byte{}, failAt: -1}
+	s := secretStore{b}
+	value := strings.Repeat("opaque", 1500)
+	if err := s.Set("profile", value); err != nil {
+		t.Fatal(err)
+	}
+	n := len(b.entries)
+	b.failAt = n + 1
+	if err := s.Set("profile", value+"new"); err == nil || len(b.entries) != n {
+		t.Fatal("partial write leaked a chunk")
+	}
+	if got, err := s.Get("profile"); err != nil || got != value {
+		t.Fatal("failed update lost previous session")
+	}
+	b.failAt = -1
+	if err := s.Set("profile", "replacement"); err != nil || len(b.entries) != 2 {
+		t.Fatal("stale chunks")
+	}
+	if err := s.Delete("profile"); err != nil || len(b.entries) != 0 {
+		t.Fatal("incomplete removal")
+	}
+}

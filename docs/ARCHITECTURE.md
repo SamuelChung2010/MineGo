@@ -54,7 +54,7 @@ cmd/minego-cli（无界面命令行，供集成测试与实机验收）      too
 | `core/install` | 安装：计划→差异→下载→后处理（natives、旧版资源、标记） | A6、B4、B5、C5、C10 | 契约已定义 |
 | `core/java` | Java 发现、提供者链（Mojang→Temurin）、选择 | B10、B11、C3 | 契约已定义 |
 | `core/launch` | 纯函数命令构建、进程管理、日志流、脱敏 | A3、A4、A16、B14、C6 | 契约已定义 |
-| `core/account` | 账户（Alpha：离线），凭据存储接口 | A4、A17、B9、C4 | 契约已定义 |
+| `core/account` | 微软设备代码登录、Java 版所有权验证、受限离线账户与凭据存储 | A4、B9、C4 | 见 §5.5 |
 | `core/instance` | 实例（版本隔离、每实例设置）、launcher_profiles.json 兼容 | A9、C11 | 契约已定义 |
 | `core/settings` | 全局设置与存储 | 新写 | 契约已定义 |
 | `core/modloader` | 加载器种类与版本、`Provider`（列出版本、产出安装计划） | A10、A11、B6、B7、B8 | 契约已定义（#49）；Fabric/Quilt 由 #13、Forge/NeoForge 由 #50 实现 |
@@ -116,6 +116,13 @@ GUI 与 CLI 只用 `core.API`：订阅事件、查询任务、取消、列版本
 返回 `core.ErrNotImplemented`，开始工作的方法则让任务以 `core.not-implemented` 失败；界面任务（#52、#53）先用
 `internal/gui/fakecore` 的演示数据开发。图片同样经 Core 获取并缓存在 `Paths.Cache`，前端不直接联网。
 
+### 5.5 账户与启动验证（`core/account`）
+
+- `core.Deps` 注入应用的公开 Client ID 和 `SecretStore`。GUI 使用 `LoginMicrosoft` 发起可取消任务，用户代码只交给对话框回调。微软 OAuth 设备代码流程请求 `XboxLive.signin offline_access`，依次进行 Xbox Live、XSTS 和 Minecraft 服务认证，不经下载镜像。
+- `account.Manager` 仅在 Java 版权益和游戏档案都有效后保存会话。MyGo 适配器将会话分段存入系统凭据库，最后写入分段索引。`accounts.json` 只含公开资料，修改文件无法设置有效的 `Verified`。设置只记录所选账户 ID 和离线名，不含令牌。
+- `Accounts` 列出本机身份，`RemoveAccount` 删除凭据和本地档案。GUI 与 CLI 共用 `Launch`，在准备游戏前和创建命令前检查身份。微软访问令牌即将过期时通过刷新令牌重新认证、检查权益与档案。离线身份要求本机至少有一个已验证的微软账户，删除最后一个后失效。
+- 访问令牌只传给实际游戏进程，命令记录和游戏输出先脱敏。登录错误按 HTTP 状态、OAuth 错误和 XErr 分类，任务事件不转发服务器响应正文。
+
 ## 6. 线程模型与 MyGo 集成
 
 已核对的 MyGo 事实（beta.7 核对，beta.8 复核，引用的行号不变）：
@@ -137,7 +144,7 @@ GUI 与 CLI 只用 `core.API`：订阅事件、查询任务、取消、列版本
 |---|---|---|
 | `transfer` | 剪贴板与拖放的数据模型（`transfer/data.go:1-3`、`docs/data-transfer.md`），**不是下载引擎** | 不用于下载；下载引擎在 `core/download` 自研（审计 C1 的结构性问题本来也要求重写） |
 | `netproxy` | 按系统设置解析代理：先环境变量，再 WinHTTP/CFNetwork/GIO（含 PAC、WPAD），结果缓存 5 秒（`netproxy/netproxy.go:1-35`）；只依赖标准库与 purego | **采用**：通过 `internal/mygoadapter.SystemProxy` 注入 `core.Deps.Proxy`，Core 不导入 MyGo；直接修复 T09“不走代理” |
-| `mygo.Secrets` | 系统凭据库读写（`secrets.go`） | 微软登录任务中评估，作为 `account.SecretStore` 的实现 |
+| `mygo.Secrets` | 系统凭据库读写（`secrets.go`） | 已接入 `account.SecretStore`，GUI 和 CLI 共用同一服务名 |
 | 单实例、托盘、自动更新、安装包 | `single_instance.go`、`updater.go`、`mygo build` | Alpha 只用 `mygo build` 出安装包；其余在 Alpha 后按需接入 |
 
 ## 8. 平台抽象

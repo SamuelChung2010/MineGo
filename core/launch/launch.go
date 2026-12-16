@@ -55,6 +55,8 @@ type Options struct {
 
 // Command is a process to start.
 type Command struct {
+	// Also redact opaque tokens in legacy session arguments and game output.
+	accessToken string
 	// Path is the Java executable (javaw.exe on Windows).
 	Path string
 	Args []string

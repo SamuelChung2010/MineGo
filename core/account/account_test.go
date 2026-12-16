@@ -59,16 +59,16 @@ func TestValidateOfflineName(t *testing.T) {
 }
 
 func TestNewOffline(t *testing.T) {
-	a, err := NewOffline("Steve")
+	a, err := newOffline("Steve")
 	if err != nil {
 		t.Fatalf("NewOffline: %v", err)
 	}
 	const wantUUID = "5627dd98-e6be-3c21-b8a8-e92344183641"
 	if a.Kind != Offline || a.Name != "Steve" || a.UUID != wantUUID || a.ID != "offline:"+wantUUID || a.AccessToken != "" {
-		t.Fatalf("NewOffline(\"Steve\") = %+v", a)
+		t.Fatalf("newOffline(\"Steve\") = %+v", a)
 	}
-	if _, err := NewOffline("no"); !errors.Is(err, ErrInvalidName) {
-		t.Errorf("NewOffline(\"no\") err = %v, want ErrInvalidName", err)
+	if _, err := newOffline("no"); !errors.Is(err, ErrInvalidName) {
+		t.Errorf("newOffline(\"no\") err = %v, want ErrInvalidName", err)
 	}
 }
 
@@ -99,7 +99,7 @@ func TestFileStoreSaveListDeleteRoundTrip(t *testing.T) {
 		t.Errorf("directory %s should not be created before Save", dir)
 	}
 
-	steve, err := NewOffline("Steve")
+	steve, err := newOffline("Steve")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestFileStoreNeverWritesAccessToken(t *testing.T) {
 	fakeToken1 := "test-offline-token-should-never-touch-disk" // devflow:allow-secret
 	fakeToken2 := "test-msa-token-should-never-touch-disk"     // devflow:allow-secret
 
-	offlineAcc, err := NewOffline("Steve")
+	offlineAcc, err := newOffline("Steve")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +418,7 @@ func TestMultipleFileStoresConcurrentSavePreservesAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	steve, err := NewOffline("Steve")
+	steve, err := newOffline("Steve")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func TestMultipleFileStoresConcurrentSavePreservesAll(t *testing.T) {
 				errs <- err
 				return
 			}
-			acc, err := NewOffline(fmt.Sprintf("Player_%02d", id))
+			acc, err := newOffline(fmt.Sprintf("Player_%02d", id))
 			if err != nil {
 				errs <- err
 				return
@@ -487,7 +487,7 @@ func TestFileStoreListFromReadOnlyDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	steve, err := NewOffline("Steve")
+	steve, err := newOffline("Steve")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,11 +537,11 @@ func TestFileStoreQueuedSaveRespectsCancellation(t *testing.T) {
 	}
 	ctx := t.Context()
 
-	first, err := NewOffline("Steve")
+	first, err := newOffline("Steve")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := NewOffline("Alex")
+	second, err := newOffline("Alex")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
@@ -49,6 +50,8 @@ type Options struct {
 	// by default a finished install adds "inst-<version>".
 	NoInstanceOnInstall bool
 
+	// InitialAccounts defaults to one verified profile. Supply an empty slice to test the gate.
+	InitialAccounts  []account.Account
 	InitialSettings  *settings.Settings
 	InitialVersions  *core.VersionList
 	InitialInstances []instance.Instance
@@ -162,6 +165,7 @@ func (s *trackedSub) Close() {
 
 // FakeCore is a thread-safe in-memory double for core.API.
 type FakeCore struct {
+	accounts     []account.Account
 	mu           sync.Mutex
 	opts         Options
 	closed       bool
@@ -190,6 +194,9 @@ func New(opts Options) *FakeCore {
 		opts.StepInterval = 250 * time.Millisecond
 	}
 
+	if opts.InitialAccounts == nil {
+		opts.InitialAccounts = []account.Account{{ID: "msa:demo", Name: "Alex", Kind: account.Microsoft, Verified: true}}
+	}
 	st := defaultSettings()
 	if opts.InitialSettings != nil {
 		st = *opts.InitialSettings
@@ -238,11 +245,11 @@ func New(opts Options) *FakeCore {
 	opts.FailSources = slices.Clone(opts.FailSources)
 
 	return &FakeCore{
-		opts:         opts,
-		bus:          event.NewBus(event.BusOptions{Clock: opts.Clock}),
-		subs:         make(map[*trackedSub]struct{}),
-		taskIndex:    make(map[task.ID]*simTask),
-		settings:     st,
+		opts:      opts,
+		bus:       event.NewBus(event.BusOptions{Clock: opts.Clock}),
+		subs:      make(map[*trackedSub]struct{}),
+		taskIndex: make(map[task.ID]*simTask),
+		settings:  st, accounts: slices.Clone(opts.InitialAccounts),
 		versions:     vl,
 		instances:    insts,
 		javas:        javas,
@@ -462,6 +469,27 @@ func (f *FakeCore) Install(versionID string) task.ID {
 		go f.runAuto(st)
 	}
 	return id
+}
+
+// Accounts returns the simulated profiles.
+func (f *FakeCore) Accounts(ctx context.Context) ([]account.Account, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.accounts), ctx.Err()
+}
+
+// RemoveAccount forgets a simulated profile.
+func (f *FakeCore) RemoveAccount(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accounts = slices.DeleteFunc(f.accounts, func(a account.Account) bool { return a.ID == id })
+	return ctx.Err()
+}
+
+// LoginMicrosoft simulates a pending application registration.
+func (f *FakeCore) LoginMicrosoft(show func(account.DeviceCode)) task.ID {
+	show(account.DeviceCode{Code: "TEST-ONLY", URL: "https://microsoft.com/link"})
+	return f.startScript("login", "微软登录", failScript("account.unauthorized", account.ErrAppNotAuthorized.Error()))
 }
 
 // Launch starts a simulated game launch task for instanceID.

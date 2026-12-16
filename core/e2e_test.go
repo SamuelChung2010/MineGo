@@ -15,7 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/download"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/install"
@@ -74,6 +76,7 @@ func newE2E(t *testing.T) *e2e {
 		why:    make(map[string]string),
 	}
 	e.deps = Deps{
+		MicrosoftClientID: "fixture", Secrets: fixtureSecrets{},
 		Platform: e.plat,
 		Paths:    Paths{Data: filepath.Join(dir, "data"), Cache: filepath.Join(dir, "cache")},
 		HTTP:     e.w.client,
@@ -85,6 +88,7 @@ func newE2E(t *testing.T) *e2e {
 		t.Fatal(err)
 	}
 	e.s = s
+	seedOwner(t, e)
 	e.rec = record(t, s)
 	return e
 }
@@ -899,4 +903,139 @@ func TestIntegrationBMCLAPIMirrorAndFallback(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The default build must satisfy the real ownership check, even with fake Java.
+type fixtureSecrets map[string]string
+
+func (s fixtureSecrets) Get(k string) (string, error) { return s[k], nil }
+func (s fixtureSecrets) Set(k, v string) error        { s[k] = v; return nil }
+func (s fixtureSecrets) Delete(k string) error        { delete(s, k); return nil }
+
+func seedOwner(t *testing.T, e *e2e) {
+	t.Helper()
+	const uuid = "00000000-0000-4000-8000-000000000001"
+	a := account.Account{Kind: account.Microsoft, ID: "msa:" + uuid, UUID: uuid, Name: "Alex", Verified: true, ExpiresAt: time.Now().Add(time.Hour)}
+	st, err := account.NewFileStore(filepath.Join(e.deps.Paths.Data, accountsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"Profile": a, "Refresh": "fixture-private-refresh", "Access": "fixture-private-access"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.deps.Secrets.Set("fixture/"+a.ID, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLaunchAfterOwnerRemoval(t *testing.T) {
+	e := newE2E(t)
+	e.settings(t)
+	list, err := e.s.Accounts(t.Context())
+	if err != nil || len(list) != 1 || !list[0].Verified {
+		t.Fatal("missing owner")
+	}
+	if err := e.s.RemoveAccount(t.Context(), list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if account.OfflineAllowed(nil) {
+		return
+	}
+	id := e.s.Launch(e.w.release.ID)
+	if err := e.s.tasks.Wait(t.Context(), id); !errors.Is(err, account.ErrOwnershipRequired) {
+		t.Fatalf("launch: %v", err)
+	}
+	if e.w.requestsTotal() != 0 {
+		t.Fatal("download began before ownership check")
+	}
+}
+
+func TestMicrosoftLaunchDoesNotPublishSecrets(t *testing.T) {
+	e := newE2E(t)
+	e.settings(t)
+	cfg, err := e.s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := e.s.Accounts(t.Context())
+	if err != nil || len(list) != 1 {
+		t.Fatal("missing owner")
+	}
+	cfg.MicrosoftID = list[0].ID
+	if err := e.s.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	id := e.s.Launch(e.w.release.ID)
+	if err := e.s.tasks.Wait(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	events := e.rec.waitFor(t, "game exit", func(ev event.Event) bool { return ev.Kind == event.GameExited })
+	logs, err := json.Marshal([]any{events, e.s.Tasks(), list})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{settingsFile, accountsFile} {
+		data, err := os.ReadFile(filepath.Join(e.deps.Paths.Data, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs = append(logs, data...)
+	}
+	if bytes.Contains(logs, []byte("fixture-private")) {
+		t.Fatal("credential in events, game logs, tasks, settings or accounts")
+	}
+}
+
+// Simulate the entire pre-approval flow, including a server echoing secrets
+// in its diagnostic body. Only the device callback may see the user code.
+type registrationTransport struct{}
+
+func (registrationTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	status := http.StatusOK
+	var body string
+	switch r.URL.Path {
+	case "/consumers/oauth2/v2.0/devicecode":
+		body = `{"user_code":"SHOW-ONLY","device_code":"private-poll","verification_uri":"https://microsoft.com/link","expires_in":900,"interval":1}`
+	case "/consumers/oauth2/v2.0/token":
+		body = `{"access_token":"private-ms","refresh_token":"private-refresh"}`
+	case "/user/authenticate":
+		body = `{"Token":"private-xbl"}`
+	case "/xsts/authorize":
+		body = `{"Token":"private-xsts","DisplayClaims":{"xui":[{"uhs":"42"}]}}`
+	case "/authentication/login_with_xbox":
+		status = http.StatusForbidden
+		body = `{"errorMessage":"Invalid app registration private-ms private-refresh private-xbl private-xsts"}`
+	default:
+		return nil, errors.New("unexpected login request")
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+}
+
+func TestIntegrationRegistrationDenialRedactsEvents(t *testing.T) {
+	deps := testDeps(t)
+	deps.MicrosoftClientID = "test-app"
+	secrets := fixtureSecrets{}
+	deps.Secrets = secrets
+	deps.HTTP = &http.Client{Transport: registrationTransport{}}
+	svc, err := newService(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := record(t, svc)
+	var shown account.DeviceCode
+	id := svc.LoginMicrosoft(func(code account.DeviceCode) { shown = code })
+	if err := svc.tasks.Wait(t.Context(), id); !errors.Is(err, account.ErrAppNotAuthorized) {
+		t.Fatalf("login: %v", err)
+	}
+	if shown.Code != "SHOW-ONLY" || len(secrets) != 0 {
+		t.Fatal("device code missing or denied credentials retained")
+	}
+	raw, err := json.Marshal([]any{rec.waitEnd(t, id), svc.Tasks()})
+	if err != nil || bytes.Contains(raw, []byte("private-")) || bytes.Contains(raw, []byte("SHOW-ONLY")) || !bytes.Contains(raw, []byte("应用尚未获得 Minecraft API 授权")) {
+		t.Fatal("unsafe or missing task error")
+	}
 }

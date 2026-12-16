@@ -24,6 +24,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/content"
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/instance"
@@ -62,6 +63,13 @@ type API interface {
 	// InstallGame starts installing a game version with an optional mod
 	// loader, then makes sure an instance of it exists (see InstallRequest).
 	InstallGame(req InstallRequest) task.ID
+	// Accounts lists local identities without returning any secret.
+	Accounts(context.Context) ([]account.Account, error)
+	// LoginMicrosoft starts a cancellable task. Only show receives the user code.
+	LoginMicrosoft(show func(account.DeviceCode)) task.ID
+	// RemoveAccount deletes the local credentials and profile.
+	RemoveAccount(context.Context, string) error
+
 	// Launch starts an instance: ensure Java, verify files, start the game.
 	Launch(instanceID string) task.ID
 
@@ -189,6 +197,10 @@ type Paths struct {
 
 // Deps are Core's injected dependencies.
 type Deps struct {
+	// MicrosoftClientID identifies the launcher's public OAuth application.
+	MicrosoftClientID string
+	// Secrets stores verified sessions in the OS credential store.
+	Secrets  account.SecretStore
 	Platform platform.Platform
 	Paths    Paths
 	// HTTP, when nil, is built from the settings' netx.Config and Proxy.

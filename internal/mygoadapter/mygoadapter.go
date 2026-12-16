@@ -11,8 +11,7 @@
 //   - transfer: not applicable. It is the clipboard and drag-and-drop data
 //     model (MyGo docs/data-transfer.md), not a download engine; Core's
 //     download engine stays in core/download.
-//   - secrets (mygo.Secrets…): candidate for account.SecretStore when
-//     Microsoft login lands; evaluate in that task.
+//   - secrets: shared OS credential store for Microsoft sessions.
 package mygoadapter
 
 import (
