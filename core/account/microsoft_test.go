@@ -182,3 +182,36 @@ func TestCancelPolling(t *testing.T) {
 		t.Fatalf("cancel: %v", err)
 	}
 }
+
+func TestOfflineGate(t *testing.T) {
+	m, secrets, path := loginFixture(t, "", 0, "")
+	ctx := t.Context()
+	check := func(verified bool) {
+		t.Helper()
+		player, err := m.Player(ctx, "", "Steve")
+		if verified || developmentOffline {
+			if err != nil || player.Kind != Offline {
+				t.Fatalf("offline launch: %v", err)
+			}
+		} else if !errors.Is(err, ErrOwnershipRequired) {
+			t.Fatalf("expected ownership error, got %v", err)
+		}
+	}
+	check(false)
+	if err := os.WriteFile(path, []byte(`{"schema":1,"accounts":[{"kind":"microsoft","id":"msa:00000000-0000-4000-8000-000000000001","uuid":"00000000-0000-4000-8000-000000000001","name":"Fake","verified":true}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := m.Login(ctx, func(DeviceCode) {}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 2 || list[0].Verified || !list[1].Verified {
+		t.Fatal("verification state incorrect")
+	}
+	if err := m.Remove(ctx, list[1].ID); err != nil || len(secrets) != 0 {
+		t.Fatal("failed to remove owner")
+	}
+	check(false)
+}

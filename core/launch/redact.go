@@ -115,7 +115,7 @@ func RedactCommand(cmd *Command) string {
 	for _, a := range RedactArgs(cmd.Args) {
 		parts = append(parts, quoteCommandArg(a))
 	}
-	return strings.Join(parts, " ")
+	return Redact(strings.Join(parts, " "), cmd.accessToken)
 }
 
 // lineRedactor applies precompiled per-process secret replacement and pattern
@@ -341,6 +341,9 @@ func extractSecrets(cmd *Command) []string {
 		return nil
 	}
 	var secrets []string
+	if !isPlaceholderSecret(cmd.accessToken) {
+		secrets = append(secrets, cmd.accessToken)
+	}
 	for i := 0; i < len(cmd.Args); i++ {
 		arg := cmd.Args[i]
 		if isSensitiveFlag(arg) {

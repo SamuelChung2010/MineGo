@@ -33,6 +33,8 @@ type Settings struct {
 	Theme string `json:"theme,omitempty"`
 	// SelectedInstance is the instance the launch button starts.
 	SelectedInstance string `json:"selectedInstance,omitempty"`
+	// MicrosoftID selects a saved Microsoft profile. Empty selects offline.
+	MicrosoftID string `json:"microsoftId,omitempty"`
 	// OfflineName is the player name of the default offline account.
 	OfflineName string `json:"offlineName,omitempty"`
 }

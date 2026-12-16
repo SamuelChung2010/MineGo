@@ -1,6 +1,7 @@
 package account
 
 import (
+	"context"
 	"crypto/md5"
 	"errors"
 	"fmt"
@@ -52,9 +53,9 @@ func OfflineUUID(name string) string {
 		sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
-// NewOffline validates name and builds an offline Account with its official
+// newOffline validates name and builds an offline Account with its official
 // offline UUID and a deterministic stable ID ("offline:" + uuid).
-func NewOffline(name string) (Account, error) {
+func newOffline(name string) (Account, error) {
 	if err := ValidateOfflineName(name); err != nil {
 		return Account{}, err
 	}
@@ -65,4 +66,42 @@ func NewOffline(name string) (Account, error) {
 		Name: name,
 		UUID: uuid,
 	}, nil
+}
+
+// ErrOwnershipRequired is returned before any preparation or process start.
+var ErrOwnershipRequired = errors.New("需先登录一个拥有 Minecraft: Java 版的微软账户，才能使用离线账户。请在 MineGo 界面登录微软账户")
+
+// OfflineAllowed reports whether the verified profiles returned by List
+// unlock offline mode. The build tag affects offline identities only.
+func OfflineAllowed(list []Account) bool {
+	if developmentOffline {
+		return true
+	}
+	for _, a := range list {
+		if a.Kind == Microsoft && a.Verified {
+			return true
+		}
+	}
+	return false
+}
+
+// Player resolves a launch identity from the local store. Callers cannot
+// supply an ownership assertion or an access token.
+func (m *Manager) Player(ctx context.Context, id, name string) (Account, error) {
+	if id != "" {
+		return m.microsoft(ctx, id)
+	}
+	if err := ValidateOfflineName(name); err != nil {
+		return Account{}, fmt.Errorf("core: offline player: %w", err)
+	}
+	if !developmentOffline {
+		list, err := m.List(ctx)
+		if err != nil {
+			return Account{}, err
+		}
+		if !OfflineAllowed(list) {
+			return Account{}, ErrOwnershipRequired
+		}
+	}
+	return newOffline(name)
 }

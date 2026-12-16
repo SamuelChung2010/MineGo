@@ -84,7 +84,7 @@ type service struct {
 	instanceMu sync.Mutex
 	settings   settings.Store
 	instances  instance.Store
-	accounts   account.Store
+	accounts   *account.Manager
 	platform   platform.Platform
 	// commands builds launch commands from a resolved version, the platform
 	// and the launch options. It is a pure function and touches no files.
@@ -216,7 +216,7 @@ func newService(deps Deps) (*service, error) {
 		javaSlot:           make(chan struct{}, 1),
 		settings:           settingsStore,
 		instances:          instanceStore,
-		accounts:           accountStore,
+		accounts:           account.NewManager(accountStore, deps.Secrets, client, deps.MicrosoftClientID, clock.Now),
 		platform:           deps.Platform,
 		commands:           launch.NewBuilder(),
 		runner:             versionRunner{launch.NewRunner(bus, launch.RunnerOptions{Clock: clock})},

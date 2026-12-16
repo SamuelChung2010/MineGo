@@ -655,3 +655,14 @@ func TestJoinPath(t *testing.T) {
 		}
 	}
 }
+
+func TestMicrosoftSessionRedaction(t *testing.T) {
+	opt := goldenOptions("C:/game", "1.12.2")
+	opt.Account.Kind = account.Microsoft
+	opt.Account.AccessToken = "opaque-game-private"
+	cmd := build(t, loadVersion(t, "1.12.2"), windows, opt)
+	cmd.Args = []string{"--session", "token:" + opt.Account.AccessToken + ":uuid"}
+	if strings.Contains(RedactCommand(cmd), opt.Account.AccessToken) || strings.Contains(newLineRedactor(extractSecrets(cmd)).redact("echo "+opt.Account.AccessToken), opt.Account.AccessToken) {
+		t.Fatal("opaque token leaked")
+	}
+}
