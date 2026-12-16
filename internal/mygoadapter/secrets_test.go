@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/egoist/mygo"
 )
 
@@ -49,5 +50,17 @@ func TestSecretChunks(t *testing.T) {
 	}
 	if err := s.Delete("profile"); err != nil || len(b.entries) != 0 {
 		t.Fatal("incomplete removal")
+	}
+}
+
+func TestMissingSecret(t *testing.T) {
+	b := &testBackend{entries: map[string][]byte{}}
+	s := secretStore{b}
+	if _, err := s.Get("binding"); !errors.Is(err, account.ErrNotFound) {
+		t.Fatal(err)
+	}
+	b.entries["binding"] = []byte(strings.Repeat("x", 26) + ":1")
+	if _, err := s.Get("binding"); !errors.Is(err, account.ErrCredentials) {
+		t.Fatal("missing chunk treated as free name")
 	}
 }
