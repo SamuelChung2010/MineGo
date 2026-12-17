@@ -504,6 +504,25 @@ func (f *FakeCore) BindOffline(ctx context.Context, name, owner string) error {
 	return ctx.Err()
 }
 
+// RemoveOffline releases a simulated verified binding.
+func (f *FakeCore) RemoveOffline(ctx context.Context, name, owner string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i, a := range f.accounts {
+		if a.Kind == account.Offline && a.Name == name {
+			if !a.Verified || a.Owner != owner {
+				return account.ErrOwnershipRequired
+			}
+			f.accounts = slices.Delete(f.accounts, i, i+1)
+			return nil
+		}
+	}
+	return account.ErrNotFound
+}
+
 // RemoveAccount forgets a simulated profile.
 func (f *FakeCore) RemoveAccount(ctx context.Context, id string) error {
 	f.mu.Lock()
@@ -513,7 +532,7 @@ func (f *FakeCore) RemoveAccount(ctx context.Context, id string) error {
 			f.accounts[i].Verified = false
 		}
 	}
-	f.accounts = slices.DeleteFunc(f.accounts, func(a account.Account) bool { return a.ID == id })
+	f.accounts = slices.DeleteFunc(f.accounts, func(a account.Account) bool { return a.Kind == account.Microsoft && a.ID == id })
 	return ctx.Err()
 }
 

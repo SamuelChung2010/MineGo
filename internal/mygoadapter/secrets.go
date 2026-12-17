@@ -52,11 +52,14 @@ func (s secretStore) Get(key string) (string, error) {
 		return "", err
 	}
 	if g.count == 0 {
-		return "", mygo.ErrSecretNotFound
+		return "", account.ErrNotFound
 	}
 	var value strings.Builder
 	for i := range g.count {
 		b, err := s.backend.Get(g.prefix + strconv.Itoa(i))
+		if errors.Is(err, mygo.ErrSecretNotFound) {
+			return "", account.ErrCredentials // A damaged binding is still reserved.
+		}
 		if err != nil {
 			return "", err
 		}

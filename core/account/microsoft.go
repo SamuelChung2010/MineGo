@@ -36,6 +36,8 @@ var (
 	ErrClientID         = errors.New("MineGo 尚未配置微软应用 Client ID，请等待配置完成后再登录")
 	errExpired          = errors.New("设备代码已过期，请重新登录")
 	errInvalidResponse  = errors.New("登录服务返回的数据不完整，请稍后重试")
+	errNetwork          = errors.New("无法连接登录服务，请检查网络或代理后重试")
+	errUnavailable      = errors.New("微软登录服务暂时不可用，请稍后重试")
 	errPending          = errors.New("等待微软授权")
 	errSlowDown         = errors.New("需要降低轮询频率")
 )
@@ -131,10 +133,13 @@ func (a authClient) device(ctx context.Context, show func(DeviceCode)) (oauth, e
 		if ctx.Err() == context.DeadlineExceeded {
 			return oauth{}, errExpired
 		}
-		switch err {
-		case errPending:
+		if ctx.Err() != nil {
+			return oauth{}, ctx.Err()
+		}
+		switch {
+		case err == errPending, err == errNetwork, err == errUnavailable, errors.Is(err, context.DeadlineExceeded):
 			continue
-		case errSlowDown:
+		case err == errSlowDown:
 			d.Interval += 5
 		default:
 			return result, err
@@ -258,12 +263,18 @@ func (a authClient) request(ctx context.Context, endpoint string, data any, bear
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("无法连接登录服务，请检查网络或代理后重试")
+		return errNetwork
 	}
 	defer res.Body.Close()
+	if endpoint == tokenURL && res.StatusCode >= 500 && res.StatusCode < 600 {
+		return errUnavailable
+	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return errInvalidResponse
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errNetwork
 	}
 	if res.StatusCode != http.StatusOK {
 		return responseError(endpoint, res.StatusCode, raw)

@@ -324,3 +324,172 @@ func TestOfflineBinding(t *testing.T) {
 		t.Fatalf("rebind after deleting public record: %v", err)
 	}
 }
+
+func TestRefreshDoesNotBlockLocalAccounts(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	m, secrets, _ := loginFixture(t, "", 0, "")
+	if err := m.Login(ctx, func(DeviceCode) {}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatal("missing account")
+	}
+	id := list[0].ID
+	if err := m.BindOffline(ctx, "Steve", id); err != nil {
+		t.Fatal(err)
+	}
+	m.auth.now = func() time.Time { return list[0].ExpiresAt }
+	started, release := make(chan struct{}), make(chan struct{})
+	downstream := m.auth.http.Transport
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return
+		}
+		io.WriteString(w, `{"access_token":"ms-private","refresh_token":"rotated-private"}`)
+	}))
+	t.Cleanup(srv.Close)
+	target, _ := url.Parse(srv.URL)
+	m.auth.http.Transport = authTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == tokenURL {
+			return redirectToTest{target}.RoundTrip(r)
+		}
+		return downstream.RoundTrip(r)
+	})
+	result := make(chan error, 1)
+	go func() { _, err := m.microsoft(ctx, id); result <- err }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := m.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Player(ctx, "", "Steve"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-result; err == nil || strings.Contains(err.Error(), "-private") {
+		t.Fatal("stale refresh accepted or credential leaked")
+	}
+	list, err = m.List(ctx)
+	if err != nil || len(list) != 1 || list[0].Kind != Offline || list[0].Verified || secrets[m.key(id)] != "" {
+		t.Fatal("removed profile restored")
+	}
+}
+
+type authTransport func(*http.Request) (*http.Response, error)
+
+func (f authTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDevicePollRetriesTransientFailures(t *testing.T) {
+	m, _, _ := loginFixture(t, "", 0, "")
+	downstream := m.auth.http.Transport
+	polls, waits := 0, 0
+	m.auth.wait = func(ctx context.Context, d time.Duration) error {
+		waits++
+		if waits > 5 || d != time.Second {
+			t.Fatal("unexpected poll interval or retries")
+		}
+		return ctx.Err()
+	}
+	m.auth.http.Transport = authTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == tokenURL {
+			polls++
+			switch polls {
+			case 1:
+				return nil, errors.New("connection reset poll-private")
+			case 2:
+				return nil, context.DeadlineExceeded
+			case 3:
+				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("poll-private"))}, nil
+			}
+		}
+		return downstream.RoundTrip(r)
+	})
+	// The fixture returns pending, then success.
+	if err := m.Login(t.Context(), func(DeviceCode) {}); err != nil || polls != 5 || waits != 5 {
+		t.Fatal("polling did not recover")
+	}
+}
+
+func TestDevicePollStopsAtExplicitFailure(t *testing.T) {
+	for _, code := range []string{"authorization_declined", "access_denied", "expired_token", "bad_verification_code"} {
+		t.Run(code, func(t *testing.T) {
+			m, _, _ := loginFixture(t, tokenURL, 400, fmt.Sprintf(`{"error":%q,"error_description":"poll-private"}`, code))
+			waits := 0
+			m.auth.wait = func(ctx context.Context, _ time.Duration) error {
+				waits++
+				if waits > 1 {
+					t.Fatal("retried explicit rejection")
+				}
+				return ctx.Err()
+			}
+			err := m.Login(t.Context(), func(DeviceCode) {})
+			if err == nil || waits != 1 || strings.Contains(err.Error(), "-private") {
+				t.Fatal("expected sanitized rejection")
+			}
+		})
+	}
+}
+
+func TestRemoveOfflineRequiresOriginalOwner(t *testing.T) {
+	ctx := t.Context()
+	m, secrets, _ := loginFixture(t, "", 0, "")
+	owner, err := m.LoginID(ctx, func(DeviceCode) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const uuid = "00000000-0000-4000-8000-000000000002"
+	other := Account{ID: "msa:" + uuid, UUID: uuid, Kind: Microsoft, Name: "Other", Verified: true, AccessToken: "other-private"}
+	if err := m.save(ctx, other, "refresh-private"); err != nil {
+		t.Fatal(err)
+	}
+	const name = "Steve"
+	id := "offline:" + OfflineUUID(name)
+	if err := m.BindOffline(ctx, name, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove(ctx, id); !errors.Is(err, ErrNotFound) {
+		t.Fatal("generic remove bypassed ownership")
+	}
+	if err := m.RemoveOffline(ctx, name, other.ID); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatal("another owner removed the name")
+	}
+	if err := m.Remove(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveOffline(ctx, name, owner); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatal("signed-out owner removed name")
+	}
+	if secrets[m.key(id)] != owner {
+		t.Fatal("binding lost")
+	}
+	if err := m.Login(ctx, func(DeviceCode) {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveOffline(ctx, name, owner); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 2 || secrets[m.key(id)] != "" {
+		t.Fatal("incomplete removal")
+	}
+	if err := m.BindOffline(ctx, name, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveOffline(ctx, name, owner); !errors.Is(err, ErrOwnershipRequired) {
+		t.Fatal("stale removal succeeded")
+	}
+	if a, err := m.Player(ctx, "", name); err != nil || a.Owner != other.ID {
+		t.Fatal("rebinding failed")
+	}
+}
