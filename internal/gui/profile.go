@@ -32,7 +32,9 @@ func profileLayout(identity, tools, caption func(), menuOpen func() bool) {
 				ui.Row().Style(profileToolsStyle).Children(tools)
 			})
 		})
-		ui.Row().Style(lineStyle, s.Height(sp32), s.Justify(s.Center)).Children(caption)
+		// Keep the owner selector clear of the launch hint even when the
+		// bottom activity bar reduces the height of a minimum-size window.
+		ui.Row().Style(lineStyle, s.Height(sp32), s.Y(-sp8), s.Justify(s.Center)).Children(caption)
 	})
 }
 

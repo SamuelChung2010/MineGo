@@ -216,7 +216,9 @@ func (m *Model) skinControls(open *ui.Signal[bool]) func() {
 	return func() {
 		profileMenu(open, iconShirt, "皮肤与披风", func(menu *ui.MenuParts) {
 			item := func(label string, action func()) ui.Element {
-				return menu.Item().Label(label).Style(selectItemStyle).Disabled(disabled).OnClick(action).Children(func() { ui.Text(label) })
+				// Leave room for all six actions below the anchor at 780 × 520.
+				return menu.Item().Label(label).Style(selectItemStyle, s.Padding(sp4, sp12), s.MinHeight(stepHeight)).
+					Disabled(disabled).OnClick(action).Children(func() { ui.Text(label) })
 			}
 			refresh := func() { m.changeSkin(nil) }
 			item("修改皮肤", pick)

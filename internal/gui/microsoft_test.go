@@ -109,10 +109,17 @@ func TestOfflineOwnerSelection(t *testing.T) {
 	if !launchDisabled(t, tt) || !tt.HasText("请选择要绑定的微软账户") {
 		t.Fatalf("missing owner gate: %v", tt.Texts())
 	}
+	tt.Resize(780, 520)
+	tt.Advance(pageDuration * 2)
 	avatar, _ := tt.Find("默认皮肤头像")
 	selector, ok := tt.Find("所属微软账户")
 	if !ok || selector.Y <= avatar.Y+avatar.H || tt.HasExactText("绑定") {
 		t.Fatal("unexpected binding row")
+	}
+	reason, ok := tt.Find("请选择要绑定的微软账户")
+	play, _ := tt.Find("启动游戏")
+	if !ok || reason.Y < selector.Y+selector.H || reason.Y+reason.H > play.Y {
+		t.Fatalf("owner reason outside gap: %+v %+v %+v", selector, reason, play)
 	}
 	profileClick(t, tt, "所属微软账户", "Other")
 	if launchDisabled(t, tt) {
@@ -241,7 +248,7 @@ func TestExpiredMicrosoftProfile(t *testing.T) {
 	// Even an offline view restored with stale state cannot start.
 	m.accountMode.Set(1)
 	tt.Frame()
-	if !launchDisabled(t, tt) || !tt.HasText("需先登录一个拥有 Java 版的微软账户") {
+	if !launchDisabled(t, tt) || !tt.HasText("请登录拥有 Java 版的微软账户") {
 		t.Fatal(tt.Texts())
 	}
 	assertCleanTester(t, tt)
@@ -251,7 +258,7 @@ type bindingAPI struct {
 	core.API
 	started                    chan [2]string
 	release                    chan struct{}
-	fail                       bool
+	fail, skipWrite            bool
 	bound, launched, premature atomic.Bool
 }
 
@@ -265,6 +272,9 @@ func (b *bindingAPI) BindOffline(ctx context.Context, name, owner string) error 
 	if b.fail {
 		return errors.New("模拟绑定失败")
 	}
+	if b.skipWrite {
+		return nil
+	}
 	err := b.API.BindOffline(ctx, name, owner)
 	b.bound.Store(err == nil)
 	return err
@@ -277,14 +287,14 @@ func (b *bindingAPI) Launch(id string) task.ID {
 }
 
 func TestLaunchBindsOfflineFirst(t *testing.T) {
-	for _, scope := range []string{"success", "failure", "changed name"} {
+	for _, scope := range []string{"success", "failure", "changed name", "missing verification"} {
 		t.Run(scope, func(t *testing.T) {
 			fc := fakecore.New(fakecore.Options{ManualStep: true, InitialAccounts: []account.Account{
 				{Kind: account.Microsoft, ID: "msa:a", Name: "Alex", Verified: true},
 				{Kind: account.Microsoft, ID: "msa:b", Name: "Expired"},
 			}})
 			defer fc.Close()
-			b := &bindingAPI{API: fc, started: make(chan [2]string, 2), release: make(chan struct{}), fail: scope == "failure"}
+			b := &bindingAPI{API: fc, started: make(chan [2]string, 2), release: make(chan struct{}), fail: scope == "failure", skipWrite: scope == "missing verification"}
 			m := NewModel(b)
 			m.LoadSync(t.Context())
 			tt := ui.NewTester(m.View, 780, 520)
@@ -311,6 +321,10 @@ func TestLaunchBindsOfflineFirst(t *testing.T) {
 			case "failure":
 				if b.launched.Load() || !tt.HasText("绑定失败：模拟绑定失败") || launchDisabled(t, tt) {
 					t.Fatal(tt.Texts())
+				}
+			case "missing verification":
+				if b.launched.Load() || !tt.HasText(account.ErrOwnershipRequired.Error()) {
+					t.Fatal("launched without a verified binding")
 				}
 			case "changed name":
 				if b.launched.Load() || !tt.HasText("账户或版本已变化") {

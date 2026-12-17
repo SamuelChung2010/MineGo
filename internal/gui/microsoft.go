@@ -27,7 +27,7 @@ func (m *Model) profile() account.Account {
 // launchAccount returns an owner only when a new binding is required.
 // An existing binding may never fall back to another verified account.
 func (m *Model) launchAccount() (owner, reason string) {
-	const signIn = "需先登录一个拥有 Java 版的微软账户"
+	const signIn = "请登录拥有 Java 版的微软账户"
 	if m.accountMode.Get() == 0 {
 		a := m.profile()
 		if a.ID == "" {
@@ -48,7 +48,7 @@ func (m *Model) launchAccount() (owner, reason string) {
 	owners := availableOwners(m.profiles.Get())
 	if a := m.offlineIdentity(); a.Owner != "" {
 		if !a.Verified || !slices.ContainsFunc(owners, func(o account.Account) bool { return o.ID == a.Owner }) {
-			return "", "需重新登录 " + a.OwnerName + " 的微软账户"
+			return "", "所属账户已失效，请重新登录"
 		}
 		return "", ""
 	}
