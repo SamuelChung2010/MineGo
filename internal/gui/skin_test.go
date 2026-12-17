@@ -54,7 +54,7 @@ func (f *skinFake) ResetSkin(context.Context, string) error {
 	return nil
 }
 
-func TestSkinDialog(t *testing.T) {
+func TestSkinMenu(t *testing.T) {
 	f := &skinFake{FakeCore: fakecore.New(fakecore.Options{ManualStep: true}), started: make(chan string, 1), resume: make(chan struct{})}
 	defer f.Close()
 	m := NewModel(f)
@@ -116,6 +116,9 @@ func TestSkinDialog(t *testing.T) {
 	menu()
 	profileClick(t, tt, "修改披风", "不显示披风", "应用披风")
 	waitUntil(t, tt, "hidden cape", func() bool { return !m.skin.busy.Peek() && activeCape(m.skin.profile.Peek()) == "" })
+	menu()
+	profileClick(t, tt, "修改披风", "MineCon", "应用披风")
+	waitUntil(t, tt, "equipped cape", func() bool { return !m.skin.busy.Peek() && activeCape(m.skin.profile.Peek()) == "a" })
 	profileClick(t, tt, "离线")
 	if m.skin.avatar.Peek() != iconDefaultAvatar {
 		t.Fatal("offline profile retained online avatar")

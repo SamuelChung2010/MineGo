@@ -180,7 +180,7 @@ func TestRemoveAndRebindOfflineName(t *testing.T) {
 	tt.Resize(780, 520)
 	tt.Advance(pageDuration)
 	hoverProfile(t, tt, "默认皮肤头像")
-	profileClick(t, tt, "切换账号", "移除当前离线名")
+	profileClick(t, tt, "切换账号", "移除当前离线名", "确认移除")
 	waitUntil(t, tt, "unbound", func() bool {
 		return len(m.offlineProfiles.Peek()) == 0 && tt.HasText("启动时将绑定到 Alex") && !launchDisabled(t, tt)
 	})

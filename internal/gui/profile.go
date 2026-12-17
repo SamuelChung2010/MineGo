@@ -16,8 +16,10 @@ const skinProfileURL = "https://www.minecraft.net/zh-hans/msaprofile/mygames/edi
 // A popup owns the pointer while open, so retain its anchor until it closes.
 func profileLayout(identity, tools, caption func(), menuOpen func() bool) {
 	hovered := ui.NewSignal(false)
-	ui.Box().Style(s.Height(sp32 + sp12))
-	ui.Column().Style(profileBodyStyle, pageMotion).OnHover(func(in bool) {
+	// Let the top spacer yield to the activity bar and launch hint
+	// before the profile controls can crowd either row.
+	ui.Box().Style(s.Height(sp32+sp12), s.MinHeight(0))
+	ui.Column().Style(profileBodyStyle, pageMotion, s.NoShrink(true)).OnHover(func(in bool) {
 		if !in {
 			hovered.Set(false)
 		}
@@ -32,9 +34,7 @@ func profileLayout(identity, tools, caption func(), menuOpen func() bool) {
 				ui.Row().Style(profileToolsStyle).Children(tools)
 			})
 		})
-		// Keep the owner selector clear of the launch hint even when the
-		// bottom activity bar reduces the height of a minimum-size window.
-		ui.Row().Style(lineStyle, s.Height(sp32), s.Y(-sp8), s.Justify(s.Center)).Children(caption)
+		ui.Row().Style(lineStyle, s.Height(sp32), s.Justify(s.Center)).Children(caption)
 	})
 }
 
@@ -174,20 +174,33 @@ func (m *Model) switchOfflineDialog(open *ui.Signal[bool]) {
 			m.rememberPlayer()
 			open.Set(false)
 		}
-		ui.TextInput(draft).Placeholder("输入另一个玩家名").OnSubmit(confirm).Label("新离线玩家名").Style(inputStyle, s.Width(s.Fill)).AutoFocus()
-		ui.Text("使用 3–16 个英文字母、数字或下划线。不同玩家名对应不同的游戏身份。").Style(captionStyle)
-		ui.Row().Style(lineStyle, s.Justify(s.End)).Children(func() {
-			ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() {
-				ghost("移除当前离线名").Style(errorTextStyle).Disabled(func() bool {
-					return m.api == nil || m.removing.Get() || m.binding.Get() || !m.offlineIdentity().Verified
-				}).OnClick(func() {
+		target := ui.Untrack(m.offlineIdentity)
+		removalDisabled := func() bool {
+			current := m.offlineIdentity()
+			return m.api == nil || m.removing.Get() || m.binding.Get() || !current.Verified ||
+				current.Name != target.Name || current.Owner != target.Owner
+		}
+		confirming := ui.NewSignal(false)
+		ui.Show(confirming, func() {
+			ui.Text("确认移除离线名 " + target.Name + "？这会解除与微软账户 " + target.OwnerName + " 的绑定。").Style(errorTextStyle)
+			ui.Row().Style(lineStyle, s.Justify(s.End)).Children(func() {
+				button("取消").OnClick(func() { confirming.Set(false) })
+				button("确认移除").Style(errorTextStyle).Disabled(removalDisabled).OnClick(func() {
 					m.removeOffline()
 					open.Set(false)
 				})
-				ui.Spacer()
 			})
-			button("取消").OnClick(func() { open.Set(false) })
-			primary("确认切换").Disabled(disabled).OnClick(confirm)
+		}, func() {
+			ui.TextInput(draft).Placeholder("输入另一个玩家名").OnSubmit(confirm).Label("新离线玩家名").Style(inputStyle, s.Width(s.Fill)).AutoFocus()
+			ui.Text("使用 3–16 个英文字母、数字或下划线。不同玩家名对应不同的游戏身份。").Style(captionStyle)
+			ui.Row().Style(lineStyle, s.Justify(s.End)).Children(func() {
+				if target.Owner != "" {
+					ghost("移除当前离线名").Style(errorTextStyle).Disabled(removalDisabled).OnClick(func() { confirming.Set(true) })
+					ui.Spacer()
+				}
+				button("取消").OnClick(func() { open.Set(false) })
+				primary("确认切换").Disabled(disabled).OnClick(confirm)
+			})
 		})
 	})
 }

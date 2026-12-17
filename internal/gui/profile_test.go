@@ -118,3 +118,40 @@ func TestDirectOfflineNameEdit(t *testing.T) {
 	}
 	assertCleanTester(t, tt)
 }
+
+func TestOfflineRemovalConfirmation(t *testing.T) {
+	fc, m, tt := newWiredTestHarness(t, fakecore.Options{})
+	hoverProfile(t, tt, "默认皮肤头像")
+	profileClick(t, tt, "切换账号")
+	clearAndType(t, tt, "新离线玩家名", "Player2")
+	profileClick(t, tt, "移除当前离线名")
+	checkBound := func(want bool) {
+		t.Helper()
+		accounts, err := fc.Accounts(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound := false
+		for _, a := range accounts {
+			if a.Name == "Steve" && a.Owner == "msa:demo" {
+				bound = true
+			}
+		}
+		if bound != want || m.removing.Peek() {
+			t.Fatalf("Steve bound=%v, want %v, removing=%v", bound, want, m.removing.Peek())
+		}
+	}
+	if !tt.HasText("确认移除离线名 Steve") || !tt.HasText("微软账户 Alex") {
+		t.Fatalf("missing removal target: %v", tt.Texts())
+	}
+	checkBound(true)
+	profileClick(t, tt, "取消")
+	checkBound(true)
+	if input, ok := tt.AccessByRole(ui.RoleTextField, "新离线玩家名"); !ok || input.Value != "Player2" {
+		t.Fatal("cancelling removal discarded the draft name")
+	}
+	profileClick(t, tt, "移除当前离线名", "确认移除")
+	waitUntil(t, tt, "confirmed removal", func() bool { return tt.HasText("启动时将绑定到 Alex") })
+	checkBound(false)
+	assertCleanTester(t, tt)
+}

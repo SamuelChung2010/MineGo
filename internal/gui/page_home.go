@@ -38,14 +38,17 @@ func (m *Model) launchSidebar() {
 				_, why := m.launchAccount()
 				return why
 			})
-			ui.Show(func() bool {
-				return reason.Get() != "" && m.launchState.Get() != "running" && m.launchState.Get() != "playing"
-			}, func() {
-				ui.Text(reason).Style(captionStyle, s.Width(s.Fill), s.SingleLine(true), s.TextAlign(s.Center),
-					s.Position(s.Absolute), s.Top(-sp24)).TooltipTruncated()
-			})
 			ui.Show(func() bool { return m.launchState.Get() == "running" }, func() {
 				button("取消启动").Style(s.Width(s.Fill)).OnClick(m.cancelLaunch)
+			}, func() {
+				// Reserve the line in normal flow so choosing an owner or
+				// switching tabs never moves the avatar or launch button.
+				ui.Text(func() string {
+					if m.launchState.Get() == "playing" {
+						return ""
+					}
+					return reason.Get()
+				}).Style(captionStyle, s.Width(s.Fill), s.MinHeight(sp16), s.SingleLine(true), s.TextAlign(s.Center)).TooltipTruncated()
 			})
 			ui.ButtonBase().Label("启动游戏").Style(primaryLaunchBtnStyle).
 				Disabled(func() bool {
