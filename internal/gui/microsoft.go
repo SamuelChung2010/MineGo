@@ -108,36 +108,80 @@ func (m *Model) removeProfile() {
 }
 
 func (m *Model) microsoftProfile() {
-	ui.Column().Style(profileBodyStyle, pageMotion, s.Gap(sp12)).Children(func() {
-		ui.Show(func() bool { return len(m.profiles.Get()) > 0 }, func() {
-			m.skinControls()
-			sel := ui.SelectBase(m.selectedProfile)
-			sel.Trigger.Label("切换微软账户").Style(buttonStyle).Children(func() { ui.Text(func() string { return m.profile().Name }) })
-			sel.Popup(func(panel ui.Element) {
-				panel.Style(selectPopupStyle)
-				for _, a := range m.profiles.Peek() {
-					sel.Item(a.ID).Label(a.Name).Style(selectItemStyle).Children(func() { ui.Text(a.Name) })
-				}
+	ui.Show(func() bool { return len(m.profiles.Get()) > 0 }, func() {
+		skins, accounts := ui.NewSignal(false), ui.NewSignal(false)
+		details := ui.NewSignal(false)
+		skinMenu := m.skinControls(skins)
+		profileLayout(func() {
+			ui.Image(m.skin.avatar.Get).Label("微软账户头像").Style(profileAvatarStyle)
+			ui.Box().Style(s.Height(sp32+2), s.Justify(s.Center)).Children(func() {
+				ui.Text(func() string { return m.profile().Name }).Style(strongStyle, s.FontSize(fontAction), s.TextAlign(s.Center), s.SingleLine(true)).TooltipTruncated()
 			})
-			ui.Show(func() bool { return !m.profile().Verified }, func() { ui.Text("登录已失效，请重新登录").Style(captionStyle) })
-			details := ui.NewSignal(false)
-			ui.Row().Style(s.Gap(sp8)).Children(func() {
-				button("查看 UUID").OnClick(func() { details.Set(true) })
-				button("移除账户").Disabled(m.removing).OnClick(m.removeProfile)
+		}, func() {
+			skinMenu()
+			profileTool(iconPencil, "账户详情", func() { details.Set(true) })
+			profileMenu(accounts, iconSwap, "切换账户", m.microsoftChoices)
+		}, func() {
+			ui.Show(func() bool { return !m.profile().Verified }, func() {
+				ui.Text("登录已失效").Style(captionStyle)
+				ghost("重新登录").Disabled(m.removing).OnClick(m.beginLogin)
 			})
-			ui.Dialog(details, func(panel ui.Element) {
-				panel.Label("正版账户详情").Style(profileDialogStyle)
-				ui.Text(func() string { return m.profile().Name }).Style(cardTitleStyle)
-				ui.Text("Minecraft UUID").Style(captionStyle)
-				ui.Text(func() string { return m.profile().UUID })
-				button("关闭").OnClick(func() { details.Set(false) })
-			})
-		}, func() { ui.Icon(iconShield).Style(emptyIconStyle) })
-		ui.Show(func() bool { return len(availableOwners(m.profiles.Get())) == 0 }, func() {
-			ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() { ui.Text(m.ownerHint).Style(captionStyle) })
+		}, func() bool { return skins.Get() || accounts.Get() })
+		m.accountDetails(details)
+	}, func() {
+		ui.Column().Style(profileBodyStyle, pageMotion).Children(func() {
+			ui.Icon(iconShield).Style(emptyIconStyle)
 			ui.Text(ownershipHint).Style(captionStyle, s.TextAlign(s.Center), s.Width(s.Fill))
+			primary("微软登录").Disabled(func() bool { return m.api == nil || m.removing.Get() }).OnClick(m.beginLogin)
 		})
-		primary("微软登录").Disabled(func() bool { return m.api == nil || m.removing.Get() }).OnClick(m.beginLogin)
+	})
+}
+
+func (m *Model) microsoftChoices(menu *ui.MenuParts) {
+	for _, a := range m.profiles.Peek() {
+		menu.RadioItem(m.selectedProfile, a.ID).Label(a.Name).Style(selectItemStyle).Children(func() {
+			ui.Text(func() string {
+				if m.selectedProfile.Get() == a.ID {
+					return "✓"
+				}
+				return ""
+			}).Style(s.Width(optionMarkWidth))
+			ui.Text(a.Name)
+		})
+	}
+	profileMenuSeparator(menu)
+	menu.Item().Label("添加微软账户").Style(selectItemStyle).Disabled(func() bool {
+		return m.api == nil || m.removing.Get()
+	}).OnClick(m.beginLogin).Children(func() { ui.Text("添加微软账户") })
+}
+
+func (m *Model) accountDetails(open *ui.Signal[bool]) {
+	ui.Dialog(open, func(panel ui.Element) {
+		panel.Label("正版账户详情").Style(profileDialogStyle)
+		a := ui.Untrack(m.profile)
+		ui.Text(a.Name).Style(cardTitleStyle)
+		ui.Text("Minecraft UUID").Style(captionStyle)
+		ui.Text(a.UUID)
+		confirm := ui.NewSignal(false)
+		ui.Show(confirm, func() {
+			ui.Text("确认从本机移除 " + a.Name + "？关联的离线名将需要重新登录此账户。").Style(errorTextStyle)
+			ui.Row().Style(lineStyle, s.Justify(s.End)).Children(func() {
+				button("取消").OnClick(func() { confirm.Set(false) })
+				button("确认移除").Style(errorTextStyle).Disabled(func() bool {
+					return m.removing.Get() || m.selectedProfile.Get() != a.ID
+				}).OnClick(func() {
+					open.Set(false)
+					m.removeProfile()
+				})
+			})
+		}, func() {
+			ui.Row().Style(lineStyle).Children(func() {
+				ghost("移除账户").Style(errorTextStyle).Disabled(func() bool { return m.api == nil || m.removing.Get() || m.binding.Get() }).OnClick(func() { confirm.Set(true) })
+				ui.Spacer()
+				button("复制 UUID").OnClick(func() { ui.Current().WriteClipboard(a.UUID) })
+				button("关闭").OnClick(func() { open.Set(false) })
+			})
+		})
 	})
 }
 
@@ -255,34 +299,38 @@ func (m *Model) ownerHint() string {
 }
 
 func (m *Model) ownerControls() {
-	ui.Column().Style(s.Height(sp32+sp12), s.Align(s.Center)).Children(func() {
-		ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() {
-			ui.Row().Style(lineStyle).Children(func() {
-				ui.Text(m.ownerHint).Style(captionStyle, s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
-				button("移除").Disabled(func() bool { return m.api == nil || m.removing.Get() || !m.offlineIdentity().Verified }).OnClick(m.removeOffline)
-			})
-		}, func() {
-			ui.Row().Style(lineStyle).Children(func() {
-				sel := ui.SelectBase(m.bindOwner)
-				sel.Trigger.Label("所属微软账户").Style(buttonStyle).Children(func() {
-					ui.Text(func() string {
-						for _, a := range availableOwners(m.profiles.Get()) {
-							if a.ID == m.bindOwner.Get() {
-								return a.Name
-							}
-						}
-						return "选择账户"
-					})
-				})
-				sel.Popup(func(panel ui.Element) {
-					panel.Style(selectPopupStyle)
-					for _, a := range availableOwners(m.profiles.Peek()) {
-						sel.Item(a.ID).Label(a.Name).Style(selectItemStyle).Children(func() { ui.Text(a.Name) })
+	ui.Show(func() bool {
+		return m.offlineIdentity().Owner == "" && len(availableOwners(m.profiles.Get())) > 1
+	}, func() {
+		ui.Text("绑定到").Style(captionStyle)
+		sel := ui.SelectBase(m.bindOwner)
+		sel.Trigger.Label("所属微软账户").Style(ghostStyle, s.MinWidth(0), s.Gap(sp4)).Disabled(m.binding).Children(func() {
+			ui.Text(func() string {
+				for _, a := range availableOwners(m.profiles.Get()) {
+					if a.ID == m.bindOwner.Get() {
+						return a.Name
 					}
-				})
-				button("绑定").Disabled(func() bool { return m.binding.Get() || m.removing.Get() || m.bindOwner.Get() == "" || m.api == nil }).OnClick(m.bindOffline)
-			})
+				}
+				return "选择账户"
+			}).Style(s.SingleLine(true), s.MinWidth(0)).TooltipTruncated()
+			ui.Icon(iconChevronDown).Style(square(iconSmall))
 		})
+		sel.Popup(func(panel ui.Element) {
+			panel.Style(selectPopupStyle, s.MinWidth(fieldMinWidth))
+			for _, a := range availableOwners(m.profiles.Peek()) {
+				sel.Item(a.ID).Label(a.Name).Style(selectItemStyle).Children(func() { ui.Text(a.Name) })
+			}
+		})
+	}, func() {
+		ui.Text(func() string {
+			if m.offlineIdentity().Owner != "" {
+				return m.ownerHint()
+			}
+			if owners := availableOwners(m.profiles.Get()); len(owners) == 1 {
+				return "启动时将绑定到 " + owners[0].Name
+			}
+			return ""
+		}).Style(captionStyle, s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
 	})
 }
 

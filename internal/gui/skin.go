@@ -123,12 +123,115 @@ func activeCape(p account.SkinProfile) string {
 	return ""
 }
 
-func (m *Model) skinControls() {
+// The dialogs belong to the profile, while the menu button only lives
+// for the duration of a hover. Never carry an edit into another session.
+func (m *Model) skinControls(open *ui.Signal[bool]) func() {
 	st := m.skin
-	ui.Row().Style(s.Align(s.Center), s.Gap(sp12)).Children(func() {
-		ui.Image(st.avatar.Get).Label("微软账户头像").Style(profileAvatarStyle)
-		button("皮肤").Disabled(func() bool { return !m.profile().Verified || m.removing.Get() || m.api == nil }).OnClick(func() { st.open.Set(true) })
+	disabled := func() bool {
+		return !m.profile().Verified || m.removing.Get() || st.busy.Get() || m.api == nil
+	}
+	path := ui.NewSignal("")
+	reset, capes := ui.NewSignal(false), ui.NewSignal(false)
+	ui.Watch(func() string {
+		if a := m.profile(); a.Verified {
+			return a.ID
+		}
+		return ""
+	}, func(_, _ string) {
+		path.Set("")
+		reset.Set(false)
+		capes.Set(false)
+		open.Set(false)
 	})
+	ui.Watch(st.notice.Get, func(message, _ string) {
+		if message != "" {
+			ui.Current().Toast(message)
+		}
+	})
+	pick := func() {
+		ctx, post, files := st.ctx, ui.Current().Post, m.openFiles
+		st.busy.Set(true)
+		go func() {
+			paths, err := files(mygo.OpenDialogOptions{Title: "选择皮肤 PNG", Filters: []mygo.FileFilter{{Name: "PNG 图片", Extensions: []string{"png"}}}})
+			post(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				st.busy.Set(false)
+				if err != nil {
+					ui.Current().Toast("无法打开文件选择窗口")
+				} else if len(paths) > 0 {
+					path.Set(paths[0])
+				}
+			})
+		}()
+	}
+	ui.DialogFor(path, func(file string, panel ui.Element) {
+		panel.Label("修改皮肤").Style(profileDialogStyle)
+		ui.Text("选择皮肤模型").Style(cardTitleStyle)
+		ui.Text("上传 PNG · 64×64 或 64×32 · 最大 1 MiB").Style(captionStyle)
+		ui.Row().Style(lineStyle, s.Justify(s.End)).Children(func() {
+			button("取消").OnClick(func() { path.Set("") })
+			for _, option := range []struct{ label, variant string }{{"上传经典", "classic"}, {"上传纤细", "slim"}} {
+				primary(option.label).Disabled(disabled).OnClick(func() {
+					path.Set("")
+					m.changeSkin(func(ctx context.Context, id string) error { return m.api.UploadSkin(ctx, id, file, option.variant) })
+				})
+			}
+		})
+	})
+	ui.Dialog(reset, func(panel ui.Element) {
+		panel.Label("恢复默认皮肤").Style(profileDialogStyle)
+		ui.Text("确认恢复默认皮肤？").Style(cardTitleStyle)
+		ui.Row().Style(lineStyle, s.Justify(s.End)).Children(func() {
+			button("取消").OnClick(func() { reset.Set(false) })
+			button("确认恢复").Style(errorTextStyle).Disabled(disabled).OnClick(func() {
+				reset.Set(false)
+				m.changeSkin(m.api.ResetSkin)
+			})
+		})
+	})
+	ui.Dialog(capes, func(panel ui.Element) {
+		panel.Label("修改披风").Style(profileDialogStyle)
+		ui.Text("选择披风").Style(cardTitleStyle)
+		profile := st.profile.Peek()
+		cape := ui.NewSignal(activeCape(profile))
+		ui.ScrollView().Style(s.MaxHeight(rowHeight*5), s.Width(s.Fill)).Children(func() {
+			ui.RadioGroup(func() {
+				ui.Radio(cape, "", "不显示披风")
+				for _, c := range profile.Capes {
+					ui.Radio(cape, c.ID, c.Alias)
+				}
+			}).Style(s.Gap(sp8), s.Direction(s.Vertical))
+		})
+		ui.Row().Style(lineStyle, s.Justify(s.End)).Children(func() {
+			button("取消").OnClick(func() { capes.Set(false) })
+			primary("应用披风").Disabled(func() bool { return disabled() || cape.Get() == activeCape(profile) }).OnClick(func() {
+				v := cape.Peek()
+				capes.Set(false)
+				m.changeSkin(func(ctx context.Context, id string) error { return m.api.SetCape(ctx, id, v) })
+			})
+		})
+	})
+	return func() {
+		profileMenu(open, iconShirt, "皮肤与披风", func(menu *ui.MenuParts) {
+			item := func(label string, action func()) ui.Element {
+				return menu.Item().Label(label).Style(selectItemStyle).Disabled(disabled).OnClick(action).Children(func() { ui.Text(label) })
+			}
+			refresh := func() { m.changeSkin(nil) }
+			item("修改皮肤", pick)
+			item("刷新皮肤", refresh)
+			item("保存皮肤文件", func() {
+				if link := officialSkinURL(st.profile.Peek().URL); link != "" {
+					ui.Current().OpenURL(link)
+				}
+			}).Disabled(func() bool { return disabled() || officialSkinURL(st.profile.Get().URL) == "" })
+			item("恢复默认皮肤", func() { reset.Set(true) })
+			profileMenuSeparator(menu)
+			item("修改披风", func() { capes.Set(true) })
+			item("刷新披风列表", refresh)
+		})
+	}
 }
 
 func (m *Model) skinDialog(panel ui.Element) {
