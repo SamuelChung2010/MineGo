@@ -6,13 +6,13 @@
 轻量、跨平台、开源的 Minecraft Java 版启动器，体验向 PCL 看齐。Go + [MyGo](https://github.com/egoist/mygo)
 v1.0.0-beta.13 原生 UI，Core（`core/...`）独立于界面框架。
 
-**目前没有可下载的安装包。** 预览版 v0.1.0-alpha.1 的离线账户无需验证正版即可进入游戏，不符合 Mojang 对第三方启动器的要求，其安装包已于 2026-12-16 撤下（见 [#91](https://github.com/SamuelChung2010/MineGo-Launcher/issues/91)）。下一个版本将在 Minecraft API 授权获批后发布。历史发版说明见 [docs/releases/v0.1.0-alpha.1.md](docs/releases/v0.1.0-alpha.1.md)，后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+**最新版本：v0.2.0-beta.1**（Windows x64、macOS Apple Silicon），在 [GitHub Releases](https://github.com/SamuelChung2010/MineGo-Launcher/releases) 下载，说明见 [docs/releases/v0.2.0-beta.1.md](docs/releases/v0.2.0-beta.1.md)。早先的 v0.1.0-alpha.1 因离线账户无需验证正版，安装包已于 2026-12-16 撤下（见 [#91](https://github.com/SamuelChung2010/MineGo-Launcher/issues/91)）。
 
 An independent, free and open-source launcher for Minecraft: Java Edition. English description of the Microsoft sign-in and ownership verification: [see below](#microsoft-sign-in-and-ownership-verification-english).
 
 ## 账户与正版验证
 
-**当前源码构建的版本尚未获得 Minecraft API 授权，暂时无法进入游戏。** MineGo 使用自己的微软应用 ID。在授权获批前，微软登录预计会在向 Minecraft 服务换取游戏令牌时失败。
+MineGo 使用自己的微软应用 ID，已获得 Minecraft API 授权。进入游戏前需要用拥有 Minecraft: Java Edition 的微软账户登录。
 
 1. 在首页选择“正版”并点击“微软登录”。MineGo 使用微软官方 OAuth 设备代码流程。请只在微软官方页面输入设备代码并登录。MineGo 不会看到或保存你的密码。
 2. 授权后，MineGo 依次通过 Xbox Live 和 XSTS 认证，向 Minecraft 服务换取访问令牌，再检查账户是否拥有 Minecraft: Java Edition 并读取游戏档案。两项都通过后才标记为已验证。
@@ -30,7 +30,7 @@ MineGo 不支持 authlib-injector 或其他第三方认证服务，不提供或�
 
 MineGo Launcher is an independent, free and open-source (MIT) launcher for Minecraft: Java Edition. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft. This section describes how the launcher authenticates players, for reviewers and users who do not read Chinese. The implementation is in [`core/account/microsoft.go`](core/account/microsoft.go), [`core/account/manager.go`](core/account/manager.go) and [`core/account/offline.go`](core/account/offline.go).
 
-**Status:** the sign-in flow below is implemented and merged, but MineGo's application ID has not yet been approved for the Minecraft Services API. Until it is, sign-in stops at the `login_with_xbox` step, and the current source build cannot start the game. No installer is currently offered.
+**Status:** MineGo's application ID is approved for the Minecraft Services API. The flow below ships in v0.2.0-beta.1 ([release notes](docs/releases/v0.2.0-beta.1.md), installers on [GitHub Releases](https://github.com/SamuelChung2010/MineGo-Launcher/releases)).
 
 **Application identity.** MineGo uses its own Azure application (public client ID `92b5e2aa-887e-480f-9f4c-d519d1f518ae`, defined in [`internal/version/version.go`](internal/version/version.go)). It does not use borrowed application IDs, authlib-injector, or any third-party authentication service.
 
@@ -65,7 +65,12 @@ MineGo Launcher is an independent, free and open-source (MIT) launcher for Minec
 
 ## 安装
 
-目前没有可下载的安装包（原因见本文开头）。下一个版本将在 Minecraft API 授权获批后发布在 GitHub Releases。
+从 [GitHub Releases](https://github.com/SamuelChung2010/MineGo-Launcher/releases) 下载安装包，并用同页的 SHA256 文件校验：
+
+- **Windows x64**：`minego-launcher-setup-<版本>-amd64.exe`，每用户安装，无需管理员权限。安装包未代码签名，SmartScreen 可能提示“未知发布者”。
+- **macOS Apple Silicon（实验性）**：`minego-launcher-<版本>-arm64.dmg`，需要 macOS 13 或更高版本。未经 Apple 公证，首次打开要在“系统设置 → 隐私与安全性”点“仍要打开”。
+
+详细的校验、放行与卸载步骤见 [docs/releases/v0.2.0-beta.1.md](docs/releases/v0.2.0-beta.1.md)。
 
 ## 打包
 
