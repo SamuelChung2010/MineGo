@@ -18,10 +18,11 @@ var ErrCredentials = errors.New("无法访问系统凭据库，请解锁凭据�
 // Manager serializes changes across public metadata and the protected
 // session. Never trust a verified flag or expiry edited in accounts.json.
 type Manager struct {
-	mu      sync.Mutex
-	store   Store
-	secrets SecretStore
-	auth    authClient
+	mu         sync.Mutex
+	store      Store
+	secrets    SecretStore
+	auth       authClient
+	refreshing map[string]chan struct{} // protected by mu, one renewal per profile
 }
 
 // NewManager binds this launcher instance to its own authentication client.
@@ -90,20 +91,30 @@ func (m *Manager) List(ctx context.Context) ([]Account, error) {
 
 // Login presents the user code once, then polls until approval or cancellation.
 func (m *Manager) Login(ctx context.Context, show func(DeviceCode)) error {
+	_, err := m.LoginID(ctx, show)
+	return err
+}
+
+// LoginID returns only the public account ID after the session is saved.
+func (m *Manager) LoginID(ctx context.Context, show func(DeviceCode)) (string, error) {
 	if show == nil {
-		return errors.New("缺少设备代码显示回调")
+		return "", errors.New("缺少设备代码显示回调")
 	}
 	ms, err := m.auth.device(ctx, show)
 	if err != nil {
-		return err
+		return "", err
 	}
 	player, err := m.auth.exchange(ctx, ms)
 	if err != nil {
-		return err
+		return "", err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.save(ctx, player, ms.Refresh)
+	if err := m.save(ctx, player, ms.Refresh); err != nil {
+		return "", err
+	}
+	delete(m.refreshing, player.ID)
+	return player.ID, nil
 }
 
 func (m *Manager) save(ctx context.Context, player Account, refresh string) error {
@@ -141,57 +152,100 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		return err
 	}
 	for _, a := range list {
-		if a.ID != id {
+		if a.ID != id || a.Kind != Microsoft {
 			continue
 		}
 		if validProfileKey(a) && (m.secrets == nil || m.secrets.Delete(m.key(id)) != nil) {
 			return ErrCredentials
 		}
+		delete(m.refreshing, id)
 		return m.store.Delete(ctx, id)
 	}
 	return ErrNotFound
 }
 
-func (m *Manager) microsoft(ctx context.Context, id string) (Account, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// sessionLocked requires both public membership and a protected session.
+func (m *Manager) sessionLocked(ctx context.Context, id string) (session, error) {
 	list, err := m.store.List(ctx)
 	if err != nil {
-		return Account{}, err
+		return session{}, err
 	}
 	for _, a := range list {
-		if a.ID != id || a.Kind != Microsoft {
-			continue
+		if a.ID == id && a.Kind == Microsoft {
+			return m.read(a)
 		}
-		s, err := m.read(a)
+	}
+	return session{}, fmt.Errorf("未找到所选微软账户，请重新登录：%w", ErrNotFound)
+}
+
+func (m *Manager) microsoft(ctx context.Context, id string) (Account, error) {
+	for {
+		m.mu.Lock()
+		s, err := m.sessionLocked(ctx, id)
 		if err != nil {
+			m.mu.Unlock()
 			return Account{}, err
 		}
 		if s.Profile.ExpiresAt.After(m.auth.now().Add(time.Minute)) {
+			m.mu.Unlock()
 			s.Profile.AccessToken = s.Access
 			return s.Profile, nil
 		}
-		ms, err := m.auth.refresh(ctx, s.Refresh)
-		var player Account
-		if err == nil {
-			player, err = m.auth.exchange(ctx, ms)
-			if err == nil && player.ID != id {
-				err = ErrInvalidRefresh
+		if done := m.refreshing[id]; done != nil {
+			m.mu.Unlock()
+			select {
+			case <-done:
+				continue // Recheck membership and use the renewed session.
+			case <-ctx.Done():
+				return Account{}, ctx.Err()
 			}
 		}
-		if err != nil {
-			// Definitive revocation invalidates offline use too. Network failures do not.
-			if errors.Is(err, ErrNotOwned) || errors.Is(err, ErrNoProfile) || errors.Is(err, ErrInvalidRefresh) {
-				if m.secrets.Delete(m.key(id)) != nil {
-					return Account{}, errors.Join(err, ErrCredentials)
-				}
-			}
-			return Account{}, err
+		if m.refreshing == nil {
+			m.refreshing = make(map[string]chan struct{})
 		}
-		if err := m.save(ctx, player, ms.Refresh); err != nil {
-			return Account{}, err
-		}
-		return player, nil
+		done := make(chan struct{})
+		m.refreshing[id] = done
+		m.mu.Unlock()
+		return m.renew(ctx, s, done)
 	}
-	return Account{}, fmt.Errorf("未找到所选微软账户，请重新登录：%w", ErrNotFound)
+}
+
+func (m *Manager) renew(ctx context.Context, s session, done chan struct{}) (Account, error) {
+	id := s.Profile.ID
+	ms, err := m.auth.refresh(ctx, s.Refresh)
+	var player Account
+	if err == nil {
+		player, err = m.auth.exchange(ctx, ms)
+		if err == nil && player.ID != id {
+			err = ErrInvalidRefresh
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	defer close(done)
+	// Sign-out or a fresh login invalidates even a late revocation response.
+	if m.refreshing[id] != done {
+		return Account{}, ErrInvalidRefresh
+	}
+	delete(m.refreshing, id)
+	current, readErr := m.sessionLocked(ctx, id)
+	if readErr != nil {
+		return Account{}, readErr
+	}
+	if current != s {
+		return Account{}, ErrInvalidRefresh
+	}
+	if err != nil {
+		if errors.Is(err, ErrNotOwned) || errors.Is(err, ErrNoProfile) || errors.Is(err, ErrInvalidRefresh) {
+			if m.secrets.Delete(m.key(id)) != nil {
+				return Account{}, errors.Join(err, ErrCredentials)
+			}
+		}
+		return Account{}, err
+	}
+	if err := m.save(ctx, player, ms.Refresh); err != nil {
+		return Account{}, err
+	}
+	return player, nil
 }

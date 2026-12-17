@@ -46,10 +46,19 @@ func (s *service) BindOffline(ctx context.Context, name, owner string) error {
 	return s.accounts.BindOffline(ctx, name, owner)
 }
 
+func (s *service) RemoveOffline(ctx context.Context, name, owner string) error {
+	return s.accounts.RemoveOffline(ctx, name, owner)
+}
+
 func (s *service) LoginMicrosoft(show func(account.DeviceCode)) task.ID {
 	return s.tasks.Start("微软登录", func(h task.Handle) error {
 		h.SetStage("microsoft")
-		return s.accounts.Login(h.Context(), show)
+		id, err := s.accounts.LoginID(h.Context(), show)
+		if err != nil {
+			return err
+		}
+		s.bus.Publish(event.Event{Kind: MicrosoftSignedIn, TaskID: string(h.ID()), Message: id})
+		return nil
 	})
 }
 
