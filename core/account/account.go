@@ -4,6 +4,8 @@
 // session and its verified profile. FileStore holds public metadata only.
 // Each offline identity has a protected owner binding. Offline launches
 // recheck that owner's local session without refreshing it.
+// Skin and cape changes use only Minecraft Services. Skin avatars are derived
+// from official Minecraft textures without sending session credentials.
 package account
 
 import (

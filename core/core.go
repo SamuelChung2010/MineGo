@@ -22,6 +22,7 @@ package core
 
 import (
 	"context"
+	"image"
 	"net/http"
 
 	"github.com/SamuelChung2010/MineGo/core/account"
@@ -77,6 +78,16 @@ type API interface {
 	LoginMicrosoft(show func(account.DeviceCode)) task.ID
 	// RemoveAccount removes a Microsoft profile and its local credentials.
 	RemoveAccount(context.Context, string) error
+	// SkinProfile reads the active skin and owned capes.
+	SkinProfile(context.Context, string) (account.SkinProfile, error)
+	// SkinAvatar renders an official texture as a player avatar.
+	SkinAvatar(context.Context, string) (*image.RGBA, error)
+	// UploadSkin validates and uploads a local classic or slim PNG.
+	UploadSkin(context.Context, string, string, string) error
+	// ResetSkin restores the default skin.
+	ResetSkin(context.Context, string) error
+	// SetCape selects an owned cape or hides it when capeID is empty.
+	SetCape(context.Context, string, string) error
 
 	// Launch starts an instance: ensure Java, verify files, start the game.
 	Launch(instanceID string) task.ID

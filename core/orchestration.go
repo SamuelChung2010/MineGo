@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"path/filepath"
@@ -437,4 +438,24 @@ func processorMain(path string) (string, error) {
 		}
 	}
 	return "", errors.New("manifest has no valid Main-Class")
+}
+
+func (s *service) SkinProfile(ctx context.Context, id string) (account.SkinProfile, error) {
+	return s.accounts.SkinProfile(ctx, id)
+}
+
+func (s *service) SkinAvatar(ctx context.Context, url string) (*image.RGBA, error) {
+	return s.accounts.SkinAvatar(ctx, url)
+}
+
+func (s *service) UploadSkin(ctx context.Context, id, path, variant string) error {
+	return s.accounts.UploadSkin(ctx, id, path, variant)
+}
+
+func (s *service) ResetSkin(ctx context.Context, id string) error {
+	return s.accounts.ResetSkin(ctx, id)
+}
+
+func (s *service) SetCape(ctx context.Context, id, capeID string) error {
+	return s.accounts.SetCape(ctx, id, capeID)
 }

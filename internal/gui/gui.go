@@ -268,6 +268,7 @@ type Model struct {
 	offlineProfiles     *ui.Signal[[]account.Account]
 	bindOwner           *ui.Signal[string]
 	binding             *ui.Signal[bool]
+	skin                *skinState
 	profiles            *ui.Signal[[]account.Account]
 	selectedProfile     *ui.Signal[string]
 	loginOpen           *ui.Signal[bool]
@@ -363,6 +364,7 @@ func NewModel(api core.API) *Model {
 		offlineProfiles:     ui.NewSignalFunc([]account.Account(nil), nil),
 		bindOwner:           ui.NewSignal(""),
 		binding:             ui.NewSignal(false),
+		skin:                newSkinState(),
 		profiles:            ui.NewSignalFunc([]account.Account(nil), nil),
 		selectedProfile:     ui.NewSignal(""),
 		loginOpen:           ui.NewSignal(false),
@@ -1482,6 +1484,7 @@ func (m *Model) WindowView(minimize, closeWindow func()) {
 	c := ui.Current()
 	m.setPost(c.Post)
 	m.loginDialog()
+	m.watchSkin()
 	m.toast = c.AddToast
 	// Opening the task manager clears the task toasts it now shows.
 	ui.Watch(m.page.Get, func(page, _ string) {
@@ -1769,7 +1772,7 @@ func (m *Model) downloadHubPage(positions map[string]*ui.ScrollState, summary *u
 				})
 			})
 			ui.Row().Style(accountTileStyle).Children(func() {
-				ui.Image(iconDefaultAvatar).Style(avatarFrameStyle)
+				ui.Image(m.skin.avatar.Get).Style(avatarFrameStyle)
 				ui.Column().Style(flexStyle, s.Gap(sp4)).Children(func() {
 					ui.Text(func() string {
 						if m.accountMode.Get() == 0 {
