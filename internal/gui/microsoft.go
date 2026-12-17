@@ -24,11 +24,45 @@ func (m *Model) profile() account.Account {
 	return account.Account{}
 }
 
-func (m *Model) canLaunchProfile() bool {
-	if m.accountMode.Get() == 1 {
-		return m.offlineIdentity().Verified
+// launchAccount returns an owner only when a new binding is required.
+// An existing binding may never fall back to another verified account.
+func (m *Model) launchAccount() (owner, reason string) {
+	const signIn = "请登录拥有 Java 版的微软账户"
+	if m.accountMode.Get() == 0 {
+		a := m.profile()
+		if a.ID == "" {
+			return "", signIn
+		}
+		if !a.Verified {
+			return "", "登录已失效，请重新登录"
+		}
+		return "", ""
 	}
-	return m.profile().Verified
+	name := strings.TrimSpace(m.offlineName.Get())
+	if name == "" {
+		return "", "请输入离线玩家名后再启动"
+	}
+	if account.ValidateOfflineName(name) != nil {
+		return "", "离线玩家名需为 3–16 个英文字母、数字或下划线"
+	}
+	owners := availableOwners(m.profiles.Get())
+	if a := m.offlineIdentity(); a.Owner != "" {
+		if !a.Verified || !slices.ContainsFunc(owners, func(o account.Account) bool { return o.ID == a.Owner }) {
+			return "", "所属账户已失效，请重新登录"
+		}
+		return "", ""
+	}
+	switch len(owners) {
+	case 0:
+		return "", signIn
+	case 1:
+		return owners[0].ID, ""
+	}
+	id := m.bindOwner.Get()
+	if !slices.ContainsFunc(owners, func(o account.Account) bool { return o.ID == id }) {
+		return "", "请选择要绑定的微软账户"
+	}
+	return id, ""
 }
 
 func (m *Model) applyAccounts(list []account.Account, err error) {
@@ -49,9 +83,7 @@ func (m *Model) applyAccounts(list []account.Account, err error) {
 	m.profiles.Set(profiles)
 	m.offlineProfiles.Set(offline)
 	owners := availableOwners(profiles)
-	if len(owners) == 1 {
-		m.bindOwner.Set(owners[0].ID)
-	} else if !slices.ContainsFunc(owners, func(a account.Account) bool { return a.ID == m.bindOwner.Peek() }) {
+	if len(owners) <= 1 || !slices.ContainsFunc(owners, func(a account.Account) bool { return a.ID == m.bindOwner.Peek() }) {
 		m.bindOwner.Set("")
 	}
 	selectedBeforeLoad := m.selectedProfile.Peek()
@@ -108,36 +140,80 @@ func (m *Model) removeProfile() {
 }
 
 func (m *Model) microsoftProfile() {
-	ui.Column().Style(profileBodyStyle, pageMotion, s.Gap(sp12)).Children(func() {
-		ui.Show(func() bool { return len(m.profiles.Get()) > 0 }, func() {
-			m.skinControls()
-			sel := ui.SelectBase(m.selectedProfile)
-			sel.Trigger.Label("切换微软账户").Style(buttonStyle).Children(func() { ui.Text(func() string { return m.profile().Name }) })
-			sel.Popup(func(panel ui.Element) {
-				panel.Style(selectPopupStyle)
-				for _, a := range m.profiles.Peek() {
-					sel.Item(a.ID).Label(a.Name).Style(selectItemStyle).Children(func() { ui.Text(a.Name) })
-				}
+	ui.Show(func() bool { return len(m.profiles.Get()) > 0 }, func() {
+		skins, accounts := ui.NewSignal(false), ui.NewSignal(false)
+		details := ui.NewSignal(false)
+		skinMenu := m.skinControls(skins)
+		profileLayout(func() {
+			ui.Image(m.skin.avatar.Get).Label("微软账户头像").Style(profileAvatarStyle)
+			ui.Box().Style(s.Height(sp32+2), s.Justify(s.Center)).Children(func() {
+				ui.Text(func() string { return m.profile().Name }).Style(strongStyle, s.FontSize(fontAction), s.TextAlign(s.Center), s.SingleLine(true)).TooltipTruncated()
 			})
-			ui.Show(func() bool { return !m.profile().Verified }, func() { ui.Text("登录已失效，请重新登录").Style(captionStyle) })
-			details := ui.NewSignal(false)
-			ui.Row().Style(s.Gap(sp8)).Children(func() {
-				button("查看 UUID").OnClick(func() { details.Set(true) })
-				button("移除账户").Disabled(m.removing).OnClick(m.removeProfile)
+		}, func() {
+			skinMenu()
+			profileTool(iconPencil, "账户详情", func() { details.Set(true) })
+			profileMenu(accounts, iconSwap, "切换账户", m.microsoftChoices)
+		}, func() {
+			ui.Show(func() bool { return !m.profile().Verified }, func() {
+				ui.Text("登录已失效").Style(captionStyle)
+				ghost("重新登录").Disabled(m.removing).OnClick(m.beginLogin)
 			})
-			ui.Dialog(details, func(panel ui.Element) {
-				panel.Label("正版账户详情").Style(profileDialogStyle)
-				ui.Text(func() string { return m.profile().Name }).Style(cardTitleStyle)
-				ui.Text("Minecraft UUID").Style(captionStyle)
-				ui.Text(func() string { return m.profile().UUID })
-				button("关闭").OnClick(func() { details.Set(false) })
-			})
-		}, func() { ui.Icon(iconShield).Style(emptyIconStyle) })
-		ui.Show(func() bool { return len(availableOwners(m.profiles.Get())) == 0 }, func() {
-			ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() { ui.Text(m.ownerHint).Style(captionStyle) })
+		}, func() bool { return skins.Get() || accounts.Get() })
+		m.accountDetails(details)
+	}, func() {
+		ui.Column().Style(profileBodyStyle, pageMotion).Children(func() {
+			ui.Icon(iconShield).Style(emptyIconStyle)
 			ui.Text(ownershipHint).Style(captionStyle, s.TextAlign(s.Center), s.Width(s.Fill))
+			primary("微软登录").Disabled(func() bool { return m.api == nil || m.removing.Get() }).OnClick(m.beginLogin)
 		})
-		primary("微软登录").Disabled(func() bool { return m.api == nil || m.removing.Get() }).OnClick(m.beginLogin)
+	})
+}
+
+func (m *Model) microsoftChoices(menu *ui.MenuParts) {
+	for _, a := range m.profiles.Peek() {
+		menu.RadioItem(m.selectedProfile, a.ID).Label(a.Name).Style(selectItemStyle).Children(func() {
+			ui.Text(func() string {
+				if m.selectedProfile.Get() == a.ID {
+					return "✓"
+				}
+				return ""
+			}).Style(s.Width(optionMarkWidth))
+			ui.Text(a.Name)
+		})
+	}
+	profileMenuSeparator(menu)
+	menu.Item().Label("添加微软账户").Style(selectItemStyle).Disabled(func() bool {
+		return m.api == nil || m.removing.Get()
+	}).OnClick(m.beginLogin).Children(func() { ui.Text("添加微软账户") })
+}
+
+func (m *Model) accountDetails(open *ui.Signal[bool]) {
+	ui.Dialog(open, func(panel ui.Element) {
+		panel.Label("正版账户详情").Style(profileDialogStyle)
+		a := ui.Untrack(m.profile)
+		ui.Text(a.Name).Style(cardTitleStyle)
+		ui.Text("Minecraft UUID").Style(captionStyle)
+		ui.Text(a.UUID)
+		confirm := ui.NewSignal(false)
+		ui.Show(confirm, func() {
+			ui.Text("确认从本机移除 " + a.Name + "？关联的离线名将需要重新登录此账户。").Style(errorTextStyle)
+			ui.Row().Style(lineStyle, s.Justify(s.End)).Children(func() {
+				button("取消").OnClick(func() { confirm.Set(false) })
+				button("确认移除").Style(errorTextStyle).Disabled(func() bool {
+					return m.removing.Get() || m.selectedProfile.Get() != a.ID
+				}).OnClick(func() {
+					open.Set(false)
+					m.removeProfile()
+				})
+			})
+		}, func() {
+			ui.Row().Style(lineStyle).Children(func() {
+				ghost("移除账户").Style(errorTextStyle).Disabled(func() bool { return m.api == nil || m.removing.Get() || m.binding.Get() }).OnClick(func() { confirm.Set(true) })
+				ui.Spacer()
+				button("复制 UUID").OnClick(func() { ui.Current().WriteClipboard(a.UUID) })
+				button("关闭").OnClick(func() { open.Set(false) })
+			})
+		})
 	})
 }
 
@@ -229,7 +305,7 @@ func (m *Model) loginEvent(ev event.Event) {
 func availableOwners(profiles []account.Account) []account.Account {
 	var owners []account.Account
 	for _, a := range profiles {
-		if a.Verified {
+		if a.Kind == account.Microsoft && a.Verified && a.ID != "" {
 			owners = append(owners, a)
 		}
 	}
@@ -255,34 +331,40 @@ func (m *Model) ownerHint() string {
 }
 
 func (m *Model) ownerControls() {
-	ui.Column().Style(s.Height(sp32+sp12), s.Align(s.Center)).Children(func() {
-		ui.Show(func() bool { return m.offlineIdentity().Owner != "" }, func() {
-			ui.Row().Style(lineStyle).Children(func() {
-				ui.Text(m.ownerHint).Style(captionStyle, s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
-				button("移除").Disabled(func() bool { return m.api == nil || m.removing.Get() || !m.offlineIdentity().Verified }).OnClick(m.removeOffline)
-			})
-		}, func() {
-			ui.Row().Style(lineStyle).Children(func() {
-				sel := ui.SelectBase(m.bindOwner)
-				sel.Trigger.Label("所属微软账户").Style(buttonStyle).Children(func() {
-					ui.Text(func() string {
-						for _, a := range availableOwners(m.profiles.Get()) {
-							if a.ID == m.bindOwner.Get() {
-								return a.Name
-							}
-						}
-						return "选择账户"
-					})
-				})
-				sel.Popup(func(panel ui.Element) {
-					panel.Style(selectPopupStyle)
-					for _, a := range availableOwners(m.profiles.Peek()) {
-						sel.Item(a.ID).Label(a.Name).Style(selectItemStyle).Children(func() { ui.Text(a.Name) })
+	// A choice for one new name is not consent to bind the next.
+	ui.Watch(m.offlineName.Get, func(_, _ string) { m.bindOwner.Set("") })
+	ui.Show(func() bool {
+		return m.offlineIdentity().Owner == "" && len(availableOwners(m.profiles.Get())) > 1
+	}, func() {
+		ui.Text("绑定到").Style(captionStyle)
+		sel := ui.SelectBase(m.bindOwner)
+		sel.Trigger.Label("所属微软账户").Style(ghostStyle, s.MinWidth(0), s.Gap(sp4)).Disabled(m.binding).Children(func() {
+			ui.Text(func() string {
+				for _, a := range availableOwners(m.profiles.Get()) {
+					if a.ID == m.bindOwner.Get() {
+						return a.Name
 					}
-				})
-				button("绑定").Disabled(func() bool { return m.binding.Get() || m.removing.Get() || m.bindOwner.Get() == "" || m.api == nil }).OnClick(m.bindOffline)
-			})
+				}
+				return "选择账户"
+			}).Style(s.SingleLine(true), s.MinWidth(0)).TooltipTruncated()
+			ui.Icon(iconChevronDown).Style(square(iconSmall))
 		})
+		sel.Popup(func(panel ui.Element) {
+			panel.Style(selectPopupStyle, s.MinWidth(fieldMinWidth))
+			for _, a := range availableOwners(m.profiles.Peek()) {
+				sel.Item(a.ID).Label(a.Name).Style(selectItemStyle).Children(func() { ui.Text(a.Name) })
+			}
+		})
+	}, func() {
+		ui.Text(func() string {
+			if m.offlineIdentity().Owner != "" {
+				return m.ownerHint()
+			}
+			if owners := availableOwners(m.profiles.Get()); len(owners) == 1 {
+				return "启动时将绑定到 " + owners[0].Name
+			}
+			return ""
+		}).Style(captionStyle, s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
 	})
 }
 
@@ -309,28 +391,48 @@ func (m *Model) removeOffline() {
 	}()
 }
 
-func (m *Model) bindOffline() {
-	name := strings.TrimSpace(m.offlineName.Peek())
-	if name == "" {
-		m.launchNotice.Set("请输入离线玩家名后再启动")
+// Read the protected binding back through Core before continuing. A slow
+// bind must never launch a different player or version selected meanwhile.
+func (m *Model) bindOffline(name, owner, instanceID string) {
+	ctx, post := m.baseContext(), m.getPost()
+	if m.api == nil || post == nil {
+		m.launchNotice.Set(account.ErrOwnershipRequired.Error())
 		return
 	}
-	if account.ValidateOfflineName(name) != nil {
-		m.launchNotice.Set("离线玩家名需为 3–16 个英文字母、数字或下划线")
-		return
-	}
-	owner := m.bindOwner.Peek()
-	ctx := m.baseContext()
 	m.binding.Set(true)
 	m.launchNotice.Set("")
+	m.accountSeq++
+	seq := m.accountSeq
 	go func() {
 		err := m.api.BindOffline(ctx, name, owner)
-		m.Post(func() {
+		list, readErr := m.api.Accounts(ctx)
+		post(func() {
 			m.binding.Set(false)
+			if ctx.Err() != nil {
+				return
+			}
+			if seq == m.accountSeq {
+				m.applyAccounts(list, readErr)
+			} else {
+				m.reloadAccounts(post)
+			}
 			if err != nil {
 				m.launchNotice.Set("绑定失败：" + err.Error())
+				return
 			}
-			m.reloadAccounts(m.getPost())
+			if readErr != nil {
+				return
+			}
+			inst, ok := m.selectedInstancePeek()
+			if seq != m.accountSeq || !ok || inst.ID != instanceID || m.accountMode.Peek() != 1 || strings.TrimSpace(m.offlineName.Peek()) != name {
+				m.launchNotice.Set("账户或版本已变化，请重新启动")
+				return
+			}
+			if a := m.offlineIdentity(); !a.Verified || a.Owner != owner {
+				m.launchNotice.Set(account.ErrOwnershipRequired.Error())
+				return
+			}
+			m.startLaunch()
 		})
 	}()
 }
