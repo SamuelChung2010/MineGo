@@ -653,10 +653,7 @@ func TestOfflineNameValidated(t *testing.T) {
 	fc, _, tt := newWiredTestHarness(t, fakecore.Options{})
 	for _, name := range []string{"ab", "Steve Jobs", "名字很长的玩家"} {
 		clearAndType(t, tt, "离线玩家名", name)
-		if err := tt.Click("绑定"); err != nil {
-			t.Fatal(err)
-		}
-		if !tt.HasText("离线玩家名需为 3–16 个英文字母、数字或下划线") {
+		if !launchDisabled(t, tt) || !tt.HasText("离线玩家名需为 3–16 个英文字母、数字或下划线") {
 			t.Errorf("%q accepted: %q", name, tt.Texts())
 		}
 	}

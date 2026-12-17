@@ -152,10 +152,7 @@ func TestHomePage(t *testing.T) {
 
 	// Empty player name should show validation message instead of launching.
 	clearAndType(t, tt, "离线玩家名", "")
-	if err := tt.Click("绑定"); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("请输入离线玩家名") {
+	if !launchDisabled(t, tt) || !tt.HasText("请输入离线玩家名") {
 		t.Errorf("expected empty player name validation, got %q", tt.Texts())
 	}
 
@@ -168,10 +165,6 @@ func TestHomePage(t *testing.T) {
 	}
 	clearAndType(t, tt, "离线玩家名", "Alex")
 
-	if err := tt.Click("绑定"); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, tt, "bound Alex", func() bool { return !launchDisabled(t, tt) })
 	if err := tt.Click("启动游戏"); err != nil {
 		t.Fatal(err)
 	}
@@ -555,20 +548,12 @@ func TestLaunchWaitsForSettingsSaveAndHandlesError(t *testing.T) {
 	})
 
 	clearAndType(t, tt, "离线玩家名", "Notch")
-	if err := tt.Click("绑定"); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, tt, "bound Notch", func() bool { return !launchDisabled(t, tt) })
 	if err := tt.Click("启动游戏"); err != nil {
 		t.Fatal(err)
 	}
 
-	// Wait until SaveSettings is in flight; Launch must NOT have been called yet.
-	select {
-	case <-wrapped.saveStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for SaveSettings to start")
-	}
+	// The binding completes on the UI thread before SaveSettings starts.
+	waitUntil(t, tt, "settings save after binding", func() bool { return len(wrapped.saveStarted) != 0 })
 	if got := wrapped.launched.Load(); got != 0 {
 		t.Fatalf("Launch called %d times before SaveSettings finished", got)
 	}

@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/SamuelChung2010/MineGo/core"
-	"github.com/SamuelChung2010/MineGo/core/account"
 	"github.com/SamuelChung2010/MineGo/core/settings"
 	"github.com/SamuelChung2010/MineGo/core/task"
 	s "github.com/egoist/mygo/style"
@@ -35,17 +34,30 @@ func (m *Model) launchSidebar() {
 		})
 
 		ui.Column().Style(launchActionsStyle).Children(func() {
+			reason := ui.NewMemo(func() string {
+				_, why := m.launchAccount()
+				return why
+			})
+			ui.Show(func() bool {
+				return reason.Get() != "" && m.launchState.Get() != "running" && m.launchState.Get() != "playing"
+			}, func() {
+				ui.Text(reason).Style(captionStyle, s.Width(s.Fill), s.SingleLine(true), s.TextAlign(s.Center),
+					s.Position(s.Absolute), s.Top(-sp24)).TooltipTruncated()
+			})
 			ui.Show(func() bool { return m.launchState.Get() == "running" }, func() {
 				button("取消启动").Style(s.Width(s.Fill)).OnClick(m.cancelLaunch)
 			})
 			ui.ButtonBase().Label("启动游戏").Style(primaryLaunchBtnStyle).
 				Disabled(func() bool {
 					state := m.launchState.Get()
-					return state == "running" || state == "playing" || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get() || m.removing.Get() || !m.canLaunchProfile()
+					return state == "running" || state == "playing" || len(m.instances.Get()) == 0 || !m.settingsLoaded.Get() || m.creatingInstance.Get() || m.removing.Get() || m.binding.Get() || reason.Get() != ""
 				}).OnClick(m.startLaunch).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(sp8)).Children(func() {
 					ui.Icon(iconPlay).Style(square(iconSmall))
 					ui.Text(func() string {
+						if m.binding.Get() {
+							return "正在绑定…"
+						}
 						switch m.launchState.Get() {
 						case "playing":
 							return "游戏运行中…"
@@ -185,28 +197,25 @@ func (m *Model) launchRecord() {
 }
 
 func (m *Model) startLaunch() {
-	if !m.canLaunchProfile() {
-		m.launchNotice.Set(account.ErrOwnershipRequired.Error())
+	if m.binding.Peek() || m.removing.Peek() || m.creatingInstance.Peek() || m.launchState.Peek() == "running" || m.launchState.Peek() == "playing" {
+		return
+	}
+	owner, reason := m.launchAccount()
+	if reason != "" {
+		m.launchNotice.Set(reason)
 		return
 	}
 	if m.api != nil && !m.settingsLoaded.Peek() {
 		m.launchNotice.Set("正在加载配置，请稍候再启动")
 		return
 	}
-	if m.accountMode.Peek() == 1 {
-		name := strings.TrimSpace(m.offlineName.Peek())
-		if name == "" {
-			m.launchNotice.Set("请输入离线玩家名后再启动")
-			return
-		}
-		if account.ValidateOfflineName(name) != nil {
-			m.launchNotice.Set("离线玩家名需为 3–16 个英文字母、数字或下划线")
-			return
-		}
-	}
 	inst, ok := m.selectedInstancePeek()
 	if !ok {
 		m.launchNotice.Set("请先安装一个游戏版本。")
+		return
+	}
+	if owner != "" {
+		m.bindOffline(strings.TrimSpace(m.offlineName.Peek()), owner, inst.ID)
 		return
 	}
 	seq := m.beginLaunchAttempt()

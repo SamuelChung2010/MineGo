@@ -416,7 +416,7 @@ func TestHomePageAccountModeToggleAndMicrosoftProfile(t *testing.T) {
 	if err := tt.Click("正版"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Alex") || !tt.HasText("微软登录") || launchDisabled(t, tt) {
+	if !tt.HasText("Alex") || tt.HasText("微软登录") || launchDisabled(t, tt) {
 		t.Fatalf("missing verified profile: %q", tt.Texts())
 	}
 	if _, ok := tt.Find("离线玩家名"); ok {

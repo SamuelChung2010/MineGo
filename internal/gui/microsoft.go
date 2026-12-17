@@ -24,11 +24,45 @@ func (m *Model) profile() account.Account {
 	return account.Account{}
 }
 
-func (m *Model) canLaunchProfile() bool {
-	if m.accountMode.Get() == 1 {
-		return m.offlineIdentity().Verified
+// launchAccount returns an owner only when a new binding is required.
+// An existing binding may never fall back to another verified account.
+func (m *Model) launchAccount() (owner, reason string) {
+	const signIn = "需先登录一个拥有 Java 版的微软账户"
+	if m.accountMode.Get() == 0 {
+		a := m.profile()
+		if a.ID == "" {
+			return "", signIn
+		}
+		if !a.Verified {
+			return "", "登录已失效，请重新登录"
+		}
+		return "", ""
 	}
-	return m.profile().Verified
+	name := strings.TrimSpace(m.offlineName.Get())
+	if name == "" {
+		return "", "请输入离线玩家名后再启动"
+	}
+	if account.ValidateOfflineName(name) != nil {
+		return "", "离线玩家名需为 3–16 个英文字母、数字或下划线"
+	}
+	owners := availableOwners(m.profiles.Get())
+	if a := m.offlineIdentity(); a.Owner != "" {
+		if !a.Verified || !slices.ContainsFunc(owners, func(o account.Account) bool { return o.ID == a.Owner }) {
+			return "", "需重新登录 " + a.OwnerName + " 的微软账户"
+		}
+		return "", ""
+	}
+	switch len(owners) {
+	case 0:
+		return "", signIn
+	case 1:
+		return owners[0].ID, ""
+	}
+	id := m.bindOwner.Get()
+	if !slices.ContainsFunc(owners, func(o account.Account) bool { return o.ID == id }) {
+		return "", "请选择要绑定的微软账户"
+	}
+	return id, ""
 }
 
 func (m *Model) applyAccounts(list []account.Account, err error) {
@@ -49,9 +83,7 @@ func (m *Model) applyAccounts(list []account.Account, err error) {
 	m.profiles.Set(profiles)
 	m.offlineProfiles.Set(offline)
 	owners := availableOwners(profiles)
-	if len(owners) == 1 {
-		m.bindOwner.Set(owners[0].ID)
-	} else if !slices.ContainsFunc(owners, func(a account.Account) bool { return a.ID == m.bindOwner.Peek() }) {
+	if len(owners) <= 1 || !slices.ContainsFunc(owners, func(a account.Account) bool { return a.ID == m.bindOwner.Peek() }) {
 		m.bindOwner.Set("")
 	}
 	selectedBeforeLoad := m.selectedProfile.Peek()
@@ -273,7 +305,7 @@ func (m *Model) loginEvent(ev event.Event) {
 func availableOwners(profiles []account.Account) []account.Account {
 	var owners []account.Account
 	for _, a := range profiles {
-		if a.Verified {
+		if a.Kind == account.Microsoft && a.Verified && a.ID != "" {
 			owners = append(owners, a)
 		}
 	}
@@ -299,6 +331,8 @@ func (m *Model) ownerHint() string {
 }
 
 func (m *Model) ownerControls() {
+	// A choice for one new name is not consent to bind the next.
+	ui.Watch(m.offlineName.Get, func(_, _ string) { m.bindOwner.Set("") })
 	ui.Show(func() bool {
 		return m.offlineIdentity().Owner == "" && len(availableOwners(m.profiles.Get())) > 1
 	}, func() {
@@ -357,28 +391,48 @@ func (m *Model) removeOffline() {
 	}()
 }
 
-func (m *Model) bindOffline() {
-	name := strings.TrimSpace(m.offlineName.Peek())
-	if name == "" {
-		m.launchNotice.Set("请输入离线玩家名后再启动")
+// Read the protected binding back through Core before continuing. A slow
+// bind must never launch a different player or version selected meanwhile.
+func (m *Model) bindOffline(name, owner, instanceID string) {
+	ctx, post := m.baseContext(), m.getPost()
+	if m.api == nil || post == nil {
+		m.launchNotice.Set(account.ErrOwnershipRequired.Error())
 		return
 	}
-	if account.ValidateOfflineName(name) != nil {
-		m.launchNotice.Set("离线玩家名需为 3–16 个英文字母、数字或下划线")
-		return
-	}
-	owner := m.bindOwner.Peek()
-	ctx := m.baseContext()
 	m.binding.Set(true)
 	m.launchNotice.Set("")
+	m.accountSeq++
+	seq := m.accountSeq
 	go func() {
 		err := m.api.BindOffline(ctx, name, owner)
-		m.Post(func() {
+		list, readErr := m.api.Accounts(ctx)
+		post(func() {
 			m.binding.Set(false)
+			if ctx.Err() != nil {
+				return
+			}
+			if seq == m.accountSeq {
+				m.applyAccounts(list, readErr)
+			} else {
+				m.reloadAccounts(post)
+			}
 			if err != nil {
 				m.launchNotice.Set("绑定失败：" + err.Error())
+				return
 			}
-			m.reloadAccounts(m.getPost())
+			if readErr != nil {
+				return
+			}
+			inst, ok := m.selectedInstancePeek()
+			if seq != m.accountSeq || !ok || inst.ID != instanceID || m.accountMode.Peek() != 1 || strings.TrimSpace(m.offlineName.Peek()) != name {
+				m.launchNotice.Set("账户或版本已变化，请重新启动")
+				return
+			}
+			if a := m.offlineIdentity(); !a.Verified || a.Owner != owner {
+				m.launchNotice.Set(account.ErrOwnershipRequired.Error())
+				return
+			}
+			m.startLaunch()
 		})
 	}()
 }
