@@ -36,18 +36,30 @@ func (h *Hasher) Sum() Digests {
 
 // HashFile reads path once, checking for cancellation between chunks.
 func HashFile(ctx context.Context, path string) (Digests, error) {
+	return HashFileBuffer(ctx, path, nil)
+}
+
+// HashBufferSize is the file read size between cancellation checks.
+const HashBufferSize = 32 << 10
+
+// HashFileBuffer works like HashFile, using the first HashBufferSize bytes
+// of buf as scratch space. Shorter buffers are ignored. The caller may
+// reuse buf once HashFileBuffer returns.
+func HashFileBuffer(ctx context.Context, path string, buf []byte) (Digests, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Digests{}, err
 	}
 	defer f.Close()
 	h := NewHasher()
-	buf := make([]byte, 32<<10)
+	if len(buf) < HashBufferSize {
+		buf = make([]byte, HashBufferSize)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return Digests{}, err
 		}
-		n, err := f.Read(buf)
+		n, err := f.Read(buf[:HashBufferSize])
 		h.Write(buf[:n])
 		if err == io.EOF {
 			return h.Sum(), nil

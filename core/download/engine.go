@@ -143,8 +143,8 @@ type job struct {
 // Combine compatible requirements before doing any I/O. A weaker duplicate
 // must never silently discard a required flag, digest or executable bit.
 func plan(files []File) []job {
-	var jobs []job
-	index := make(map[string]int)
+	jobs := make([]job, 0, len(files))
+	index := make(map[string]int, len(files))
 	for _, f := range files {
 		i, ok := index[f.Path]
 		if !ok {
@@ -220,6 +220,7 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 	// Every distinct file counts in the items total; one already present
 	// counts as done at once. Bytes count only what will be transferred.
 	var present, total int64
+	checker := fileChecker{hashCache: e.cache}
 	// Reserve paths without waiting. Two overlapping batches may each own
 	// part of the other's work, so no waiter may block this planning pass.
 	for i := range jobs {
@@ -237,7 +238,7 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 		if !j.owner {
 			continue
 		}
-		r.Skipped, r.Err = e.cache.present(ctx, j.file)
+		r.Skipped, r.Err = checker.present(ctx, j.file)
 		if r.Skipped {
 			present++
 		}
@@ -303,7 +304,8 @@ func (e *engine) run(ctx context.Context, j job, p *progress) Result {
 			held = err == nil
 			ok := false
 			if held {
-				ok, err = e.cache.present(ctx, f)
+				checker := fileChecker{hashCache: e.cache}
+				ok, err = checker.present(ctx, f)
 			}
 			if ok || err != nil {
 				if held {

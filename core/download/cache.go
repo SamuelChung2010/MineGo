@@ -26,11 +26,11 @@ type hashCache struct {
 	path     string
 	entries  map[string]cacheEntry
 	dirty    bool
-	hashFile func(context.Context, string) (fsutil.Digests, error)
+	hashFile func(context.Context, string, []byte) (fsutil.Digests, error)
 }
 
 func newCache(path string) *hashCache {
-	c := &hashCache{path: path, hashFile: fsutil.HashFile}
+	c := &hashCache{path: path, hashFile: fsutil.HashFileBuffer}
 	if path != "" {
 		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &c.entries) != nil {
 			c.entries = nil
@@ -61,7 +61,14 @@ func (c *hashCache) remember(path string, entry cacheEntry) {
 	c.dirty = true
 }
 
-func (c *hashCache) lookup(ctx context.Context, path string, info os.FileInfo) (Hash, error) {
+// A fileChecker belongs to one serial pass or takeover. Only the cache
+// is shared across goroutines, never the scratch buffer.
+type fileChecker struct {
+	*hashCache
+	buf []byte
+}
+
+func (c *fileChecker) lookup(ctx context.Context, path string, info os.FileInfo) (Hash, error) {
 	c.mu.Lock()
 	entry, ok := c.entries[path]
 	c.mu.Unlock()
@@ -74,7 +81,10 @@ func (c *hashCache) lookup(ctx context.Context, path string, info os.FileInfo) (
 		}
 		return entry.Hash, nil
 	}
-	got, err := c.hashFile(ctx, path)
+	if c.buf == nil {
+		c.buf = make([]byte, fsutil.HashBufferSize)
+	}
+	got, err := c.hashFile(ctx, path, c.buf)
 	if err != nil {
 		return Hash{}, err
 	}
@@ -102,7 +112,7 @@ func verify(want, got Hash) error {
 	return nil
 }
 
-func (c *hashCache) present(ctx context.Context, f File) (bool, error) {
+func (c *fileChecker) present(ctx context.Context, f File) (bool, error) {
 	info, err := os.Lstat(f.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
