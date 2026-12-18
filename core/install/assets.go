@@ -68,12 +68,12 @@ func (v *vanilla) planAssets(ctx context.Context, root string, p *installPlan, i
 			return fmt.Errorf("invalid asset hash for %q", name)
 		}
 		if parsed.Virtual {
-			if _, err := gamePath(root, "assets/virtual/"+index.ID+"/"+name); err != nil {
+			if _, err := planPath(root, "assets/virtual/"+index.ID+"/"+name, p.parents); err != nil {
 				return err
 			}
 		}
 		if parsed.MapResources {
-			if _, err := gamePath(root, "resources/"+name); err != nil {
+			if _, err := planPath(root, "resources/"+name, p.parents); err != nil {
 				return err
 			}
 		}
@@ -174,6 +174,15 @@ func parseIndex(file download.File, src io.Reader) (assetIndex, []byte, error) {
 }
 
 func (p *installPlan) saveIndex() error {
+	// Install calls this before publishing the index or fetching any files,
+	// even with a local or absent index. Recheck each distinct parent here:
+	// a directory could have been replaced since its first use in the plan.
+	for path := range p.parents {
+		if err := inspectGamePath(path, true); err != nil {
+			return err
+		}
+	}
+	p.parents = nil
 	if p.assetIndex == nil || p.assetIndex.indexData == nil {
 		return nil
 	}

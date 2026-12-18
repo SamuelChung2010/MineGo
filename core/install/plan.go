@@ -24,6 +24,7 @@ const (
 type installPlan struct {
 	Plan
 	paths      map[string]int
+	parents    map[string]struct{} // only makePlan enables parent deduplication
 	natives    []nativeArchive
 	assetIndex *assetPlan
 }
@@ -44,7 +45,11 @@ func (v *vanilla) makePlan(ctx context.Context, req Request, dir string) (*insta
 	if version == nil || version.ID != req.VersionID {
 		return nil, fmt.Errorf("install: metadata did not resolve to version %q", req.VersionID)
 	}
-	p := &installPlan{Plan: Plan{Version: version}, paths: make(map[string]int)}
+	p := &installPlan{
+		Plan:    Plan{Version: version},
+		paths:   make(map[string]int),
+		parents: make(map[string]struct{}),
+	}
 	client := version.Downloads["client"]
 	jarDir, jarID := dir, req.VersionID
 	if version.InheritsFrom != "" && version.Jar != "" {
@@ -132,7 +137,7 @@ func (p *installPlan) addLibrary(base, mavenURL, rel string, artifact *meta.Libr
 }
 
 func (p *installPlan) add(base, rel string, d meta.Download, candidates func(string) []string) error {
-	path, err := gamePath(base, rel)
+	path, err := planPath(base, rel, p.parents)
 	if err != nil {
 		return err
 	}
@@ -199,6 +204,12 @@ func validSHA1(hash string) bool {
 // a Windows separator or alternate stream would otherwise be a plain name.
 // It rejects symlinks below the base before callers read or write the path.
 func gamePath(base, rel string) (string, error) {
+	return planPath(base, rel, nil)
+}
+
+// A nil set requests a full walk. Only the serial plan builder may skip
+// previously checked parents, never the target (even for duplicate files).
+func planPath(base, rel string, parents map[string]struct{}) (string, error) {
 	if rel == "." || !fs.ValidPath(rel) || strings.ContainsAny(rel, "\\:\x00") {
 		return "", fmt.Errorf("install: invalid game path %q: %w", rel, fsutil.ErrOutside)
 	}
@@ -210,14 +221,40 @@ func gamePath(base, rel string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("install: game path %q: %w", rel, err)
 	}
-	for path := target; path != filepath.Clean(base); path = filepath.Dir(path) {
-		info, err := os.Lstat(path)
-		if err != nil && !os.IsNotExist(err) {
-			return "", fmt.Errorf("install: inspect game path %q: %w", path, err)
+	if err := inspectGamePath(target, false); err != nil {
+		return "", err
+	}
+	base = filepath.Clean(base)
+	for path := filepath.Dir(target); path != base; path = filepath.Dir(path) {
+		if _, ok := parents[path]; ok {
+			continue
 		}
-		if err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("install: symlink in game path %q: %w", path, fsutil.ErrOutside)
+		if err := inspectGamePath(path, true); err != nil {
+			return "", err
+		}
+		if parents != nil {
+			parents[path] = struct{}{}
 		}
 	}
 	return target, nil
+}
+
+func inspectGamePath(path string, parent bool) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("install: inspect game path %q: %w", path, err)
+	}
+	mode := info.Mode()
+	if mode&os.ModeSymlink != 0 {
+		return fmt.Errorf("install: symlink in game path %q: %w", path, fsutil.ErrOutside)
+	}
+	// Since Go 1.23 Windows junctions can be irregular, not symlinks.
+	// A target may itself become the base of a later path check.
+	if mode&os.ModeIrregular != 0 || parent && mode.Type() != os.ModeDir {
+		return fmt.Errorf("install: unsafe game path %q: %w", path, fsutil.ErrOutside)
+	}
+	return nil
 }
