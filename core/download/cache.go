@@ -61,7 +61,7 @@ func (c *hashCache) remember(path string, entry cacheEntry) {
 	c.dirty = true
 }
 
-// A fileChecker belongs to one serial pass or takeover. Only the cache
+// A fileChecker belongs to one serial pass, worker or takeover. Only the cache
 // is shared across goroutines, never the scratch buffer.
 type fileChecker struct {
 	*hashCache

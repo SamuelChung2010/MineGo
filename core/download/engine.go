@@ -20,8 +20,8 @@ type Options struct {
 	// Concurrency defaults to 8. PerHost defaults to 4. At most
 	// 4×Concurrency files are worked on at once: transfers with the disk
 	// work around them, and re-checks of files taken over from a cancelled
-	// Fetch; the rest wait their turn. Not counted: each Fetch first checks
-	// its own files one at a time, outside the limit.
+	// Fetch; the rest wait their turn. Initial local checks have a
+	// separate per-Fetch bound outside this limit.
 	Concurrency, PerHost int
 	// Retries is the number of additional rounds over the ordered sources.
 	// Zero tries each source once. Backoff defaults to 250 ms and doubles up to 30 s.
@@ -108,9 +108,8 @@ func (e *engine) claim(f File) (*flight, bool) {
 
 // take waits for one of the engine's slots unless ctx ends first. An owner
 // takes a slot before it downloads its file, or re-checks a file it took
-// over. The first pass of each Fetch takes none: it checks the files one at
-// a time, and waiting here would queue it behind every transfer. A
-// goroutine holds at most one slot and never waits for another flight
+// over. Initial checks use no slots, so they never queue behind transfers.
+// A goroutine holds at most one slot and never waits for another flight
 // while holding it, so waiting here cannot deadlock.
 func (e *engine) take(ctx context.Context) error {
 	select {
@@ -206,7 +205,16 @@ func (m *meter) add(n int64) {
 	m.p.Add(0, n)
 }
 
+const (
+	checkWorkers      = 4
+	minParallelChecks = 16
+)
+
 func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report, error) {
+	return e.fetch(ctx, files, h, checkWorkers)
+}
+
+func (e *engine) fetch(ctx context.Context, files []File, h task.Handle, workers int) (Report, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(h.Context(), cancel)
@@ -217,9 +225,7 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 	jobs := plan(files)
 	report := Report{Results: make([]Result, len(jobs))}
 	p := &progress{Handle: h}
-	// Every distinct file counts in the items total; one already present
-	// counts as done at once. Bytes count only what will be transferred.
-	var present, total int64
+	serial := workers <= 1 || len(jobs) < minParallelChecks
 	checker := fileChecker{hashCache: e.cache}
 	// Reserve paths without waiting. Two overlapping batches may each own
 	// part of the other's work, so no waiter may block this planning pass.
@@ -235,17 +241,23 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 			continue
 		}
 		j.current, j.owner = e.claim(j.file)
-		if !j.owner {
-			continue
+		if serial && j.owner {
+			e.checkOwner(ctx, &checker, j, r)
 		}
-		r.Skipped, r.Err = checker.present(ctx, j.file)
-		if r.Skipped {
+	}
+	if !serial {
+		e.checkOwners(ctx, jobs, report.Results, workers)
+	}
+
+	// Only pending owners have a transfer budget. Waiters account for
+	// their bytes in run if they take over a file.
+	var present, total int64
+	for i := range jobs {
+		j := &jobs[i]
+		if report.Results[i].Skipped {
 			present++
 		}
-		if r.Skipped || r.Err != nil {
-			j.current.result = *r
-			e.finish(j.current, ctx)
-			j.current = nil
+		if !j.owner || j.current == nil {
 			continue
 		}
 		j.planned = plannedBytes(j.file)
@@ -274,6 +286,40 @@ func (e *engine) Fetch(ctx context.Context, files []File, h task.Handle) (Report
 		}
 	}
 	return report, errors.Join(append(errs, ctx.Err())...)
+}
+
+// Each index goes to one worker. On cancellation the remaining owners
+// still need their flights closed, but require no more file I/O.
+func (e *engine) checkOwners(ctx context.Context, jobs []job, results []Result, workers int) {
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			checker := fileChecker{hashCache: e.cache}
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(jobs) {
+					return
+				}
+				if jobs[i].owner {
+					e.checkOwner(ctx, &checker, &jobs[i], &results[i])
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func (e *engine) checkOwner(ctx context.Context, checker *fileChecker, j *job, r *Result) {
+	r.Err = ctx.Err()
+	if r.Err == nil {
+		r.Skipped, r.Err = checker.present(ctx, j.file)
+	}
+	if r.Skipped || r.Err != nil {
+		j.current.result = *r
+		e.finish(j.current, ctx)
+		j.current = nil
+	}
 }
 
 func (e *engine) run(ctx context.Context, j job, p *progress) Result {
