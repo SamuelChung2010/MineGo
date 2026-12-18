@@ -20,7 +20,11 @@ func (b *testBackend) Get(key string) ([]byte, error) {
 	}
 	return nil, mygo.ErrSecretNotFound
 }
-func (b *testBackend) Set(key string, v []byte) error {
+func (b *testBackend) Set(key string, v []byte, options ...mygo.SecretOptions) error {
+	// The store keeps the default policy: no ThisDeviceOnly, no presence.
+	if len(options) > 0 {
+		return errors.New("unexpected secret options")
+	}
 	if len(v) > mygo.MaxSecretSize || len(b.entries) == b.failAt {
 		return errors.New("set failed")
 	}
