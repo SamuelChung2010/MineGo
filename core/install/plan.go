@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ const (
 type installPlan struct {
 	Plan
 	paths      map[string]int
+	parents    map[string]struct{} // only makePlan enables parent deduplication
 	natives    []nativeArchive
 	assetIndex *assetPlan
 }
@@ -44,7 +46,11 @@ func (v *vanilla) makePlan(ctx context.Context, req Request, dir string) (*insta
 	if version == nil || version.ID != req.VersionID {
 		return nil, fmt.Errorf("install: metadata did not resolve to version %q", req.VersionID)
 	}
-	p := &installPlan{Plan: Plan{Version: version}, paths: make(map[string]int)}
+	p := &installPlan{
+		Plan:    Plan{Version: version},
+		paths:   make(map[string]int),
+		parents: make(map[string]struct{}),
+	}
 	client := version.Downloads["client"]
 	jarDir, jarID := dir, req.VersionID
 	if version.InheritsFrom != "" && version.Jar != "" {
@@ -132,7 +138,7 @@ func (p *installPlan) addLibrary(base, mavenURL, rel string, artifact *meta.Libr
 }
 
 func (p *installPlan) add(base, rel string, d meta.Download, candidates func(string) []string) error {
-	path, err := gamePath(base, rel)
+	path, err := planPath(base, rel, p.parents)
 	if err != nil {
 		return err
 	}
@@ -199,6 +205,12 @@ func validSHA1(hash string) bool {
 // a Windows separator or alternate stream would otherwise be a plain name.
 // It rejects symlinks below the base before callers read or write the path.
 func gamePath(base, rel string) (string, error) {
+	return planPath(base, rel, nil)
+}
+
+// A nil set requests a full walk. Only the serial plan builder may skip
+// previously checked parents, never the target (even for duplicate files).
+func planPath(base, rel string, parents map[string]struct{}) (string, error) {
 	if rel == "." || !fs.ValidPath(rel) || strings.ContainsAny(rel, "\\:\x00") {
 		return "", fmt.Errorf("install: invalid game path %q: %w", rel, fsutil.ErrOutside)
 	}
@@ -210,14 +222,77 @@ func gamePath(base, rel string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("install: game path %q: %w", rel, err)
 	}
-	for path := target; path != filepath.Clean(base); path = filepath.Dir(path) {
-		info, err := os.Lstat(path)
-		if err != nil && !os.IsNotExist(err) {
-			return "", fmt.Errorf("install: inspect game path %q: %w", path, err)
+	if err := inspectGamePath(target, false); err != nil {
+		return "", err
+	}
+	base = filepath.Clean(base)
+	for path := filepath.Dir(target); path != base; path = filepath.Dir(path) {
+		if _, ok := parents[path]; ok {
+			continue
 		}
-		if err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("install: symlink in game path %q: %w", path, fsutil.ErrOutside)
+		if err := inspectGamePath(path, true); err != nil {
+			return "", err
+		}
+		if parents != nil {
+			parents[path] = struct{}{}
 		}
 	}
 	return target, nil
+}
+
+func inspectGamePath(path string, parent bool) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("install: inspect game path %q: %w", path, err)
+	}
+	mode := info.Mode()
+	if err := checkGamePathMode(path, mode, parent); err != nil {
+		return err
+	}
+	if mode&os.ModeIrregular != 0 && !mode.IsDir() {
+		return checkIrregularTarget(path, info)
+	}
+	return nil
+}
+
+func checkGamePathMode(path string, mode fs.FileMode, parent bool) error {
+	if mode&os.ModeSymlink != 0 {
+		return fmt.Errorf("install: symlink in game path %q: %w", path, fsutil.ErrOutside)
+	}
+	// Go retains ModeDir on cloud directories even with ModeIrregular,
+	// but omits it on Windows junctions and other name surrogates.
+	if parent && !mode.IsDir() {
+		return fmt.Errorf("install: unsafe game path %q: %w", path, fsutil.ErrOutside)
+	}
+	return nil
+}
+
+// An irregular target may be a junction that becomes the base of another
+// walk. Allow cloud or compressed files only when following the path still
+// identifies the same non-directory.
+func checkIrregularTarget(path string, info fs.FileInfo) error {
+	target, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("install: resolve game path %q: %w: %w", path, fsutil.ErrOutside, err)
+	}
+	if target.IsDir() || !os.SameFile(info, target) {
+		return fmt.Errorf("install: unsafe game path %q: %w", path, fsutil.ErrOutside)
+	}
+	return nil
+}
+
+// recheckParents must run before publishing the index or fetching files,
+// even if no index needs to be written. Check ancestors first so failures
+// consistently identify the first unsafe directory.
+func (p *installPlan) recheckParents() error {
+	for _, path := range slices.Sorted(maps.Keys(p.parents)) {
+		if err := inspectGamePath(path, true); err != nil {
+			return err
+		}
+	}
+	p.parents = nil
+	return nil
 }
