@@ -18,7 +18,7 @@ func Secrets() account.SecretStore {
 
 type backend interface {
 	Get(string) ([]byte, error)
-	Set(string, []byte) error
+	Set(string, []byte, ...mygo.SecretOptions) error
 	Delete(string) error
 }
 

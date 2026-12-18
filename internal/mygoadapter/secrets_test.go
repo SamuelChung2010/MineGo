@@ -20,7 +20,7 @@ func (b *testBackend) Get(key string) ([]byte, error) {
 	}
 	return nil, mygo.ErrSecretNotFound
 }
-func (b *testBackend) Set(key string, v []byte) error {
+func (b *testBackend) Set(key string, v []byte, _ ...mygo.SecretOptions) error {
 	if len(v) > mygo.MaxSecretSize || len(b.entries) == b.failAt {
 		return errors.New("set failed")
 	}

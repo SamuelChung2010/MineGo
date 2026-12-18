@@ -1,6 +1,6 @@
 # 0001 UI 用 MyGo 原生 UI，锁定 v1.0.0-beta.8 到 Alpha 发布
 
-- 状态：已采纳；锁定的版本由 [0010](0010-upgrade-mygo-beta13.md) 修订为 v1.0.0-beta.13
+- 状态：已采纳；锁定的版本由 [0011](0011-upgrade-mygo-beta14.md) 修订为 v1.0.0-beta.14
 - 日期：2026-12-08；2026-12-09 升级到 v1.0.0-beta.8 并锁定；2026-12-10 升级到 v1.0.0-beta.10（见“修订”）
 - 决定者：项目负责人（research/HANDOFF.md §3.1 D1、D2、D3、D7；2026-12-09 审核意见）
 
@@ -45,3 +45,6 @@ MyGo 的依赖集合与 beta.7 相同（其 `go.mod` 未变）；`mygo migrate-u
 
 **2026-12-14，升级到 v1.0.0-beta.13**（项目负责人批准，任务 #89，见 [ADR 0010](0010-upgrade-mygo-beta13.md)）。
 MyGo 与 CLI 同步锁定在 beta.13。Alpha 首版已发布，后续升级须项目负责人批准并附 ADR，仍须做 UI 回归。
+
+**2026-12-18，升级到 v1.0.0-beta.14**（项目负责人批准，任务 #115，见 [ADR 0011](0011-upgrade-mygo-beta14.md)）。
+MyGo 与 CLI 同步锁定在 beta.14。后续升级规则不变。
