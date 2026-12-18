@@ -194,6 +194,7 @@ func versionDir(req Request) (string, error) {
 
 func deepDiff(ctx context.Context, files []download.File) ([]download.File, error) {
 	pending := make([]download.File, 0, len(files))
+	var buf []byte
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -213,7 +214,10 @@ func deepDiff(ctx context.Context, files []download.File) ([]download.File, erro
 			pending = append(pending, f)
 			continue
 		}
-		digests, err := fsutil.HashFile(ctx, f.Path)
+		if buf == nil {
+			buf = make([]byte, fsutil.HashBufferSize)
+		}
+		digests, err := fsutil.HashFileBuffer(ctx, f.Path, buf)
 		if err != nil {
 			return nil, fmt.Errorf("install: verify %s: %w", f.Path, err)
 		}

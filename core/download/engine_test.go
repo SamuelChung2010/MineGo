@@ -224,9 +224,9 @@ func TestExistingHashCache(t *testing.T) {
 	reads := 0
 	for pass := range 2 {
 		e := New(&http.Client{}, opts).(*engine)
-		e.cache.hashFile = func(ctx context.Context, path string) (fsutil.Digests, error) {
+		e.cache.hashFile = func(ctx context.Context, path string, buf []byte) (fsutil.Digests, error) {
 			reads++
-			return fsutil.HashFile(ctx, path)
+			return fsutil.HashFileBuffer(ctx, path, buf)
 		}
 		for range 2 {
 			h := counting(t.Context())
@@ -293,7 +293,7 @@ func TestPublishedBatchSkipsWithoutRehash(t *testing.T) {
 	if _, err := e.Fetch(t.Context(), files, task.Nop(t.Context())); err != nil {
 		t.Fatal(err)
 	}
-	e.cache.hashFile = func(context.Context, string) (fsutil.Digests, error) {
+	e.cache.hashFile = func(context.Context, string, []byte) (fsutil.Digests, error) {
 		return fsutil.Digests{}, errors.New("unexpected rehash")
 	}
 	for range 2 {
@@ -344,5 +344,60 @@ func TestCancelQueuedRequest(t *testing.T) {
 	}
 	if hits.Load() != 2 {
 		t.Fatalf("requests = %d", hits.Load())
+	}
+}
+
+func TestFetchHashBufferPerBatch(t *testing.T) {
+	e := New(&http.Client{}, Options{}).(*engine)
+	var buffers []*byte
+	e.cache.hashFile = func(ctx context.Context, path string, buf []byte) (fsutil.Digests, error) {
+		if len(buf) < fsutil.HashBufferSize {
+			t.Fatalf("short hash buffer: %d", len(buf))
+		}
+		buffers = append(buffers, &buf[0])
+		return fsutil.HashFileBuffer(ctx, path, buf)
+	}
+	for range 2 {
+		dir := t.TempDir()
+		files := make([]File, 2)
+		for i, body := range []string{"abc", "d"} {
+			files[i] = fileAt(filepath.Join(dir, fmt.Sprint(i)), body)
+			if err := os.WriteFile(files[i].Path, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := e.Fetch(t.Context(), files, task.Nop(t.Context())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(buffers) != 4 || buffers[0] != buffers[1] || buffers[2] != buffers[3] || buffers[0] == buffers[2] {
+		t.Fatalf("expected one distinct buffer per batch, got %v", buffers)
+	}
+}
+
+// BenchmarkFetchUncached starts each batch with an empty hash cache. All
+// files are already present, so each one is verified without a transfer.
+func BenchmarkFetchUncached(b *testing.B) {
+	for _, n := range []int{128, 4096} {
+		b.Run(fmt.Sprintf("files=%d", n), func(b *testing.B) {
+			dir := b.TempDir()
+			files := make([]File, n)
+			for i := range files {
+				body := fmt.Sprintf("%0*d", 16<<10, i)
+				files[i] = fileAt(filepath.Join(dir, fmt.Sprint(i)), body)
+				if err := os.WriteFile(files[i].Path, []byte(body), 0600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			ctx := b.Context()
+			h := task.Nop(ctx)
+			b.ReportAllocs()
+			for b.Loop() {
+				e := New(&http.Client{}, Options{})
+				if _, err := e.Fetch(ctx, files, h); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
