@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/SamuelChung2010/MineGo/core/event"
 	"github.com/SamuelChung2010/MineGo/core/meta"
@@ -38,7 +39,8 @@ func versionBadge(group int) {
 }
 
 func (m *Model) versionsPage() {
-	askDelete := m.versionDeleteDialog()
+	deletion := m.versionDeletion()
+	askDelete := deletion.versionDeleteDialog()
 	filtered := ui.NewMemoFunc(func() []meta.ManifestVersion {
 		avail := m.availableVersions.Get()
 		filter := m.versionFilter.Get()
@@ -117,16 +119,26 @@ func (m *Model) versionsPage() {
 	ui.Show(func() bool { return m.versionFilter.Get() == 0 && len(local.Get()) > 0 }, func() {
 		ui.Column().Style(cardStyle).Children(func() {
 			ui.Text("本地版本和整合包").Style(cardTitleStyle)
-			ui.For(local, func(id string) string { return id }, func(id string) {
+			ui.List(local, func(id string) string { return id }, func(id string, _ ui.ListRow) {
 				ui.Row().Style(listItemRowStyle).Children(func() {
 					listIcon(iconCube)
 					ui.Column().Style(s.Grow(1)).Children(func() {
 						ui.Text(id).Style(strongStyle)
-						m.versionDeleteReason(id)
+						deletion.versionDeleteReason(id)
 					})
-					m.versionDeleteButton(id, askDelete)
+					button := deletion.versionDeleteButton(id, askDelete)
+					// Tab can focus an overscan row below the outer page's viewport.
+					button.OnFocus(func(focused bool) {
+						if focused && button.FocusVisible() {
+							button.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						}
+					})
 				})
-			})
+			}).
+				MadeWhileShown(func(string) bool { return true }).
+				EstimatedRowHeight(rowHeight).
+				Style(s.Gap(sp12)).
+				Label("本地版本和整合包")
 		})
 	})
 
@@ -208,7 +220,7 @@ func (m *Model) versionsPage() {
 						ui.Text("发布日期：" + releaseDate).Style(captionStyle)
 					}
 					ui.Show(func() bool { return stateMemo.Get() == "installed" || stateMemo.Get() == "incomplete" }, func() {
-						m.versionDeleteReason(versionID)
+						deletion.versionDeleteReason(versionID)
 					})
 				})
 
@@ -223,7 +235,7 @@ func (m *Model) versionsPage() {
 							ghost("安装").Style(s.Padding(sp4)).Label("安装 " + versionID).OnClick(func() {
 								m.openInstallPage(versionID, versionType)
 							})
-							m.versionDeleteButton(versionID, askDelete)
+							deletion.versionDeleteButton(versionID, askDelete)
 						})
 					case "incomplete":
 						ui.Row().Style(s.Gap(sp4), s.Align(s.Center)).Children(func() {
@@ -231,7 +243,7 @@ func (m *Model) versionsPage() {
 							primary("继续安装").Label("安装 " + versionID).OnClick(func() {
 								m.openInstallPage(versionID, versionType)
 							})
-							m.versionDeleteButton(versionID, askDelete)
+							deletion.versionDeleteButton(versionID, askDelete)
 						})
 					case "installing":
 						ui.Row().Style(s.Gap(sp4), s.Align(s.Center)).Children(func() {
@@ -306,24 +318,93 @@ func (m *Model) RefreshVersionsSync(ctx context.Context) {
 	m.applyCatalogSnapshot(snap)
 }
 
-func (m *Model) inheritors(id string) string {
-	var names []string
-	for _, v := range m.installedVersions.Get() {
-		if v.ID != id && strings.EqualFold(v.InheritsFrom, id) {
-			names = append(names, v.ID)
+// Use the smallest rune in each SimpleFold cycle so keys agree with
+// strings.EqualFold even for e.g. Greek final sigma and the long s.
+func versionFoldKey(id string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
 		}
-	}
-	return strings.Join(names, "、")
+	}, id)
 }
 
-func (m *Model) versionDeleteReason(id string) {
+type versionDeletion struct {
+	*Model
+	inheritors func(string) string
+}
+
+func (m *Model) versionDeletion() versionDeletion {
+	// Keep entries for missing parents too: a refresh can remove the row
+	// while its confirmation is still open. Only exact IDs count as self.
+	type index struct {
+		byParent    map[string]string
+		withoutSelf map[string]string
+	}
+	names := ui.NewMemoFunc(func() index {
+		children := make(map[string][]string)
+		var self []string
+		for _, v := range m.installedVersions.Get() {
+			if v.InheritsFrom == "" {
+				continue
+			}
+			key := versionFoldKey(v.InheritsFrom)
+			children[key] = append(children[key], v.ID)
+			if strings.EqualFold(v.InheritsFrom, v.ID) {
+				self = append(self, v.ID)
+			}
+		}
+		result := index{make(map[string]string, len(children)), make(map[string]string, len(self))}
+		for key, ids := range children {
+			result.byParent[key] = strings.Join(ids, "、")
+		}
+		for _, id := range self {
+			ids := slices.Clone(children[versionFoldKey(id)])
+			ids = slices.DeleteFunc(ids, func(child string) bool { return child == id })
+			result.withoutSelf[id] = strings.Join(ids, "、")
+		}
+		return result
+	}, nil)
+	return versionDeletion{m, func(id string) string {
+		idx := names.Get()
+		if names, ok := idx.withoutSelf[id]; ok {
+			return names
+		}
+		return idx.byParent[versionFoldKey(id)]
+	}}
+}
+
+// The home picker constructs its controls separately. Keep its single-ID
+// lookup so it doesn't build a whole index for each instance.
+func (m *Model) pickerDeletion() versionDeletion {
+	return versionDeletion{m, func(id string) string {
+		var names []string
+		for _, v := range m.installedVersions.Get() {
+			if v.ID != id && strings.EqualFold(v.InheritsFrom, id) {
+				names = append(names, v.ID)
+			}
+		}
+		return strings.Join(names, "、")
+	}}
+}
+
+func (m *Model) versionDeleteReason(id string) { m.pickerDeletion().versionDeleteReason(id) }
+func (m *Model) versionDeleteButton(id string, ask func(string)) {
+	m.pickerDeletion().versionDeleteButton(id, ask)
+}
+func (m *Model) versionDeleteDialog() func(string) { return m.pickerDeletion().versionDeleteDialog() }
+
+func (m versionDeletion) versionDeleteReason(id string) {
 	ui.Show(func() bool { return m.inheritors(id) != "" }, func() {
 		ui.Text(func() string { return "无法删除，以下版本继承了它：" + m.inheritors(id) }).Style(captionStyle)
 	})
 }
 
-func (m *Model) versionDeleteButton(id string, ask func(string)) {
-	ghost("删除").Label("删除 "+id).Style(s.NoShrink(true), s.Padding(sp4), errorTextStyle).
+func (m versionDeletion) versionDeleteButton(id string, ask func(string)) ui.Element {
+	return ghost("删除").Label("删除 "+id).Style(s.NoShrink(true), s.Padding(sp4), errorTextStyle).
 		Disabled(func() bool {
 			return !m.settingsLoaded.Get() || id == "" || m.inheritors(id) != "" || m.installingByVersion.Get()[id] != ""
 		}).
@@ -332,7 +413,7 @@ func (m *Model) versionDeleteButton(id string, ask func(string)) {
 
 // Own the dialog on the page, outside both the transient instance popup
 // and the virtualized rows. A selection change cannot retarget a confirmation.
-func (m *Model) versionDeleteDialog() func(string) {
+func (m versionDeletion) versionDeleteDialog() func(string) {
 	target := ui.NewSignal("")
 	ui.DialogFor(target, func(id string, panel ui.Element) {
 		root := m.baseSettings.GameRoot
