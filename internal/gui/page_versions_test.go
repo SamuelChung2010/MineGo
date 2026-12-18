@@ -1,9 +1,14 @@
 package gui
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/SamuelChung2010/MineGo/core"
 	"github.com/SamuelChung2010/MineGo/core/instance"
@@ -200,5 +205,200 @@ func TestDeleteVersionStaleRootAndTaskFailure(t *testing.T) {
 	waitUntil(t, tt, "catalog reconciled after failure", func() bool {
 		return len(m.installedVersions.Peek()) == 2 && m.installedVersions.Peek()[0].ID == "1.21.4"
 	})
+	assertCleanTester(t, tt)
+}
+
+func largeVersionCatalog() *core.VersionList {
+	available := make([]meta.ManifestVersion, 1000)
+	for i := range available {
+		available[i] = meta.ManifestVersion{ID: fmt.Sprintf("v%04d", i), Type: "release", ReleaseTime: "2024-01-01T00:00:00Z"}
+	}
+	local := make([]meta.InstalledVersion, 300)
+	for i := range local {
+		local[i] = meta.InstalledVersion{ID: fmt.Sprintf("local%04d", i), Type: "release", Complete: true}
+	}
+	return &core.VersionList{LatestRelease: available[0].ID, Available: available, Installed: local}
+}
+
+// Match the #108 evaluation. Report medians without a machine-dependent deadline.
+func TestVersionPageEntry(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true, InitialVersions: largeVersionCatalog()})
+	defer fc.Close()
+	m := NewModel(fc)
+	m.LoadSync(context.Background())
+	tt := ui.NewTester(m.View, 960, 620)
+	defer tt.Close()
+	var times, allocs []float64
+	for i := -1; i < 11; i++ {
+		tt.Advance(time.Second)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		if err := tt.Click("下载"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		elapsed := time.Since(start)
+		runtime.ReadMemStats(&after)
+		if !tt.HasText("共 1000 个版本") || len(m.installedVersions.Peek()) != 300 || !tt.HasText("local0000") {
+			t.Fatal("incomplete catalog")
+		}
+		if i >= 0 {
+			times = append(times, elapsed.Seconds()*1000)
+			allocs = append(allocs, float64(after.TotalAlloc-before.TotalAlloc)/(1<<20))
+		}
+		tt.Advance(2 * time.Second)
+		if err := tt.Click("启动"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	slices.Sort(times)
+	slices.Sort(allocs)
+	t.Logf("1000 online + 300 local: %.2f ms [%.2f–%.2f], %.3f MiB [%.3f–%.3f]", times[5], times[0], times[10], allocs[5], allocs[0], allocs[10])
+	assertCleanTester(t, tt)
+}
+
+func TestLocalVersionLists(t *testing.T) {
+	catalog := largeVersionCatalog()
+	for i := 1; i <= 16; i++ {
+		catalog.Installed[i].InheritsFrom = "LOCAL0000"
+	}
+	_, m, tt := newWiredTestHarness(t, fakecore.Options{InitialVersions: catalog})
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(pageDuration)
+	}
+	click("下载")
+	made := 0
+	for _, label := range tt.Texts() {
+		if strings.HasPrefix(label, "删除 local") {
+			made++
+		}
+	}
+	if made == 0 || made > 40 || tt.HasExactText("local0299") || tt.HasExactText("v0000") {
+		t.Fatalf("unexpected initial rows: %d %q", made, tt.Texts())
+	}
+	a, ok := tt.AccessByRole(ui.RoleButton, "删除 local0000")
+	if !ok || !a.Disabled {
+		t.Fatalf("parent delete: %+v", a)
+	}
+	var reason string
+	for _, label := range tt.Texts() {
+		if strings.HasPrefix(label, "无法删除，以下版本继承了它：local0001、") {
+			reason = label
+		}
+	}
+	r, found := tt.Find(reason)
+	next, shown := tt.Find("local0001")
+	if reason == "" || !found || !shown || r.Y+r.H > next.Y || r.H < next.H {
+		t.Fatalf("reason %q %+v next %+v", reason, r, next)
+	}
+	m.versionSearch.Set(" LOCAL0299 ")
+	tt.Frame()
+	if !tt.HasExactText("local0299") || tt.HasExactText("local0000") {
+		t.Fatal(tt.Texts())
+	}
+	m.versionFilter.Set(1)
+	tt.Frame()
+	if tt.HasExactText("local0299") {
+		t.Fatal("local row survived filter")
+	}
+	m.versionSearch.Set("")
+	m.versionFilter.Set(0)
+	tt.Frame()
+	tt.Advance(pageDuration)
+	scroll := func(dy float32) { tt.Scroll(ui.Point{X: 700, Y: 400}, 0, dy); tt.Frame() }
+	for i := 0; i < 100; i++ {
+		last, ok := tt.Find("删除 local0299")
+		first, online := tt.Find("安装 v0000")
+		if ok && online && last.Y > 60 && first.Y+first.H < 620 {
+			if last.Y+last.H > first.Y || tt.HasExactText("local0000") || tt.HasExactText("v0999") {
+				t.Fatalf("local %+v online %+v", last, first)
+			}
+			break
+		}
+		if i == 99 {
+			t.Fatalf("missed boundary: %q", tt.Texts())
+		}
+		scroll(240)
+	}
+	click("启动")
+	click("下载")
+	if !tt.HasExactText("local0299") {
+		t.Fatal("lost position on return")
+	}
+	for i := 0; i < 60 && !tt.HasExactText("v0999"); i++ {
+		scroll(2000)
+	}
+	if !tt.HasExactText("v0999") || tt.HasExactText("local0299") || tt.HasExactText("v0000") {
+		t.Fatal(tt.Texts())
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestLocalVersionTabAndDialog(t *testing.T) {
+	fc := fakecore.New(fakecore.Options{ManualStep: true, InitialVersions: largeVersionCatalog()})
+	defer fc.Close()
+	m := NewModel(fc)
+	m.LoadSync(context.Background())
+	position := ui.NewScrollState()
+	tt := ui.NewTester(func() { pageScroll(position, m.versionsPage) }, 960, 620)
+	defer tt.Close()
+	tt.Advance(pageDuration)
+	if err := tt.Focus("搜索版本"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10 && !tt.Focused("删除 local0000"); i++ {
+		tt.Key(0, ui.KeyTab)
+	}
+	for i := 0; i <= 20; i++ {
+		label := fmt.Sprintf("删除 local%04d", i)
+		tt.Advance(pageDuration)
+		r, ok := tt.Find(label)
+		if !ok || !tt.Focused(label) || r.Y < 0 || r.Y+r.H > 620 {
+			t.Fatalf("Tab missed %s: %+v focused=%v", label, r, tt.Focused(label))
+		}
+		if i < 20 {
+			tt.Key(0, ui.KeyTab)
+		}
+	}
+	if err := tt.Click("删除 local0020"); err != nil {
+		t.Fatal(err)
+	}
+	// A modal consumes wheel events. Move the underlying page explicitly.
+	position.ScrollTo(0, 10000)
+	tt.Frame()
+	tt.Advance(pageDuration)
+	if tt.HasExactText("local0020") || !tt.HasExactText("确定删除版本 local0020？") {
+		t.Fatal(tt.Texts())
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestVersionInheritanceMemo(t *testing.T) {
+	m := NewModel(nil)
+	m.installedVersions.Set([]meta.InstalledVersion{{ID: "k", InheritsFrom: "K"}, {ID: "one", InheritsFrom: "K"}, {ID: "two", InheritsFrom: "K"}})
+	tt := ui.NewTester(func() {
+		deletion := m.versionDeletion()
+		deletion.versionDeleteReason("k")
+	}, 400, 200)
+	defer tt.Close()
+	if !tt.HasExactText("无法删除，以下版本继承了它：one、two") {
+		t.Fatal(tt.Texts())
+	}
+	m.installedVersions.Set([]meta.InstalledVersion{{ID: "two", InheritsFrom: "K"}})
+	tt.Frame()
+	if !tt.HasExactText("无法删除，以下版本继承了它：two") {
+		t.Fatal(tt.Texts())
+	}
+	m.installedVersions.Set([]meta.InstalledVersion{{ID: "k", InheritsFrom: "K"}})
+	tt.Frame()
+	if tt.HasText("无法删除") {
+		t.Fatal(tt.Texts())
+	}
 	assertCleanTester(t, tt)
 }
