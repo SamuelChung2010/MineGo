@@ -7,7 +7,7 @@
 
 ## 背景
 
-MineGo 用 MyGo 的 Secrets 保存微软账号令牌，并在游戏运行时隐藏启动器窗口。beta.14 在这两处都有改进，
+MineGo 用 MyGo 的 Secrets 保存微软账号令牌，beta.14 在这方面有安全改进，
 另外还修复了 Windows 窗口打开和隐藏标题栏下的问题。项目负责人批准在下一个版本中采用 beta.14。
 
 ## 决定
@@ -19,9 +19,8 @@ MineGo 用 MyGo 的 Secrets 保存微软账号令牌，并在游戏运行时隐�
 ## 理由与证据
 
 - 凭据：Windows 和 macOS 上，Secrets 读写令牌用过的缓冲区会先清零再释放（[egoist/mygo#3985](https://github.com/egoist/mygo/pull/3985)）。
-- 隐藏窗口：窗口不可见时，移除的节点和样式在空闲时就会释放，不必等到下一帧（[#3902](https://github.com/egoist/mygo/pull/3902)）。
-  这样游戏运行、启动器隐藏期间，界面的内存不会一直增长。
-- Windows：首帧会等待 GPU 绘制完成，窗口打开时不再先显示白屏或黑屏（[#3814](https://github.com/egoist/mygo/pull/3814)、[#3768](https://github.com/egoist/mygo/pull/3768)）；
+- 不可见窗口：窗口不可见时（例如用户把启动器最小化），已移除的节点和样式在空闲时就能回收，不必等到下一帧（[#3902](https://github.com/egoist/mygo/pull/3902)）。
+- Windows：修复原生窗口首次显示时出现空白帧（白屏或黑屏）的问题（[#3814](https://github.com/egoist/mygo/pull/3814)、[#3768](https://github.com/egoist/mygo/pull/3768)）；
   Win10 上隐藏标题栏的窗口，左右两侧的缩放热区收窄一半，贴边内容更容易点到（[#3943](https://github.com/egoist/mygo/pull/3943)）。
 - 列表：`ui.Reconcile` 不再改写调用方传入的切片（[#3837](https://github.com/egoist/mygo/pull/3837)，任务页的行列表使用了它）；
   虚拟列表在行移动时复用已测量的高度（[#3991](https://github.com/egoist/mygo/pull/3991)）。
