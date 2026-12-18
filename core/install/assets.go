@@ -174,15 +174,9 @@ func parseIndex(file download.File, src io.Reader) (assetIndex, []byte, error) {
 }
 
 func (p *installPlan) saveIndex() error {
-	// Install calls this before publishing the index or fetching any files,
-	// even with a local or absent index. Recheck each distinct parent here:
-	// a directory could have been replaced since its first use in the plan.
-	for path := range p.parents {
-		if err := inspectGamePath(path, true); err != nil {
-			return err
-		}
+	if err := p.recheckParents(); err != nil {
+		return err
 	}
-	p.parents = nil
 	if p.assetIndex == nil || p.assetIndex.indexData == nil {
 		return nil
 	}

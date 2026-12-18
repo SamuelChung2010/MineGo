@@ -215,3 +215,61 @@ func TestPlanRejectsInvalidPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestGamePathMode(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   os.FileMode
+		parent bool
+		reject bool
+	}{
+		{"directory", os.ModeDir, true, false},
+		{"cloud directory parent", os.ModeDir | os.ModeIrregular, true, false},
+		{"cloud directory target", os.ModeDir | os.ModeIrregular, false, false},
+		{"irregular file needs identity check", os.ModeIrregular, false, false},
+		{"junction parent", os.ModeIrregular, true, true},
+		{"regular file parent", 0644, true, true},
+		{"directory symlink", os.ModeDir | os.ModeSymlink, true, true},
+		{"target symlink", os.ModeSymlink, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkGamePathMode("entry", tc.mode, tc.parent)
+			if tc.reject && !errors.Is(err, fsutil.ErrOutside) || !tc.reject && err != nil {
+				t.Fatalf("mode %v, parent %t: got %v, reject = %t", tc.mode, tc.parent, err, tc.reject)
+			}
+		})
+	}
+}
+
+func TestRecheckParentsReportsAncestorFirst(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "parent")
+	if err := os.WriteFile(dir, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	p := &installPlan{parents: map[string]struct{}{filepath.Join(dir, "child"): {}, dir: {}}}
+	if err := p.saveIndex(); !errors.Is(err, fsutil.ErrOutside) || !strings.Contains(err.Error(), fmt.Sprintf("%q", dir)) {
+		t.Fatalf("got %v, want rejection of %q even without an asset index", err, dir)
+	}
+}
+
+func TestIrregularTargetIdentity(t *testing.T) {
+	dir := t.TempDir()
+	file, other := filepath.Join(dir, "file"), filepath.Join(dir, "other")
+	for _, path := range []string{file, other} {
+		if err := os.WriteFile(path, nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := os.Lstat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkIrregularTarget(file, info); err != nil {
+		t.Fatalf("same file: %v", err)
+	}
+	for _, path := range []string{dir, other, filepath.Join(dir, "missing")} {
+		if err := checkIrregularTarget(path, info); !errors.Is(err, fsutil.ErrOutside) {
+			t.Errorf("%q: got %v, want ErrOutside", path, err)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -248,13 +249,50 @@ func inspectGamePath(path string, parent bool) error {
 		return fmt.Errorf("install: inspect game path %q: %w", path, err)
 	}
 	mode := info.Mode()
+	if err := checkGamePathMode(path, mode, parent); err != nil {
+		return err
+	}
+	if mode&os.ModeIrregular != 0 && !mode.IsDir() {
+		return checkIrregularTarget(path, info)
+	}
+	return nil
+}
+
+func checkGamePathMode(path string, mode fs.FileMode, parent bool) error {
 	if mode&os.ModeSymlink != 0 {
 		return fmt.Errorf("install: symlink in game path %q: %w", path, fsutil.ErrOutside)
 	}
-	// Since Go 1.23 Windows junctions can be irregular, not symlinks.
-	// A target may itself become the base of a later path check.
-	if mode&os.ModeIrregular != 0 || parent && mode.Type() != os.ModeDir {
+	// Go retains ModeDir on cloud directories even with ModeIrregular,
+	// but omits it on Windows junctions and other name surrogates.
+	if parent && !mode.IsDir() {
 		return fmt.Errorf("install: unsafe game path %q: %w", path, fsutil.ErrOutside)
 	}
+	return nil
+}
+
+// An irregular target may be a junction that becomes the base of another
+// walk. Allow cloud or compressed files only when following the path still
+// identifies the same non-directory.
+func checkIrregularTarget(path string, info fs.FileInfo) error {
+	target, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("install: resolve game path %q: %w: %w", path, fsutil.ErrOutside, err)
+	}
+	if target.IsDir() || !os.SameFile(info, target) {
+		return fmt.Errorf("install: unsafe game path %q: %w", path, fsutil.ErrOutside)
+	}
+	return nil
+}
+
+// recheckParents must run before publishing the index or fetching files,
+// even if no index needs to be written. Check ancestors first so failures
+// consistently identify the first unsafe directory.
+func (p *installPlan) recheckParents() error {
+	for _, path := range slices.Sorted(maps.Keys(p.parents)) {
+		if err := inspectGamePath(path, true); err != nil {
+			return err
+		}
+	}
+	p.parents = nil
 	return nil
 }
